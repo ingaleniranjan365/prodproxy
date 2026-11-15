@@ -30,7 +30,7 @@ def container_runtime() -> str | None:
 
 class Replica:
     def __init__(self, spec: dict, store: Store, workdir: Path):
-        self.spec, self.store, self.workdir = spec, store, workdir
+        self.spec, self.store, self.workdir = spec, store, workdir.resolve()  # absolute: the replica runs in another cwd
         self.procs: list[subprocess.Popen] = []
         self.port = int(spec["port"])
 
