@@ -28,6 +28,19 @@ create index if not exists spans_trace on spans(trace_id);
 create index if not exists spans_root on spans(parent_id, start_ns);
 create index if not exists spans_name on spans(service, name);
 """
+CONTEXT_PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>prodproxy · context</title><style>
+:root{--bg:#f4f6fa;--surface:#fff;--ink:#131a33;--ink-2:#55607a;--line:#dde2ec;--accent:#2b4ce0;--mono:ui-monospace,Menlo,Consolas,monospace}
+@media (prefers-color-scheme: dark){:root{--bg:#0d1226;--surface:#161d3a;--ink:#edf1fb;--ink-2:#a5aecb;--line:#2a3360;--accent:#8a9fff;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;background:var(--surface);border-bottom:1px solid var(--line)}
+header a{color:var(--accent);font:13px var(--mono);margin-left:14px;text-decoration:none}
+article{max-width:980px;margin:20px auto;padding:20px 28px;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+h1{font-size:26px}h2{font-size:18px;margin-top:28px;border-top:1px solid var(--line);padding-top:16px}
+a{color:var(--accent)}code{font:13px var(--mono);background:var(--bg);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;max-height:420px}pre code{background:none;padding:0}
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left}th{font:600 12px var(--mono);color:var(--ink-2)}
+</style><header><b>prodproxy · context</b><span><a href="/">Traces</a><a href="/context">Context</a></span></header><article>{{body}}</article></html>"""
 KINDS = {0: "unspecified", 1: "internal", 2: "server", 3: "client", 4: "producer", 5: "consumer"}
 
 
@@ -135,5 +148,13 @@ def create_app(db_path: Path, load_defaults: dict | None = None) -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     def ui():
         return (Path(__file__).parent / "ui.html").read_text()
+
+    @app.get("/context", response_class=HTMLResponse)
+    def context_page():
+        """CONTEXT.md from the last prodproxy run, rendered."""
+        import markdown
+        f = db_path.parent / "CONTEXT.md"
+        body = markdown.markdown(f.read_text(), extensions=["tables", "fenced_code"]) if f.exists() else "<p>No CONTEXT.md yet. Run <code>prodproxy run</code>.</p>"
+        return CONTEXT_PAGE.replace("{{body}}", body)
 
     return app
