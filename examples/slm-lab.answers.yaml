@@ -35,7 +35,12 @@ replica:
   start: "uv run uvicorn slm_lab.api:app --port {port} --log-level warning"
   port: 8190
   health: /healthz
-  health_timeout_s: 60
+  health_timeout_s: 90
+  tracing:                       # prodproxy runs the replica under the OpenTelemetry agent
+    agent: python                # python -> opentelemetry-instrument; java -> -javaagent (set jar:)
+    service_name: slm-lab-replica
+    store: http://127.0.0.1:4318 # prodproxy's own trace store
+    instrumentations: [opentelemetry-instrumentation-fastapi, opentelemetry-instrumentation-httpx]
 
 load:
   path: /match
