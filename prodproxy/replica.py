@@ -47,9 +47,16 @@ class Replica:
             env["JAVA_TOOL_OPTIONS"] = (env.get("JAVA_TOOL_OPTIONS", "") + f" -javaagent:{t['jar']}").strip()
             return cmd
         pkgs = ["opentelemetry-distro", "opentelemetry-exporter-otlp-proto-http", *t.get("instrumentations", [])]
-        if cmd.startswith("uv run "):  # add the agent to the run without touching the project's own dependencies
-            return "uv run " + " ".join(f"--with {p}" for p in pkgs) + " opentelemetry-instrument " + cmd[len("uv run "):]
-        return "opentelemetry-instrument " + cmd
+        env.pop("VIRTUAL_ENV", None)  # don't leak prodproxy's own venv into the service
+        rest = cmd[len("uv run "):] if cmd.startswith("uv run ") else cmd
+        # console scripts (uvicorn, gunicorn...) are pinned to the project's interpreter, which can't see the agent;
+        # `python -m` runs them on the interpreter that has both the project and the agent
+        first = rest.split()[0]
+        if first in ("uvicorn", "gunicorn", "flask", "celery", "hypercorn", "daphne"):
+            rest = "python -m " + rest
+        if cmd.startswith("uv run "):  # add the agent without touching the project's own dependencies
+            return "uv run " + " ".join(f"--with {p}" for p in pkgs) + " opentelemetry-instrument " + rest
+        return "opentelemetry-instrument " + rest
 
     def _start(self) -> None:
         env = {**os.environ, **{k: str(v) for k, v in self.spec.get("env", {}).items()}}

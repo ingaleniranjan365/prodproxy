@@ -118,7 +118,7 @@ async function open(id) {
   show(0);
 }
 $("#f").addEventListener("submit", search);
-$("#rows").addEventListener("click", (e) => { const r = e.target.closest("tr.row"); if (r) open(r.dataset.id); });
+$("#rows").addEventListener("click", (e) => { const r = e.target.closest("tr.row"); if (r) location.hash = "trace=" + r.dataset.id; });
 async function loadStatus() {
   const s = await (await fetch("/api/load")).json();
   if (!$("#lTarget").value && s.defaults.target) $("#lTarget").value = s.defaults.target;
@@ -132,5 +132,6 @@ $("#lGo").addEventListener("click", async () => {
 });
 $("#lStop").addEventListener("click", () => fetch("/api/load", { method: "DELETE" }));
 setInterval(async () => { const s = await loadStatus(); if (s.running) search(); }, 2000);
-services().then(search); loadStatus();
+services().then(search).then(() => { const m = location.hash.match(/trace=([0-9a-f]+)/); if (m) open(m[1]); }); loadStatus();
+window.addEventListener("hashchange", () => { const m = location.hash.match(/trace=([0-9a-f]+)/); if (m) open(m[1]); });
 </script>

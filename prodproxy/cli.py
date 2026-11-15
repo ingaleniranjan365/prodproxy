@@ -104,9 +104,10 @@ def trace_summary(db: Path) -> dict:
         return {}
     con = sqlite3.connect(db)
     rows = con.execute("select service, name, count(*), avg(dur_ms), max(dur_ms) from spans group by 1, 2 order by avg(dur_ms) desc limit 12").fetchall()
+    slowest = con.execute("select trace_id, dur_ms from spans where parent_id is null order by dur_ms desc limit 1").fetchone()
     roots = con.execute("select count(*) from spans where parent_id is null").fetchone()[0]
     con.close()
-    return {"traces": roots, "spans_by_avg_ms": [{"service": s, "span": n, "count": c, "avg_ms": round(a, 1), "max_ms": round(m, 1)} for s, n, c, a, m in rows]}
+    return {"traces": roots, "slowest": {"trace_id": slowest[0], "dur_ms": round(slowest[1], 1)} if slowest else None, "spans_by_avg_ms": [{"service": s, "span": n, "count": c, "avg_ms": round(a, 1), "max_ms": round(m, 1)} for s, n, c, a, m in rows]}
 
 
 def serve_traces(db: Path, port: int, load_defaults: dict | None, background: bool):
