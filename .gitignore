@@ -1,0 +1,5 @@
+.venv/
+__pycache__/
+.prodproxy/
+.DS_Store
+.env
