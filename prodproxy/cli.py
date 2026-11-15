@@ -12,6 +12,7 @@ from . import context
 from .approve import Gate
 from .interview import load_answers
 from .replica import Replica, run_load
+from . import loadgen
 from .sources import db as dbsrc
 from .sources import logs as logsrc
 from .sources import metrics as msrc
@@ -96,31 +97,97 @@ def leads(store: Store) -> list[str]:
     return out or ["Nothing stands out yet; collect more production history."]
 
 
+def trace_summary(db: Path) -> dict:
+    """Where the time goes, from the traces the replica produced."""
+    import sqlite3
+    if not db.exists():
+        return {}
+    con = sqlite3.connect(db)
+    rows = con.execute("select service, name, count(*), avg(dur_ms), max(dur_ms) from spans group by 1, 2 order by avg(dur_ms) desc limit 12").fetchall()
+    roots = con.execute("select count(*) from spans where parent_id is null").fetchone()[0]
+    con.close()
+    return {"traces": roots, "spans_by_avg_ms": [{"service": s, "span": n, "count": c, "avg_ms": round(a, 1), "max_ms": round(m, 1)} for s, n, c, a, m in rows]}
+
+
+def serve_traces(db: Path, port: int, load_defaults: dict | None, background: bool):
+    import threading
+    import uvicorn
+    from .tracestore import create_app
+    server = uvicorn.Server(uvicorn.Config(create_app(db, load_defaults), host="127.0.0.1", port=port, log_level="warning"))
+    if not background:
+        server.run()
+        return None
+    th = threading.Thread(target=server.run, daemon=True)
+    th.start()
+    import time
+    for _ in range(50):
+        if server.started:
+            break
+        time.sleep(0.1)
+    return server
+
+
+def load_defaults(answers: dict | None, target: str | None) -> dict:
+    if not answers:
+        return {"target": target} if target else {}
+    L, R = answers.get("load", {}), answers.get("replica", {})
+    return {"target": target or f"http://127.0.0.1:{R.get('port', 8080)}", "path": L.get("path", "/"), "field": L.get("field", "body"),
+            "corpus": L.get("corpus", ""), "corpus_field": L.get("corpus_field", "text"), "concurrency": L.get("concurrency", 2)}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="prodproxy")
-    ap.add_argument("command", choices=["run", "collect", "context"])
+    ap.add_argument("command", choices=["run", "collect", "context", "traces", "load"])
     ap.add_argument("--answers")
     ap.add_argument("--out", default=".prodproxy")
-    ap.add_argument("--duration", type=int, default=40, help="seconds of replayed load")
+    ap.add_argument("--duration", type=int, default=40, help="seconds of load")
+    ap.add_argument("--port", type=int, default=4318, help="trace store port (OTLP/HTTP + UI)")
+    ap.add_argument("--target", help="load target base URL")
+    ap.add_argument("--profile", default="steady", choices=loadgen.PROFILES)
+    ap.add_argument("--rps", type=float, default=0.5)
+    ap.add_argument("--concurrency", type=int, default=2)
     a = ap.parse_args()
-    answers = load_answers(a.answers)
     out = Path(a.out)
+
+    if a.command == "traces":  # the searchable trace store + UI, in the foreground
+        answers = load_answers(a.answers) if a.answers else None
+        print(f"trace store + UI on http://127.0.0.1:{a.port}  (OTLP/HTTP: /v1/traces)")
+        serve_traces(out / "traces.db", a.port, load_defaults(answers, a.target), background=False)
+        return
+    if a.command == "load":
+        answers = load_answers(a.answers) if a.answers else None
+        d = load_defaults(answers, a.target)
+        spec = loadgen.LoadSpec(**{**d, "profile": a.profile, "rps": a.rps, "duration_s": a.duration, "concurrency": a.concurrency})
+        print(loadgen.run(spec).summary())
+        return
+
+    answers = load_answers(a.answers)
     store = Store(out / "context.db")
     gate = Gate(store, answers.get("approval", {}).get("policy", "ask"))
-
     if a.command in ("run", "collect"):
         collect(answers, store, gate)
     if a.command == "run":
         rspec, load = answers["replica"], answers["load"]
+        server = None
+        if rspec.get("tracing"):
+            server = serve_traces(out / "traces.db", a.port, load_defaults(answers, None), background=True)
         rep = Replica(rspec, store, out)
-        if rep.up():
-            try:
-                res = run_load(rep.port, load, store.latest("logs").get("traffic_shape", {}), float(load.get("scale", 1.0)), a.duration)
-                store.finding("replica", "port", rep.port)
-                store.finding("replica", "load_result", res)
-            finally:
-                rep.stop()
-        store.finding("replica", "leads", leads(store))
+        try:
+            if rep.up():
+                try:
+                    res = run_load(rep.port, load, store.latest("logs").get("traffic_shape", {}), float(load.get("scale", 1.0)), a.duration)
+                    store.finding("replica", "port", rep.port)
+                    store.finding("replica", "load_result", res)
+                    if rspec.get("tracing"):
+                        import time
+                        time.sleep(2.5)  # let the agent flush its last batch
+                        store.finding("traces", "summary", trace_summary(out / "traces.db"))
+                finally:
+                    rep.stop()
+            store.finding("replica", "leads", leads(store))
+        finally:
+            if server:
+                server.should_exit = True
     path = context.write(store, answers, out / "CONTEXT.md")
     print(f"wrote {path}")
 

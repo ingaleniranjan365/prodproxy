@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>prodproxy traces</title>
+<style>
+:root { --bg:#f4f6fa; --surface:#fff; --ink:#131a33; --ink-2:#55607a; --line:#dde2ec; --accent:#2b4ce0; --accent-soft:#e3e8ff; --warn:#e5483d; --warn-soft:#fde4e1; --ok:#0f8f66; --db:#b07a00; --client:#0f8f66; --internal:#7b8ab8;
+  --mono: ui-monospace, Menlo, Consolas, monospace; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0d1226; --surface:#161d3a; --ink:#edf1fb; --ink-2:#a5aecb; --line:#2a3360; --accent:#8a9fff; --accent-soft:#1e2a5c; --warn:#ff8076; --warn-soft:#3f1f27; --ok:#48d8a6; --db:#ffcd52; --client:#48d8a6; --internal:#8792b8; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, sans-serif; }
+header { display:flex; justify-content:space-between; align-items:center; gap:12px; padding: 12px 20px; background: var(--surface); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+header b { font-size: 16px; } header span { color: var(--ink-2); font: 12px var(--mono); }
+main { display:grid; grid-template-columns: 1fr 1.25fr; gap: 16px; padding: 16px 20px; max-width: 1500px; margin: 0 auto; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-2); margin: 0 0 10px; }
+form { display:grid; grid-template-columns: repeat(5, 1fr) auto; gap: 8px; align-items: end; }
+label { display:grid; gap: 3px; font-size: 12px; color: var(--ink-2); }
+input, select, button { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); min-width: 0; }
+button { background: var(--ink); color: var(--surface); border-color: var(--ink); cursor: pointer; font-weight: 600; }
+button.alt { background: transparent; color: var(--ink); }
+.stats { display:flex; gap: 18px; margin: 12px 0 6px; font: 12px var(--mono); color: var(--ink-2); flex-wrap: wrap; }
+.stats b { color: var(--ink); font-size: 15px; }
+svg.hist { width: 100%; height: 90px; display:block; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align:left; font: 600 11px var(--mono); color: var(--ink-2); text-transform: uppercase; padding: 6px; border-bottom: 1px solid var(--line); }
+td { padding: 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+tr.row { cursor: pointer; } tr.row:hover, tr.row.sel { background: var(--accent-soft); }
+.bar { height: 8px; border-radius: 4px; background: var(--accent); min-width: 2px; }
+.err { color: var(--warn); font-weight: 700; }
+.list { max-height: 460px; overflow: auto; }
+.wf-row { display:grid; grid-template-columns: minmax(150px, 34%) 1fr; gap: 8px; align-items:center; padding: 2px 4px; cursor: pointer; border-radius: 6px; }
+.wf-row:hover, .wf-row.sel { background: var(--bg); }
+.wf-name { font: 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-track { position: relative; height: 16px; }
+.wf-bar { position:absolute; top: 2px; height: 12px; border-radius: 3px; }
+.k-server { background: var(--accent); } .k-client { background: var(--client); } .k-internal { background: var(--internal); }
+.wf-bar.bad { background: var(--warn); }
+.wf-dur { position:absolute; top: 0; font: 11px var(--mono); color: var(--ink-2); white-space: nowrap; }
+pre { font: 12px/1.6 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; overflow: auto; max-height: 260px; margin: 10px 0 0; }
+.load { display:grid; grid-template-columns: repeat(5, 1fr) auto auto; gap: 8px; align-items: end; }
+.muted { color: var(--ink-2); font-size: 12px; }
+@media (max-width: 1000px) { main { grid-template-columns: 1fr; } form, .load { grid-template-columns: 1fr 1fr; } }
+</style>
+<header><b>prodproxy · traces</b><span id="hdr">OTLP/HTTP on /v1/traces</span></header>
+<main>
+  <section class="panel" style="grid-column: 1 / -1">
+    <h2>Generate load</h2>
+    <div class="load">
+      <label>target<input id="lTarget"></label>
+      <label>profile<select id="lProfile"><option>steady</option><option>ramp</option><option>spike</option><option>prod</option></select></label>
+      <label>req/s<input id="lRps" type="number" step="0.1" value="0.5"></label>
+      <label>seconds<input id="lDur" type="number" value="60"></label>
+      <label>concurrency<input id="lConc" type="number" value="2"></label>
+      <button id="lGo" type="button">Start</button><button id="lStop" class="alt" type="button">Stop</button>
+    </div>
+    <p class="muted" id="lStatus">idle</p>
+  </section>
+  <section class="panel">
+    <h2>Search traces</h2>
+    <form id="f">
+      <label>service<select id="svc"><option value="">all</option></select></label>
+      <label>operation<input id="op" placeholder="POST /match"></label>
+      <label>min ms<input id="min" type="number" placeholder="0"></label>
+      <label>contains<input id="q" placeholder="llm.grounded"></label>
+      <label>errors<select id="errs"><option value="">any</option><option value="1">only errors</option></select></label>
+      <button>Search</button>
+    </form>
+    <div class="stats" id="stats"></div>
+    <svg class="hist" id="hist" viewBox="0 0 600 90" preserveAspectRatio="none" aria-label="Distribution of trace durations"></svg>
+    <div class="list"><table><thead><tr><th>when</th><th>operation</th><th>spans</th><th>duration</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+  </section>
+  <section class="panel">
+    <h2 id="wfTitle">Trace</h2>
+    <div id="wf" class="muted">Pick a trace on the left.</div>
+    <pre id="attrs" hidden></pre>
+  </section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const pct = (xs, p) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.round(p * (s.length - 1)))]; };
+async function services() {
+  const list = await (await fetch("/api/services")).json();
+  const svcs = [...new Set(list.map((x) => x.service))];
+  $("#svc").innerHTML = '<option value="">all</option>' + svcs.map((s) => `<option>${esc(s)}</option>`).join("");
+}
+function hist(durs) {
+  const svg = $("#hist"); if (!durs.length) { svg.innerHTML = ""; return; }
+  const max = Math.max(...durs), n = 30, bins = Array(n).fill(0);
+  durs.forEach((d) => bins[Math.min(n - 1, Math.floor(d / max * n))]++);
+  const top = Math.max(...bins), w = 600 / n;
+  svg.innerHTML = bins.map((b, i) => `<rect x="${i * w + 1}" y="${90 - b / top * 80}" width="${w - 2}" height="${b / top * 80}" rx="2" style="fill:var(--accent)"><title>${Math.round(i * max / n)}-${Math.round((i + 1) * max / n)} ms: ${b}</title></rect>`).join("")
+    + `<text x="4" y="12" style="fill:var(--ink-2);font:11px ui-monospace">0 ms</text><text x="596" y="12" text-anchor="end" style="fill:var(--ink-2);font:11px ui-monospace">${Math.round(max)} ms</text>`;
+}
+async function search(e) {
+  e && e.preventDefault();
+  const p = new URLSearchParams({ service: $("#svc").value, name: $("#op").value, min_ms: $("#min").value || 0, q: $("#q").value, errors: $("#errs").value ? "true" : "false" });
+  const r = await (await fetch("/api/traces?" + p)).json();
+  const durs = r.root_durations_ms, max = Math.max(1, ...r.traces.map((t) => t.dur_ms));
+  $("#stats").innerHTML = `<span>traces <b>${durs.length}</b></span><span>p50 <b>${pct(durs, .5)?.toFixed(0) ?? "–"} ms</b></span><span>p95 <b>${pct(durs, .95)?.toFixed(0) ?? "–"} ms</b></span><span>shown <b>${r.traces.length}</b></span>`;
+  hist(durs);
+  $("#rows").innerHTML = r.traces.map((t) => `<tr class="row" data-id="${t.trace_id}"><td>${new Date(t.start_ns / 1e6).toLocaleTimeString()}</td><td>${esc(t.service)} · ${esc(t.name)}${t.error ? ' <span class="err">error</span>' : ""}</td><td>${t.spans}</td><td>${t.dur_ms} ms</td><td style="width:30%"><div class="bar" style="width:${t.dur_ms / max * 100}%"></div></td></tr>`).join("") || '<tr><td colspan="5" class="muted">No traces yet. Generate some load.</td></tr>';
+}
+async function open(id) {
+  document.querySelectorAll("tr.row").forEach((r) => r.classList.toggle("sel", r.dataset.id === id));
+  const spans = await (await fetch("/api/traces/" + id)).json();
+  const t0 = Math.min(...spans.map((s) => s.start_ns)), total = Math.max(...spans.map((s) => (s.start_ns - t0) / 1e6 + s.dur_ms));
+  const depth = {}; spans.forEach((s) => depth[s.span_id] = s.parent_id && depth[s.parent_id] !== undefined ? depth[s.parent_id] + 1 : 0);
+  $("#wfTitle").textContent = `Trace ${id.slice(0, 12)}… · ${total.toFixed(0)} ms · ${spans.length} spans`;
+  $("#wf").innerHTML = spans.map((s, i) => {
+    const left = (s.start_ns - t0) / 1e6 / total * 100, w = Math.max(0.4, s.dur_ms / total * 100);
+    const pos = left + w > 75 ? `right:${100 - left + 1}%` : `left:calc(${left + w}% + 4px)`;
+    return `<div class="wf-row" data-i="${i}"><span class="wf-name" style="padding-left:${depth[s.span_id] * 12}px" title="${esc(s.name)}">${esc(s.name)}</span><span class="wf-track"><span class="wf-bar k-${s.kind} ${s.status === 2 ? "bad" : ""}" style="left:${left}%;width:${w}%"></span><span class="wf-dur" style="${pos}">${s.dur_ms} ms</span></span></div>`;
+  }).join("");
+  const show = (i) => { const s = spans[i]; $("#attrs").hidden = false; $("#attrs").textContent = `${s.service} · ${s.name} (${s.kind}) · ${s.dur_ms} ms\n` + JSON.stringify(s.attrs, null, 2); document.querySelectorAll(".wf-row").forEach((r) => r.classList.toggle("sel", +r.dataset.i === i)); };
+  document.querySelectorAll(".wf-row").forEach((r) => r.addEventListener("click", () => show(+r.dataset.i)));
+  show(0);
+}
+$("#f").addEventListener("submit", search);
+$("#rows").addEventListener("click", (e) => { const r = e.target.closest("tr.row"); if (r) open(r.dataset.id); });
+async function loadStatus() {
+  const s = await (await fetch("/api/load")).json();
+  if (!$("#lTarget").value && s.defaults.target) $("#lTarget").value = s.defaults.target;
+  $("#lStatus").textContent = s.sent ? `${s.running ? "running" : "done"} · ${s.elapsed_s}s · sent ${s.sent} · ok ${s.ok} · errors ${s.errors} · p50 ${s.p50_ms ?? "–"} ms · p95 ${s.p95_ms ?? "–"} ms` : "idle";
+  return s;
+}
+$("#lGo").addEventListener("click", async () => {
+  const body = { target: $("#lTarget").value, profile: $("#lProfile").value, rps: +$("#lRps").value, duration_s: +$("#lDur").value, concurrency: +$("#lConc").value };
+  const r = await fetch("/api/load", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) $("#lStatus").textContent = (await r.json()).detail;
+});
+$("#lStop").addEventListener("click", () => fetch("/api/load", { method: "DELETE" }));
+setInterval(async () => { const s = await loadStatus(); if (s.running) search(); }, 2000);
+services().then(search); loadStatus();
+</script>

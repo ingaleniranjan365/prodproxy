@@ -34,12 +34,30 @@ class Replica:
         self.procs: list[subprocess.Popen] = []
         self.port = int(spec["port"])
 
+    def _traced(self, cmd: str, env: dict) -> str:
+        """Run the service under an OpenTelemetry agent, no code changes: opentelemetry-instrument for Python,
+        the OpenTelemetry Java agent (-javaagent) for JVM services."""
+        t = self.spec.get("tracing") or {}
+        if not t:
+            return cmd
+        env.update({"OTEL_SERVICE_NAME": t.get("service_name", "replica"), "OTEL_TRACES_EXPORTER": "otlp",
+                    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf", "OTEL_EXPORTER_OTLP_ENDPOINT": t.get("store", "http://127.0.0.1:4318"),
+                    "OTEL_METRICS_EXPORTER": "none", "OTEL_LOGS_EXPORTER": "none", "OTEL_BSP_SCHEDULE_DELAY": "1000"})
+        if t.get("agent") == "java":
+            env["JAVA_TOOL_OPTIONS"] = (env.get("JAVA_TOOL_OPTIONS", "") + f" -javaagent:{t['jar']}").strip()
+            return cmd
+        pkgs = ["opentelemetry-distro", "opentelemetry-exporter-otlp-proto-http", *t.get("instrumentations", [])]
+        if cmd.startswith("uv run "):  # add the agent to the run without touching the project's own dependencies
+            return "uv run " + " ".join(f"--with {p}" for p in pkgs) + " opentelemetry-instrument " + cmd[len("uv run "):]
+        return "opentelemetry-instrument " + cmd
+
     def _start(self) -> None:
         env = {**os.environ, **{k: str(v) for k, v in self.spec.get("env", {}).items()}}
         state = self.workdir / "state"
         state.mkdir(parents=True, exist_ok=True)
         env.setdefault("SLM_STATE_DIR", str(state))
-        cmd = self.spec["start"].format(port=self.port)
+        cmd = self._traced(self.spec["start"].format(port=self.port), env)
+        self.store.run(0, "start", cmd)
         log = open(self.workdir / "replica.log", "a")
         self.procs.append(subprocess.Popen(cmd, shell=True, cwd=self.spec["cwd"], env=env, stdout=log, stderr=subprocess.STDOUT))
 
@@ -75,7 +93,8 @@ class Replica:
                 continue
             self._start()
             if self._healthy(self.spec.get("health_timeout_s", 60)):
-                self.store.run(attempt, "healthy", {"port": self.port, "mode": "process", "container_runtime": container_runtime()})
+                self.store.run(attempt, "healthy", {"port": self.port, "mode": "process", "container_runtime": container_runtime(),
+                                                    "traced": bool(self.spec.get("tracing"))})
                 return True
             tail = (self.workdir / "replica.log").read_text(errors="ignore")[-600:]
             self.stop()
