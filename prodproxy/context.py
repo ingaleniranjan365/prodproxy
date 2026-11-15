@@ -49,7 +49,8 @@ def write(store: Store, answers: dict, out: Path) -> Path:
         f"- Recommendation: {traces.get('recommendation') or 'n/a'}",
         "",
         "## Where the time goes (replica traces)",
-        *([f"- {t['traces']} traces captured. Browse them: `prodproxy traces` then http://127.0.0.1:4318", "",
+        *([f"- {t['traces']} traces captured. Browse them: `prodproxy traces` then http://127.0.0.1:4318",
+           *([f"- Slowest: http://127.0.0.1:4318/#trace={t['slowest']['trace_id']} ({t['slowest']['dur_ms']} ms)"] if t.get("slowest") else []), "",
            "| span | count | avg ms | max ms |", "|---|---|---|---|",
            *[f"| {r['service']} · {r['span']} | {r['count']} | {r['avg_ms']} | {r['max_ms']} |" for r in t["spans_by_avg_ms"]]]
           if (t := traces.get("summary")) else ["- Replica ran without tracing."]),

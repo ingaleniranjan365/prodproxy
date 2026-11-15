@@ -23,6 +23,19 @@ interview ─▶ approval gate ─▶ logs · metrics · DB · traces ─▶ SQL
 
 Every read goes through the approval gate and is recorded. Secrets are never stored; config only holds env var names.
 
+## Traces and load
+
+- **Agent, no code changes:** when the answers file asks for tracing, prodproxy runs the replica under the OpenTelemetry agent: `opentelemetry-instrument` for Python, `-javaagent` for JVM services.
+- **Its own trace store:** spans arrive over OTLP/HTTP at `/v1/traces` and are kept in SQLite.
+- **Trace UI** (`prodproxy traces`, then http://127.0.0.1:4318):
+  - search by service, operation, minimum duration, attribute text, or errors only
+  - p50/p95 and a latency histogram
+  - per-trace waterfalls with span attributes
+  - deep links (`#trace=<id>`)
+- **Load generator:** steady, ramp, spike, or production-shaped load, from the CLI (`prodproxy load --profile spike --rps 0.3`) or the UI panel.
+
+First traced run against slm-lab: the model's `verdict` span is ~96% of a 2.3 s request, `retrieve` 84 ms, reading the job description 9 ms. Under a 5× spike, p50 went from 2.2 s to 3.7 s as requests queued behind the CPU-bound model.
+
 ## Run
 
 ```bash
@@ -31,7 +44,7 @@ uv run prodproxy run --answers examples/slm-lab.answers.yaml   # repeatable run 
 uv run prodproxy run                                          # interactive interview + approvals
 ```
 
-Output goes to `.prodproxy/`: `context.db` (SQLite), `CONTEXT.md`, and `replica.log`.
+Output goes to `.prodproxy/`: `context.db` (SQLite), `traces.db`, `CONTEXT.md`, and `replica.log`.
 
 ## Status
 
@@ -39,5 +52,6 @@ The first version runs end to end against [slm-lab](https://github.com/ingalenir
 
 Next:
 - containers (podman/docker) for dependencies
+- OpenObserve as an optional trace and log backend
 - an LLM step in the harness loop to diagnose failed starts
 - recording real traffic for replay, alongside the synthetic traffic it generates now
