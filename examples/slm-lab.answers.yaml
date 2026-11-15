@@ -1,0 +1,46 @@
+# Answers to prodproxy's interview for slm-lab, so the run is repeatable.
+# No secrets in here: anything sensitive is referenced by env var name only.
+service:
+  name: slm-lab
+  repo: ../slm-lab
+  start: "uv run uvicorn slm_lab.api:app --port {port}"
+  health: /healthz
+  dependencies:
+    - "chat model: llama-server on :8081 (Qwen2.5-0.5B), shared with production on this laptop"
+    - "embedding model: llama-server on :8082 (bge-small), shared"
+
+logs:
+  mode: file
+  path: ../slm-lab/logs/slm-lab.jsonl
+  # The manual path: share a few OpenObserve links and prodproxy learns the pattern (illustrative links).
+  links:
+    - "https://observe.example.com/web/logs?org_identifier=lab&stream=slm_lab&query=U0VMRUNUICogRlJPTSAic2xtX2xhYiIgV0hFUkUgc3RhdHVzID0gNTAw&sql_mode=true&from=1763190000000000&to=1763193600000000&refresh=0"
+    - "https://observe.example.com/web/logs?org_identifier=lab&stream=slm_lab&query=U0VMRUNUICogRlJPTSAic2xtX2xhYiIgV0hFUkUgdG90YWxfbXMgPiAzMDAw&sql_mode=true&from=1763100000000000&to=1763103600000000&refresh=0"
+
+metrics:
+  mode: scrape
+  url: http://127.0.0.1:8090/metrics
+  prefix: slm_
+  histograms: [slm_match_seconds, slm_generation_seconds]
+
+db:
+  mode: sqlite
+  path: ../slm-lab/data/requests.db
+
+approval:
+  policy: read-only     # pre-approve read-only reads for this repeatable run; use 'ask' interactively
+
+replica:
+  cwd: ../slm-lab
+  start: "uv run uvicorn slm_lab.api:app --port {port} --log-level warning"
+  port: 8190
+  health: /healthz
+  health_timeout_s: 60
+
+load:
+  path: /match
+  field: jd
+  corpus: ../slm-lab/evals/jds.yaml
+  corpus_field: text
+  scale: 1.0          # production rate x scale
+  concurrency: 2
