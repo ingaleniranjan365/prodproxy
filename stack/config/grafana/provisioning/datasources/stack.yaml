@@ -1,0 +1,20 @@
+# Prometheus with exemplars linked to Jaeger: a dot on a latency panel opens that request's trace.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prom
+    type: prometheus
+    access: proxy
+    url: http://127.0.0.1:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 15s
+      exemplarTraceIdDestinations:
+        - name: trace_id              # the exemplar label the Collector writes
+          datasourceUid: jaeger
+          urlDisplayLabel: Open trace in Jaeger
+  - name: Jaeger
+    uid: jaeger
+    type: jaeger
+    access: proxy
+    url: http://127.0.0.1:16686
