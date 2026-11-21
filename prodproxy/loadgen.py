@@ -2,8 +2,15 @@
   steady: constant rate          ramp: 0 -> rate over the run
   spike:  base rate with a 5x burst in the middle third
   prod:   the rate and payload sizes learned from production logs
+
+replay=True sends whole corpus items as-is (shuffled, cycling) instead of building bodies of learned sizes: use it with
+a corpus of real inputs (e.g. real job descriptions, JSON Lines). guard=<file> pauses sending while that file says
+{"ok": false} (stack/guard.py writes it when the laptop is busy). In-flight requests are capped at `concurrency`:
+when the system slows down, the generator waits instead of piling work up.
 """
 from __future__ import annotations
+
+import json
 
 import asyncio
 import random
@@ -31,6 +38,8 @@ class LoadSpec:
     duration_s: int = 60
     concurrency: int = 2
     sizes: dict = dataclasses.field(default_factory=lambda: {"p10": 200, "p50": 400, "p90": 800})
+    replay: bool = False
+    guard: str = ""
 
 
 @dataclass
@@ -39,6 +48,7 @@ class LoadStatus:
     sent: int = 0
     ok: int = 0
     errors: int = 0
+    paused_s: float = 0.0
     latencies_ms: list = dataclasses.field(default_factory=list)
     started: float = 0.0
     spec: dict = dataclasses.field(default_factory=dict)
@@ -48,7 +58,7 @@ class LoadStatus:
         pick = lambda p: round(lat[min(len(lat) - 1, int(p * (len(lat) - 1)))]) if lat else None
         return {"running": self.running, "sent": self.sent, "ok": self.ok, "errors": self.errors,
                 "elapsed_s": round(time.time() - self.started, 1) if self.started else 0,
-                "p50_ms": pick(.5), "p95_ms": pick(.95), "spec": self.spec}
+                "p50_ms": pick(.5), "p95_ms": pick(.95), "paused_s": round(self.paused_s), "spec": self.spec}
 
 
 def rate_at(spec: LoadSpec, t: float) -> float:
@@ -60,8 +70,24 @@ def rate_at(spec: LoadSpec, t: float) -> float:
     return spec.rps
 
 
+def load_corpus(spec: LoadSpec) -> list[str]:
+    if not spec.corpus:
+        return ["load test " * 40]
+    f = Path(spec.corpus).expanduser()
+    if f.suffix in (".jsonl", ".ndjson"):
+        rows = [json.loads(l) for l in f.read_text().splitlines() if l.strip()]
+    else:
+        rows = yaml.safe_load(f.read_text())
+    return [r[spec.corpus_field] for r in rows if r.get(spec.corpus_field)]
+
+
 def bodies(spec: LoadSpec):
-    corpus = [c[spec.corpus_field] for c in yaml.safe_load(Path(spec.corpus).read_text())] if spec.corpus else ["load test " * 40]
+    corpus = load_corpus(spec)
+    if spec.replay:
+        while True:
+            order = random.sample(corpus, len(corpus))
+            for text in order:
+                yield {spec.field: text}
     lo, mid, hi = spec.sizes.get("p10") or 200, spec.sizes.get("p50") or 400, spec.sizes.get("p90") or 800
     while True:
         target = int(random.triangular(lo, hi, mid))
@@ -86,12 +112,27 @@ async def _run(spec: LoadSpec, status: LoadStatus) -> None:
                 except httpx.HTTPError:
                     status.errors += 1
                 status.latencies_ms.append((time.perf_counter() - t) * 1000)
-        tasks, t0 = [], time.time()
+        tasks, t0 = set(), time.time()
         while status.running and (elapsed := time.time() - t0) < spec.duration_s:
-            tasks.append(asyncio.create_task(one(next(gen))))
+            while not guard_ok(spec.guard):                       # the laptop is busy: wait, don't add load
+                await asyncio.sleep(2); status.paused_s += 2
+            while len(tasks) >= spec.concurrency:                 # cap in-flight work
+                _, tasks = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            tasks.add(asyncio.create_task(one(next(gen))))
             status.sent += 1
             await asyncio.sleep(1 / rate_at(spec, elapsed))
-        await asyncio.gather(*tasks)
+        if tasks:
+            await asyncio.gather(*tasks)
+
+
+def guard_ok(path: str) -> bool:
+    if not path:
+        return True
+    try:
+        g = json.loads(Path(path).expanduser().read_text())
+        return bool(g.get("ok", True)) and time.time() - g.get("ts", 0) < 30   # a stale guard file means no guard: stop
+    except (OSError, ValueError):
+        return False
 
 
 def run(spec: LoadSpec, status: LoadStatus | None = None) -> LoadStatus:

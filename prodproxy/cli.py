@@ -147,6 +147,12 @@ def main() -> None:
     ap.add_argument("--profile", default="steady", choices=loadgen.PROFILES)
     ap.add_argument("--rps", type=float, default=0.5)
     ap.add_argument("--concurrency", type=int, default=2)
+    ap.add_argument("--path", help="load: request path (default from answers, else /)")
+    ap.add_argument("--field", help="load: JSON field the corpus text goes into")
+    ap.add_argument("--corpus", help="load: YAML or JSON Lines file of inputs")
+    ap.add_argument("--corpus-field", help="load: field of each corpus item to send (default text)")
+    ap.add_argument("--replay", action="store_true", help="load: send whole corpus items as-is (real inputs)")
+    ap.add_argument("--guard", default="", help="load: pause while this guard file says ok=false (stack/guard.py)")
     a = ap.parse_args()
     out = Path(a.out)
 
@@ -158,7 +164,9 @@ def main() -> None:
     if a.command == "load":
         answers = load_answers(a.answers) if a.answers else None
         d = load_defaults(answers, a.target)
-        spec = loadgen.LoadSpec(**{**d, "profile": a.profile, "rps": a.rps, "duration_s": a.duration, "concurrency": a.concurrency})
+        over = {k: v for k, v in {"path": a.path, "field": a.field, "corpus": a.corpus, "corpus_field": a.corpus_field}.items() if v}
+        spec = loadgen.LoadSpec(**{**d, **over, "profile": a.profile, "rps": a.rps, "duration_s": a.duration, "concurrency": a.concurrency,
+                                   "replay": a.replay, "guard": a.guard})
         print(loadgen.run(spec).summary())
         return
 
