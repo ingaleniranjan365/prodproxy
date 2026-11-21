@@ -52,7 +52,7 @@ start() {
       S=$H/site; rm -rf "$S"; mkdir -p "$S"
       (cd "$SITE_SRC" && cp -R index.html posts.js resume.pdf og.png "$S/" 2>/dev/null)
       sed -i '' -e 's#<meta name="match-mode" content="off">#<meta name="match-mode" content="api">#' \
-        -e 's#</head>#<meta name="slm-api" content="http://127.0.0.1:8085"></head>#' "$S/index.html"
+        -e 's#<meta name="slm-api" content="[^"]*">#<meta name="slm-api" content="http://127.0.0.1:8085">#' "$S/index.html"
       (cd "$S" && nohup python3 -m http.server 8087 --bind 127.0.0.1 >"$L/app-site.log" 2>&1 & echo $! > "$R/app-site.pid"); wait_port 8087 ;;
     *) echo "unknown app: $n"; return 1 ;;
   esac
