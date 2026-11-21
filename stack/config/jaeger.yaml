@@ -1,0 +1,45 @@
+# Jaeger v2: trace store + UI (http://127.0.0.1:16686). Receives only from the Collector (OTLP on 14317/14318).
+# In-memory storage, capped, so it can't eat the laptop's RAM.
+service:
+  extensions: [jaeger_storage, jaeger_query, healthcheckv2]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [jaeger_storage_exporter]
+  telemetry:
+    resource:
+      service.name: jaeger
+    logs: { level: warn }
+    metrics:
+      level: basic
+      readers:
+        - pull: { exporter: { prometheus: { host: 127.0.0.1, port: 8887 } } }
+
+extensions:
+  healthcheckv2:
+    use_v2: true
+    http: { endpoint: 127.0.0.1:13134 }
+  jaeger_query:
+    storage:
+      traces: memstore
+    http: { endpoint: 127.0.0.1:16686 }
+    grpc: { endpoint: 127.0.0.1:16685 }
+  jaeger_storage:
+    backends:
+      memstore:
+        memory:
+          max_traces: 20000
+
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 127.0.0.1:14317 }
+      http: { endpoint: 127.0.0.1:14318 }
+
+processors:
+  batch: {}
+
+exporters:
+  jaeger_storage_exporter:
+    trace_storage: memstore

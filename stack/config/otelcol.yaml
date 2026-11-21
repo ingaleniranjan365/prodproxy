@@ -1,0 +1,87 @@
+# OpenTelemetry Collector: the one place every service sends its telemetry (OTLP on 4317/4318).
+#
+#   traces ──► span_metrics (RED metrics + exemplars, computed from EVERY span) ──► Prometheus (scrapes :8889)
+#          └─► [tail_sampling, switchable] ──► Jaeger (OTLP on 14317)
+#   metrics (Java agent: JVM, Hikari, HTTP; Python SDK) ──► Prometheus (:8889)
+#
+# Tail sampling ("keep only slow or failed traces") is written below but OFF: at this load every trace is cheap, and
+# exemplars computed from all spans would otherwise point at traces that were dropped. Turn it on by swapping the
+# traces/jaeger pipeline's processors to [memory_limiter, tail_sampling, batch].
+extensions:
+  health_check:
+    endpoint: 127.0.0.1:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 127.0.0.1:4317 }
+      http: { endpoint: 127.0.0.1:4318 }
+
+processors:
+  memory_limiter:            # the collector itself never grows past ~200 MB
+    check_interval: 2s
+    limit_mib: 200
+    spike_limit_mib: 50
+  batch:
+    timeout: 2s
+    send_batch_size: 512
+  tail_sampling:
+    decision_wait: 15s       # matches take seconds; wait for the whole trace (both Kafka hops) before deciding
+    num_traces: 5000
+    expected_new_traces_per_sec: 5
+    policies:
+      - name: errors
+        type: status_code
+        status_code: { status_codes: [ERROR] }
+      - name: slow
+        type: latency
+        latency: { threshold_ms: 3000 }
+      - name: baseline
+        type: probabilistic
+        probabilistic: { sampling_percentage: 10 }
+
+connectors:
+  span_metrics:
+    namespace: traces.span.metrics
+    metrics_flush_interval: 15s
+    histogram:
+      unit: ms
+      explicit:
+        buckets: [5ms, 10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2s, 3s, 5s, 8s, 13s, 20s, 30s]
+    dimensions:
+      - name: http.request.method
+      - name: http.response.status_code
+      - name: messaging.destination.name
+      - name: db.operation.name
+    exemplars:
+      enabled: true
+      max_per_data_point: 5
+
+exporters:
+  otlp/jaeger:
+    endpoint: 127.0.0.1:14317
+    tls: { insecure: true }
+  prometheus:
+    endpoint: 127.0.0.1:8889
+    enable_open_metrics: true          # exemplars are only exposed in OpenMetrics format
+    metric_expiration: 10m
+    resource_constant_labels:
+      included: [service.name]
+
+service:
+  extensions: [health_check]
+  telemetry:
+    logs: { level: warn }
+    metrics:
+      level: basic
+      readers:
+        - pull: { exporter: { prometheus: { host: 127.0.0.1, port: 8888 } } }
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [span_metrics, otlp/jaeger]
+    metrics:
+      receivers: [otlp, span_metrics]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus]

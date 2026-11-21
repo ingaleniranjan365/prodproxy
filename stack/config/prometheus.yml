@@ -1,0 +1,22 @@
+# Prometheus: scrapes the Collector (span metrics with exemplars, Java agent and Python metrics) and the stack itself.
+# Started with --enable-feature=exemplar-storage and a 2-day retention (stack.sh).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+storage:
+  exemplars:
+    max_exemplars: 50000
+
+scrape_configs:
+  - job_name: otel-collector              # everything the services send, plus RED metrics derived from traces
+    scrape_protocols: [OpenMetricsText1.0.0, OpenMetricsText0.0.1, PrometheusText0.0.4]   # OpenMetrics carries exemplars
+    static_configs: [{ targets: ["127.0.0.1:8889"] }]
+  - job_name: collector-self
+    static_configs: [{ targets: ["127.0.0.1:8888"] }]
+  - job_name: jaeger-self
+    static_configs: [{ targets: ["127.0.0.1:8887"] }]
+  - job_name: prometheus
+    static_configs: [{ targets: ["127.0.0.1:9090"] }]
+  - job_name: laptop                       # the load guard's view of the laptop (stack/guard.py)
+    static_configs: [{ targets: ["127.0.0.1:9101"] }]
