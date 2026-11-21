@@ -7,13 +7,13 @@
 #   stack/stack.sh logs <name>    tail a part's log
 #   stack/stack.sh pg-setup       (re)create the app's Postgres role and database
 #
-# Parts: postgres kafka jaeger otelcol prometheus grafana   (apps live in their repos; see apps.sh)
+# Parts: postgres kafka jaeger otelcol prometheus grafana guard   (apps live in their repos; see apps.sh)
 # Every part has a memory cap and listens on 127.0.0.1 only.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); H=${STACK_HOME:-$HOME/obs-stack}; B=$H/bin
 D=$H/data; L=$H/logs; R=$H/run; mkdir -p "$D" "$L" "$R"
-ALL=(postgres kafka jaeger otelcol prometheus grafana)
-PORT=( [0]=5433 [1]=9092 [2]=16686 [3]=4318 [4]=9090 [5]=3000 )
+ALL=(postgres kafka jaeger otelcol prometheus grafana guard)
+PORT=( [0]=5433 [1]=9092 [2]=16686 [3]=4318 [4]=9090 [5]=3000 [6]=9101 )
 port_of() { for i in "${!ALL[@]}"; do [ "${ALL[$i]}" = "$1" ] && echo "${PORT[$i]}"; done; }
 pid_of() { cat "$R/$1.pid" 2>/dev/null; }
 alive() { local p; p=$(pid_of "$1"); [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
@@ -68,6 +68,9 @@ start() {
       GF_PATHS_DATA=$D/grafana GF_PATHS_LOGS=$L/grafana GF_PATHS_PLUGINS=$D/grafana/plugins GF_PATHS_PROVISIONING=$P \
         nohup "$G/bin/grafana" server --homepath "$G" --config "$HERE/config/grafana/grafana.ini" >"$L/grafana.log" 2>&1 &
       echo $! > "$R/grafana.pid"; wait_port 3000 ;;
+    guard)
+      STACK_HOME=$H nohup uv run --quiet --no-project --with psutil --with prometheus-client python "$HERE/guard.py" >"$L/guard.log" 2>&1 &
+      echo $! > "$R/guard.pid"; wait_port 9101 ;;
     *) echo "unknown part: $n"; return 1 ;;
   esac
   alive "$n" && echo "  $n up on :$(port_of "$n")" || { echo "  $n FAILED (stack/stack.sh logs $n)"; return 1; }

@@ -58,7 +58,7 @@ connectors:
       max_per_data_point: 5
 
 exporters:
-  otlp/jaeger:
+  otlp_grpc/jaeger:
     endpoint: 127.0.0.1:14317
     tls: { insecure: true }
   prometheus:
@@ -80,7 +80,7 @@ service:
     traces:
       receivers: [otlp]
       processors: [memory_limiter, batch]
-      exporters: [span_metrics, otlp/jaeger]
+      exporters: [span_metrics, otlp_grpc/jaeger]
     metrics:
       receivers: [otlp, span_metrics]
       processors: [memory_limiter, batch]
