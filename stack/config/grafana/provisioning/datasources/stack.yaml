@@ -10,8 +10,10 @@ datasources:
     jsonData:
       timeInterval: 15s
       exemplarTraceIdDestinations:
-        - name: trace_id              # the exemplar label the Collector writes
-          datasourceUid: jaeger
+        # the exemplar label the Collector writes is trace_id; the link opens Jaeger's own UI (waterfall + trace graph).
+        # (Grafana's Jaeger data source still calls Jaeger's legacy /api/services, which Jaeger 2.23 removed.)
+        - name: trace_id
+          url: http://127.0.0.1:16686/trace/$${__value.raw}   # $$ escapes Grafana's env-var interpolation
           urlDisplayLabel: Open trace in Jaeger
   - name: Jaeger
     uid: jaeger
