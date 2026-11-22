@@ -3,3 +3,4 @@ __pycache__/
 .prodproxy/
 .DS_Store
 .env
+stack/gke/.tag.*

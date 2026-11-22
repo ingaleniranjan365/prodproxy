@@ -1,0 +1,111 @@
+# Every namespace denies all ingress; then each allowed flow is listed. Enforced by Dataplane V2 (eBPF).
+# (Kubelet health probes and `kubectl port-forward` are not pod-to-pod traffic and are unaffected.)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: matchme}
+spec: {podSelector: {}, policyTypes: [Ingress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: data}
+spec: {podSelector: {}, policyTypes: [Ingress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: observability}
+spec: {podSelector: {}, policyTypes: [Ingress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: ops}
+spec: {podSelector: {}, policyTypes: [Ingress]}
+---
+# matchme: the internet (already narrowed to allowed IPs by the load balancer's firewall) -> edge -> gateway -> slm-lab -> slm-server
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: edge-from-lb, namespace: matchme}
+spec:
+  podSelector: {matchLabels: {app: edge}}
+  ingress: [{from: [{ipBlock: {cidr: 0.0.0.0/0}}], ports: [{port: 8080}]}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: gateway-from-edge, namespace: matchme}
+spec:
+  podSelector: {matchLabels: {app: gateway}}
+  ingress: [{from: [{podSelector: {matchLabels: {app: edge}}}], ports: [{port: 8085}]}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: slm-lab-from-gateway, namespace: matchme}
+spec:
+  podSelector: {matchLabels: {app: slm-lab}}
+  ingress: [{from: [{podSelector: {matchLabels: {app: gateway}}}], ports: [{port: 8090}]}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: slm-server-from-callers, namespace: matchme}
+spec:
+  podSelector: {matchLabels: {app: slm-server}}
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: slm-lab}}}, {podSelector: {matchLabels: {app: shadow-scorer}}}]
+      ports: [{port: 8095}]
+---
+# data: only the services that own a connection reach Postgres and Kafka
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: postgres-clients, namespace: data}
+spec:
+  podSelector: {matchLabels: {app: postgres}}
+  ingress:
+    - from:
+        - {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: matchme}}, podSelector: {matchExpressions: [{key: app, operator: In, values: [gateway, dataset-sink, shadow-scorer]}]}}
+      ports: [{port: 5432}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: kafka-clients, namespace: data}
+spec:
+  podSelector: {matchLabels: {app: kafka}}
+  ingress:
+    - from:
+        - {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: matchme}}, podSelector: {matchExpressions: [{key: app, operator: In, values: [gateway, dataset-sink, shadow-scorer]}]}}
+        - {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}, podSelector: {matchExpressions: [{key: app, operator: In, values: [otel-edge, otel-ingest, prodproxy]}]}}
+        - {podSelector: {matchExpressions: [{key: app, operator: In, values: [kafka, kafka-topics]}]}}
+      ports: [{port: 9092}, {port: 9093}]
+---
+# observability: apps send OTLP to the edge Collector; Prometheus scrapes; Grafana reads Prometheus; ingest feeds Jaeger
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: otel-edge-ingress, namespace: observability}
+spec:
+  podSelector: {matchLabels: {app: otel-edge}}
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: matchme}}}]
+      ports: [{port: 4317}, {port: 4318}]
+    - from: [{podSelector: {matchLabels: {app: prometheus}}}]
+      ports: [{port: 8889}, {port: 8888}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: otel-ingest-scrape, namespace: observability}
+spec:
+  podSelector: {matchLabels: {app: otel-ingest}}
+  ingress: [{from: [{podSelector: {matchLabels: {app: prometheus}}}], ports: [{port: 8889}, {port: 8888}]}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: jaeger-ingress, namespace: observability}
+spec:
+  podSelector: {matchLabels: {app: jaeger}}
+  ingress:
+    - {from: [{podSelector: {matchLabels: {app: otel-ingest}}}], ports: [{port: 4317}]}
+    - {from: [{podSelector: {matchLabels: {app: prometheus}}}], ports: [{port: 8887}]}
+    - {from: [{podSelector: {matchLabels: {app: grafana}}}], ports: [{port: 16686}]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: prometheus-from-grafana, namespace: observability}
+spec:
+  podSelector: {matchLabels: {app: prometheus}}
+  ingress: [{from: [{podSelector: {matchLabels: {app: grafana}}}], ports: [{port: 9090}]}]

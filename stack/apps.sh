@@ -6,7 +6,8 @@
 # Parts, in start order:
 #   slm       SLM server. SLM_SERVER_URL set (e.g. the GCP VM) -> nothing local starts; otherwise a STUB on :8095 (no model)
 #   slmlab    slm-lab API (Python, FastAPI) on :8090, OpenTelemetry zero-code instrumentation
-#   worker    explain-worker (Python, Kafka consumer), OpenTelemetry zero-code instrumentation
+#   sink      dataset-sink (Python, Kafka consumer of matchme.interactions -> Postgres), off the request path
+#   shadow    shadow-scorer (Python, Kafka consumer: candidate score head vs live), off the request path
 #   gateway   match-gateway (Java 21, Spring Boot) on :8085, OpenTelemetry Java agent
 #   site      the website on :8087 with Match me pointed at the gateway (a local copy; the public site is untouched)
 set -uo pipefail
@@ -16,7 +17,7 @@ JAVA=${JAVA_HOME:-/usr/local/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home}/b
 set -a; [ -f "$LAB/.env" ] && source "$LAB/.env"; set +a       # SLM_SERVER_TOKEN (and SLM_SERVER_URL when on GCP)
 REMOTE_SLM=${SLM_SERVER_URL:-}
 export SLM_SERVER_URL=${SLM_SERVER_URL:-http://127.0.0.1:8095}
-ALL=(slm slmlab worker gateway site)
+ALL=(slm slmlab sink shadow gateway site)
 pid_of() { cat "$R/app-$1.pid" 2>/dev/null; }
 alive() { local p; p=$(pid_of "$1"); [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
 wait_port() { for _ in $(seq 1 90); do nc -z 127.0.0.1 "$1" 2>/dev/null && return 0; sleep 1; done; return 1; }
@@ -38,13 +39,14 @@ start() {
     slmlab)
       (cd "$LAB" && otel_py slm-lab && nohup env -u VIRTUAL_ENV uv run opentelemetry-instrument uvicorn slm_lab.api:app \
         --host 127.0.0.1 --port 8090 --log-level warning >"$L/app-slmlab.log" 2>&1 & echo $! > "$R/app-slmlab.pid"); wait_port 8090 ;;
-    worker)
-      (cd "$LAB" && otel_py explain-worker && nohup env -u VIRTUAL_ENV uv run opentelemetry-instrument python -m slm_lab.worker \
-        >"$L/app-worker.log" 2>&1 & echo $! > "$R/app-worker.pid"); sleep 4 ;;
+    sink|shadow)
+      role=$([ "$n" = sink ] && echo dataset-sink || echo shadow-scorer)
+      (cd "$LAB" && otel_py "$role" && PGPORT=5433 PGDATABASE=matchgw PGUSER=matchgw PGPASSWORD=matchgw nohup env -u VIRTUAL_ENV \
+        uv run opentelemetry-instrument python -m slm_lab.consumers "$role" >"$L/app-$n.log" 2>&1 & echo $! > "$R/app-$n.pid"); sleep 3 ;;
     gateway)
       JAR=$LAB/gateway/target/match-gateway-0.1.0.jar
       [ -f "$JAR" ] || (cd "$LAB/gateway" && JAVA_HOME=${JAVA%/bin/java} mvn -q -DskipTests package) || return 1
-      nohup "$JAVA" -Xms128m -Xmx384m -XX:+UseG1GC \
+      DB_URL=jdbc:postgresql://127.0.0.1:5433/matchgw DB_USER=matchgw DB_PASSWORD=matchgw nohup "$JAVA" -Xms128m -Xmx384m -XX:+UseG1GC \
         -javaagent:"$H/bin/opentelemetry-javaagent.jar" -Dotel.javaagent.configuration-file="$LAB/gateway/otel-agent.properties" \
         -jar "$JAR" >"$L/app-gateway.log" 2>&1 &
       echo $! > "$R/app-gateway.pid"; wait_port 8085 ;;
@@ -52,6 +54,7 @@ start() {
       S=$H/site; rm -rf "$S"; mkdir -p "$S"
       (cd "$SITE_SRC" && cp -R index.html posts.js resume.pdf og.png "$S/" 2>/dev/null)
       sed -i '' -e 's#<meta name="match-mode" content="off">#<meta name="match-mode" content="api">#' \
+        -e 's#<meta name="ask-mode" content="off">#<meta name="ask-mode" content="api">#' \
         -e 's#<meta name="slm-api" content="[^"]*">#<meta name="slm-api" content="http://127.0.0.1:8085">#' "$S/index.html"
       (cd "$S" && nohup python3 -m http.server 8087 --bind 127.0.0.1 >"$L/app-site.log" 2>&1 & echo $! > "$R/app-site.pid"); wait_port 8087 ;;
     *) echo "unknown app: $n"; return 1 ;;

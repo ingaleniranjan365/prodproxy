@@ -1,0 +1,360 @@
+# Telemetry: apps -> otel-edge -> Kafka otlp_spans -> otel-ingest -> Jaeger + span metrics -> Prometheus -> Grafana.
+#                                       \-> prodproxy (its own consumer group: every span, at its own pace)
+# Why Kafka in the middle: the edge Collector only has to hand spans to a durable log, so a slow or restarting Jaeger
+# (or ingest Collector) never makes apps drop spans; ingest can be replayed; and more readers (prodproxy) cost nothing.
+# Metrics stay off Kafka: Prometheus pulls them from the Collectors' /metrics every 15 s.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: otel-edge, namespace: observability}
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc: {endpoint: 0.0.0.0:4317}
+          http: {endpoint: 0.0.0.0:4318}
+    processors:
+      memory_limiter: {check_interval: 2s, limit_mib: 200, spike_limit_mib: 50}
+      batch: {timeout: 2s, send_batch_size: 512, send_batch_max_size: 1024}
+    exporters:
+      kafka:
+        brokers: [kafka-0.kafka.data.svc.cluster.local:9092]
+        protocol_version: 3.6.0
+        traces: {topic: otlp_spans, encoding: otlp_proto}
+        producer: {compression: lz4, max_message_bytes: 4000000, required_acks: 1}
+      prometheus:
+        endpoint: 0.0.0.0:8889
+        enable_open_metrics: true
+        metric_expiration: 10m
+        resource_to_telemetry_conversion: {enabled: false}
+        resource_constant_labels: {included: [service.name]}
+    extensions:
+      health_check: {endpoint: 0.0.0.0:13133}
+    service:
+      extensions: [health_check]
+      telemetry:
+        logs: {level: warn}
+        metrics: {level: basic, readers: [{pull: {exporter: {prometheus: {host: 0.0.0.0, port: 8888}}}}]}
+      pipelines:
+        traces: {receivers: [otlp], processors: [memory_limiter, batch], exporters: [kafka]}
+        metrics: {receivers: [otlp], processors: [memory_limiter, batch], exporters: [prometheus]}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: otel-ingest, namespace: observability}
+data:
+  config.yaml: |
+    receivers:
+      kafka:
+        brokers: [kafka-0.kafka.data.svc.cluster.local:9092]
+        protocol_version: 3.6.0
+        group_id: otel-ingest
+        initial_offset: latest
+        traces: {topics: [otlp_spans], encoding: otlp_proto}
+      kafkametrics:                 # consumer lag per group: is any async reader falling behind?
+        brokers: [kafka-0.kafka.data.svc.cluster.local:9092]
+        protocol_version: 3.6.0
+        scrapers: [brokers, topics, consumers]
+        collection_interval: 15s
+    processors:
+      memory_limiter: {check_interval: 2s, limit_mib: 200, spike_limit_mib: 50}
+      batch: {timeout: 2s, send_batch_size: 512}
+    connectors:
+      span_metrics:
+        namespace: traces.span.metrics
+        metrics_flush_interval: 15s
+        histogram:
+          unit: ms
+          explicit: {buckets: [5ms, 10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2s, 3s, 5s, 8s, 13s, 20s, 30s]}
+        dimensions:
+          - {name: http.request.method}
+          - {name: http.response.status_code}
+          - {name: messaging.destination.name}
+          - {name: db.operation.name}
+          - {name: ask.route}
+        exemplars: {enabled: true, max_per_data_point: 5}
+    exporters:
+      otlp_grpc/jaeger:
+        endpoint: jaeger.observability.svc.cluster.local:4317
+        tls: {insecure: true}
+      prometheus:
+        endpoint: 0.0.0.0:8889
+        enable_open_metrics: true
+        metric_expiration: 10m
+        resource_constant_labels: {included: [service.name]}
+    extensions:
+      health_check: {endpoint: 0.0.0.0:13133}
+    service:
+      extensions: [health_check]
+      telemetry:
+        logs: {level: warn}
+        metrics: {level: basic, readers: [{pull: {exporter: {prometheus: {host: 0.0.0.0, port: 8888}}}}]}
+      pipelines:
+        traces: {receivers: [kafka], processors: [memory_limiter, batch], exporters: [span_metrics, otlp_grpc/jaeger]}
+        metrics: {receivers: [span_metrics, kafkametrics], processors: [memory_limiter, batch], exporters: [prometheus]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: otel-edge, namespace: observability, labels: {app: otel-edge, app.kubernetes.io/part-of: matchme}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: otel-edge}}
+  template:
+    metadata: {labels: {app: otel-edge, app.kubernetes.io/part-of: matchme}, annotations: {config: "${CFG_HASH}"}}
+    spec:
+      serviceAccountName: telemetry
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: otelcol
+          image: ${HUB}/otel/opentelemetry-collector-contrib:0.165.0
+          args: ["--config=/conf/config.yaml"]
+          env: [{name: GOMEMLIMIT, value: 200MiB}]
+          ports: [{containerPort: 4317}, {containerPort: 4318}, {containerPort: 8889}, {containerPort: 8888}]
+          readinessProbe: {httpGet: {path: /, port: 13133}}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 300Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: conf, mountPath: /conf}]
+      volumes: [{name: conf, configMap: {name: otel-edge}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: otel-edge, namespace: observability}
+spec:
+  selector: {app: otel-edge}
+  ports: [{name: grpc, port: 4317}, {name: http, port: 4318}, {name: metrics, port: 8889}, {name: self, port: 8888}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: otel-ingest, namespace: observability, labels: {app: otel-ingest, app.kubernetes.io/part-of: matchme}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: otel-ingest}}
+  template:
+    metadata: {labels: {app: otel-ingest, app.kubernetes.io/part-of: matchme}, annotations: {config: "${CFG_HASH}"}}
+    spec:
+      serviceAccountName: telemetry
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: otelcol
+          image: ${HUB}/otel/opentelemetry-collector-contrib:0.165.0
+          args: ["--config=/conf/config.yaml"]
+          env: [{name: GOMEMLIMIT, value: 200MiB}]
+          ports: [{containerPort: 8889}, {containerPort: 8888}]
+          readinessProbe: {httpGet: {path: /, port: 13133}}
+          resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {memory: 320Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: conf, mountPath: /conf}]
+      volumes: [{name: conf, configMap: {name: otel-ingest}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: otel-ingest, namespace: observability}
+spec:
+  selector: {app: otel-ingest}
+  ports: [{name: metrics, port: 8889}, {name: self, port: 8888}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: jaeger, namespace: observability}
+data:
+  config.yaml: |
+    service:
+      extensions: [jaeger_storage, jaeger_query, healthcheckv2]
+      pipelines:
+        traces: {receivers: [otlp], processors: [batch], exporters: [jaeger_storage_exporter]}
+      telemetry:
+        resource: {attributes: [{name: service.name, value: jaeger}]}
+        logs: {level: warn}
+        metrics: {level: basic, readers: [{pull: {exporter: {prometheus: {host: 0.0.0.0, port: 8887}}}}]}
+    extensions:
+      healthcheckv2: {use_v2: true, http: {endpoint: 0.0.0.0:13133}}
+      jaeger_query: {storage: {traces: memstore}, http: {endpoint: 0.0.0.0:16686}, grpc: {endpoint: 0.0.0.0:16685}}
+      jaeger_storage: {backends: {memstore: {memory: {max_traces: 20000}}}}
+    receivers:
+      otlp: {protocols: {grpc: {endpoint: 0.0.0.0:4317}}}
+    processors:
+      batch: {}
+    exporters:
+      jaeger_storage_exporter: {trace_storage: memstore}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: jaeger, namespace: observability, labels: {app: jaeger, app.kubernetes.io/part-of: matchme}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: jaeger}}
+  template:
+    metadata: {labels: {app: jaeger, app.kubernetes.io/part-of: matchme}, annotations: {config: "${CFG_HASH}"}}
+    spec:
+      serviceAccountName: telemetry
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: jaeger
+          image: ${HUB}/jaegertracing/jaeger:2.23.0
+          args: ["--config", "/conf/config.yaml"]
+          env: [{name: GOMEMLIMIT, value: 300MiB}]
+          ports: [{containerPort: 16686}, {containerPort: 4317}, {containerPort: 8887}]
+          readinessProbe: {httpGet: {path: /status, port: 13133}}
+          resources: {requests: {cpu: 50m, memory: 256Mi}, limits: {memory: 400Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: conf, mountPath: /conf}]
+      volumes: [{name: conf, configMap: {name: jaeger}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: jaeger, namespace: observability}
+spec:
+  selector: {app: jaeger}
+  ports: [{name: ui, port: 16686}, {name: otlp, port: 4317}, {name: self, port: 8887}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: prometheus, namespace: observability}
+data:
+  prometheus.yml: |
+    global: {scrape_interval: 15s, evaluation_interval: 15s}
+    storage: {exemplars: {max_exemplars: 50000}}
+    scrape_configs:
+      - job_name: otel-edge          # app metrics: JVM, HikariCP, HTTP, Kafka client, the shadow scorer's comparisons
+        scrape_protocols: [OpenMetricsText1.0.0, OpenMetricsText0.0.1, PrometheusText0.0.4]
+        static_configs: [{targets: ["otel-edge.observability.svc.cluster.local:8889"]}]
+      - job_name: otel-ingest        # span metrics with exemplars, Kafka consumer lag
+        scrape_protocols: [OpenMetricsText1.0.0, OpenMetricsText0.0.1, PrometheusText0.0.4]
+        static_configs: [{targets: ["otel-ingest.observability.svc.cluster.local:8889"]}]
+      - job_name: collectors-self
+        static_configs: [{targets: ["otel-edge.observability.svc.cluster.local:8888", "otel-ingest.observability.svc.cluster.local:8888"]}]
+      - job_name: jaeger-self
+        static_configs: [{targets: ["jaeger.observability.svc.cluster.local:8887"]}]
+      - job_name: prometheus
+        static_configs: [{targets: ["127.0.0.1:9090"]}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: prometheus, namespace: observability, labels: {app: prometheus, app.kubernetes.io/part-of: matchme}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: prometheus}}
+  template:
+    metadata: {labels: {app: prometheus, app.kubernetes.io/part-of: matchme}, annotations: {config: "${CFG_HASH}"}}
+    spec:
+      serviceAccountName: telemetry
+      securityContext: {runAsNonRoot: true, runAsUser: 65534, fsGroup: 65534, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: prometheus
+          image: ${HUB}/prom/prometheus:v3.16.0
+          args: ["--config.file=/conf/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=2d",
+                 "--enable-feature=exemplar-storage", "--web.listen-address=0.0.0.0:9090"]
+          ports: [{containerPort: 9090}]
+          readinessProbe: {httpGet: {path: /-/ready, port: 9090}}
+          resources: {requests: {cpu: 100m, memory: 384Mi}, limits: {memory: 768Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: conf, mountPath: /conf}, {name: tsdb, mountPath: /prometheus}]
+      volumes: [{name: conf, configMap: {name: prometheus}}, {name: tsdb, emptyDir: {sizeLimit: 2Gi}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: prometheus, namespace: observability}
+spec:
+  selector: {app: prometheus}
+  ports: [{name: web, port: 9090}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: grafana-provisioning, namespace: observability}
+data:
+  datasources.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        uid: prom
+        type: prometheus
+        access: proxy
+        url: http://prometheus.observability.svc.cluster.local:9090
+        isDefault: true
+        jsonData:
+          timeInterval: 15s
+          exemplarTraceIdDestinations:
+            # opens Jaeger's own UI through `gke/cluster.sh ui` (port-forward to 127.0.0.1:16686)
+            - {name: trace_id, url: "http://127.0.0.1:16686/trace/$${__value.raw}", urlDisplayLabel: Open trace in Jaeger}
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - {name: matchme, folder: Match me (GKE), type: file, allowUiUpdates: true, options: {path: /dashboards}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: grafana, namespace: observability, labels: {app: grafana, app.kubernetes.io/part-of: matchme}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: grafana}}
+  template:
+    metadata: {labels: {app: grafana, app.kubernetes.io/part-of: matchme}, annotations: {config: "${CFG_HASH}"}}
+    spec:
+      serviceAccountName: grafana
+      securityContext: {runAsNonRoot: true, runAsUser: 472, fsGroup: 472, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: grafana
+          image: ${HUB}/grafana/grafana:13.2.6
+          env:
+            - {name: GF_SECURITY_ADMIN_USER, value: admin}
+            - {name: GF_SECURITY_ADMIN_PASSWORD__FILE, value: /secrets/grafana-admin}
+            - {name: GF_AUTH_ANONYMOUS_ENABLED, value: "false"}
+            - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
+            - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false"}
+            - {name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES, value: "false"}
+            - {name: GF_NEWS_NEWS_FEED_ENABLED, value: "false"}
+            - {name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true"}     # no internet in this cluster
+            - {name: GF_LOG_LEVEL, value: warn}
+          ports: [{containerPort: 3000}]
+          readinessProbe: {httpGet: {path: /api/health, port: 3000}}
+          resources: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 384Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: provisioning, mountPath: /etc/grafana/provisioning/datasources/datasources.yaml, subPath: datasources.yaml}
+            - {name: provisioning, mountPath: /etc/grafana/provisioning/dashboards/dashboards.yaml, subPath: dashboards.yaml}
+            - {name: dashboards, mountPath: /dashboards}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+            - {name: data, mountPath: /var/lib/grafana}
+      volumes:
+        - {name: provisioning, configMap: {name: grafana-provisioning}}
+        - {name: dashboards, configMap: {name: grafana-dashboards}}
+        - {name: data, emptyDir: {}}
+        - name: secrets
+          csi: {driver: secrets-store-gke.csi.k8s.io, readOnly: true, volumeAttributes: {secretProviderClass: grafana}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: grafana, namespace: observability}
+spec:
+  selector: {app: grafana}
+  ports: [{name: web, port: 3000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: prodproxy, namespace: observability, labels: {app: prodproxy, app.kubernetes.io/part-of: matchme}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: prodproxy}}
+  template:
+    metadata: {labels: {app: prodproxy, app.kubernetes.io/part-of: matchme}}
+    spec:
+      serviceAccountName: telemetry
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: prodproxy
+          image: ${REG}/prodproxy:${TAG_CPU}
+          env:
+            - {name: PRODPROXY_KAFKA, value: "kafka-0.kafka.data.svc.cluster.local:9092"}
+            - {name: PRODPROXY_KAFKA_TOPIC, value: otlp_spans}
+          ports: [{containerPort: 8080}]
+          resources: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, emptyDir: {sizeLimit: 2Gi}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: prodproxy, namespace: observability}
+spec:
+  selector: {app: prodproxy}
+  ports: [{name: web, port: 8080}]

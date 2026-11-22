@@ -1,0 +1,128 @@
+# Namespaces by role, and the service accounts pods run as (Workload Identity maps these to Google identities).
+apiVersion: v1
+kind: Namespace
+metadata: {name: matchme, labels: {app.kubernetes.io/part-of: matchme, role: apps}}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: data, labels: {app.kubernetes.io/part-of: matchme, role: data}}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: observability, labels: {app.kubernetes.io/part-of: matchme, role: observability}}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: ops, labels: {app.kubernetes.io/part-of: matchme, role: ops}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: postgres, namespace: data}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: kafka, namespace: data}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: gateway, namespace: matchme}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: slm-lab, namespace: matchme}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: slm-server, namespace: matchme}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: dataset-sink, namespace: matchme}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: shadow-scorer, namespace: matchme}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: edge, namespace: matchme}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: grafana, namespace: observability}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: telemetry, namespace: observability}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: deadline
+  namespace: ops
+  annotations: {iam.gke.io/gcp-service-account: gke-deadline@${PROJECT}.iam.gserviceaccount.com}
+---
+# Secret Manager secrets, mounted as files (GKE Secret Manager add-on). One class per namespace.
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata: {name: secrets, namespace: data}
+spec:
+  provider: gke
+  parameters:
+    secrets: |
+      - resourceName: "projects/${PROJECT}/secrets/postgres-password/versions/latest"
+        path: "postgres-password"
+---
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata: {name: slm-token, namespace: matchme}
+spec:
+  provider: gke
+  parameters:
+    secrets: |
+      - resourceName: "projects/${PROJECT}/secrets/slm-server-token/versions/latest"
+        path: "slm-server-token"
+---
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata: {name: gateway, namespace: matchme}
+spec:
+  provider: gke
+  parameters:
+    secrets: |
+      - resourceName: "projects/${PROJECT}/secrets/postgres-password/versions/latest"
+        path: "postgres-password"
+      - resourceName: "projects/${PROJECT}/secrets/ip-salt/versions/latest"
+        path: "ip-salt"
+---
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata: {name: db, namespace: matchme}
+spec:
+  provider: gke
+  parameters:
+    secrets: |
+      - resourceName: "projects/${PROJECT}/secrets/postgres-password/versions/latest"
+        path: "postgres-password"
+---
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata: {name: shadow, namespace: matchme}
+spec:
+  provider: gke
+  parameters:
+    secrets: |
+      - resourceName: "projects/${PROJECT}/secrets/postgres-password/versions/latest"
+        path: "postgres-password"
+      - resourceName: "projects/${PROJECT}/secrets/slm-server-token/versions/latest"
+        path: "slm-server-token"
+---
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata: {name: grafana, namespace: observability}
+spec:
+  provider: gke
+  parameters:
+    secrets: |
+      - resourceName: "projects/${PROJECT}/secrets/grafana-admin/versions/latest"
+        path: "grafana-admin"

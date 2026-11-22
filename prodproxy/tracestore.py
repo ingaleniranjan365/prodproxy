@@ -4,10 +4,15 @@ Receives OpenTelemetry traces over OTLP/HTTP (protobuf or JSON) on /v1/traces, k
 a UI to search traces, see the latency distribution, open a waterfall, and start configurable load.
 
     prodproxy traces --db .prodproxy/traces.db --port 4318 --answers examples/slm-lab.answers.yaml
+
+It can also read the spans from Kafka instead of (or as well as) receiving them: with PRODPROXY_KAFKA=<bootstrap> it
+consumes the `otlp_spans` topic (OTLP protobuf, what the Collector's kafka exporter writes) as its own consumer group,
+so prodproxy sees every span the observability pipeline sees, at its own pace, without touching that pipeline.
 """
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 from pathlib import Path
@@ -53,6 +58,28 @@ def _val(v):
     return getattr(v, which) if which else None
 
 
+def _kafka_tap(store) -> None:
+    """Consume OTLP spans from Kafka (group `prodproxy`) into the same store the HTTP receiver fills."""
+    from confluent_kafka import Consumer
+    topic = os.getenv("PRODPROXY_KAFKA_TOPIC", "otlp_spans")
+    c = Consumer({"bootstrap.servers": os.environ["PRODPROXY_KAFKA"], "group.id": os.getenv("PRODPROXY_KAFKA_GROUP", "prodproxy"),
+                  "auto.offset.reset": "earliest", "enable.auto.commit": True})
+    c.subscribe([topic])
+    n = 0
+    while True:
+        for m in c.consume(num_messages=100, timeout=1.0):
+            if m.error():
+                continue
+            req = ExportTraceServiceRequest()
+            try:
+                req.ParseFromString(m.value())
+                n += store(req)
+            except Exception as e:      # a bad message must not stop the tap
+                print(json.dumps({"tap": "skip", "error": str(e)[:200]}))
+        if n and n % 1000 < 100:
+            print(json.dumps({"tap": topic, "spans": n}), flush=True)
+
+
 def create_app(db_path: Path, load_defaults: dict | None = None) -> FastAPI:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     lock = threading.Lock()
@@ -61,14 +88,7 @@ def create_app(db_path: Path, load_defaults: dict | None = None) -> FastAPI:
     app = FastAPI(title="prodproxy trace store")
     load_status = LoadStatus()
 
-    @app.post("/v1/traces")
-    async def ingest(request: Request):
-        body = await request.body()
-        req = ExportTraceServiceRequest()
-        if "json" in request.headers.get("content-type", ""):
-            Parse(body.decode(), req)
-        else:
-            req.ParseFromString(body)
+    def store(req: ExportTraceServiceRequest) -> int:
         rows = []
         for rs in req.resource_spans:
             res = {kv.key: _val(kv.value) for kv in rs.resource.attributes}
@@ -82,7 +102,21 @@ def create_app(db_path: Path, load_defaults: dict | None = None) -> FastAPI:
         with lock:
             con.executemany("insert or replace into spans values (?,?,?,?,?,?,?,?,?,?,?)", rows)
             con.commit()
+        return len(rows)
+
+    @app.post("/v1/traces")
+    async def ingest(request: Request):
+        body = await request.body()
+        req = ExportTraceServiceRequest()
+        if "json" in request.headers.get("content-type", ""):
+            Parse(body.decode(), req)
+        else:
+            req.ParseFromString(body)
+        store(req)
         return {}
+
+    if os.getenv("PRODPROXY_KAFKA"):
+        threading.Thread(target=_kafka_tap, args=(store,), daemon=True, name="kafka-tap").start()
 
     @app.get("/api/services")
     def services():

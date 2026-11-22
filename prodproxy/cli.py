@@ -114,7 +114,9 @@ def serve_traces(db: Path, port: int, load_defaults: dict | None, background: bo
     import threading
     import uvicorn
     from .tracestore import create_app
-    server = uvicorn.Server(uvicorn.Config(create_app(db, load_defaults), host="127.0.0.1", port=port, log_level="warning"))
+    import os
+    host = os.getenv("PRODPROXY_BIND", "127.0.0.1")
+    server = uvicorn.Server(uvicorn.Config(create_app(db, load_defaults), host=host, port=port, log_level="warning"))
     if not background:
         server.run()
         return None

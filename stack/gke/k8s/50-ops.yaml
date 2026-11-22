@@ -1,0 +1,117 @@
+# The deadline enforcer: every 5 minutes, compare the time boxes in ops/deadlines with now and switch things off.
+# Runs inside the cluster, so it works with the laptop closed. Its Google identity (gke-deadline@) can only read the
+# cluster and resize node pools; its Kubernetes role can only scale the GPU server, edit two Services and its ConfigMap.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: deadline-script, namespace: ops}
+data:
+  deadline.py: |
+    import json, os, ssl, time, urllib.request
+    P, Z, C = os.environ["PROJECT"], os.environ["ZONE"], os.environ["CLUSTER"]
+    SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+    CTX = ssl.create_default_context(cafile=f"{SA}/ca.crt")
+
+    def call(url, method="GET", body=None, headers=None, ctx=None):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+        with urllib.request.urlopen(req, context=ctx, timeout=30) as r:
+            return json.loads(r.read() or b"{}")
+
+    def k8s(method, path, body=None, ctype="application/merge-patch+json"):
+        tok = open(f"{SA}/token").read()
+        return call(f"https://kubernetes.default.svc{path}", method, body,
+                    {"Authorization": f"Bearer {tok}", "Content-Type": ctype}, CTX)
+
+    def gke(method, path, body=None):
+        tok = call("http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
+                   headers={"Metadata-Flavor": "Google"})["access_token"]
+        base = f"https://container.googleapis.com/v1/projects/{P}/locations/{Z}"
+        op = call(f"{base}/clusters/{C}{path}", method, body, {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
+        for _ in range(60):                       # GKE runs one operation at a time: wait for this one
+            if op.get("status") == "DONE":
+                return op
+            time.sleep(5)
+            op = call(f"{base}/operations/{op['name']}", headers={"Authorization": f"Bearer {tok}"})
+        return op
+
+    def safe(what, fn):
+        try:
+            fn(); print(json.dumps({"done": what}))
+        except Exception as e:
+            print(json.dumps({"failed": what, "error": str(e)[:300]}))
+
+    def gpu_off():
+        safe("service slm-server -> stub", lambda: k8s("PATCH", "/api/v1/namespaces/matchme/services/slm-server",
+             {"spec": {"selector": {"app": "slm-server", "mode": "stub"}}}))
+        safe("slm-server-gpu -> 0", lambda: k8s("PATCH", "/apis/apps/v1/namespaces/matchme/deployments/slm-server-gpu/scale",
+             {"spec": {"replicas": 0}}))
+        safe("gpu pool autoscaling off", lambda: gke("POST", "/nodePools/gpu:setAutoscaling", {"autoscaling": {"enabled": False}}))
+        safe("gpu pool -> 0 nodes", lambda: gke("POST", "/nodePools/gpu:setSize", {"nodeCount": 0}))
+        k8s("PATCH", "/api/v1/namespaces/ops/configmaps/deadlines", {"data": {"gpu_end": "0"}})
+
+    def cluster_off():
+        gpu_off()
+        safe("delete load balancer (service edge)", lambda: k8s("DELETE", "/api/v1/namespaces/matchme/services/edge"))
+        k8s("PATCH", "/api/v1/namespaces/ops/configmaps/deadlines", {"data": {"cluster_end": "0"}})
+        safe("cpu pool -> 0 nodes", lambda: gke("POST", "/nodePools/default-pool:setSize", {"nodeCount": 0}))
+
+    d = k8s("GET", "/api/v1/namespaces/ops/configmaps/deadlines").get("data", {})
+    now, gpu_end, cluster_end = time.time(), int(d.get("gpu_end", 0)), int(d.get("cluster_end", 0))
+    print(json.dumps({"now": int(now), "gpu_end": gpu_end, "cluster_end": cluster_end}))
+    if cluster_end and now > cluster_end:
+        cluster_off()
+    elif gpu_end and now > gpu_end:
+        gpu_off()
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: deadline, namespace: ops, labels: {app: deadline, app.kubernetes.io/part-of: matchme}}
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 600
+      template:
+        metadata: {labels: {app: deadline}}
+        spec:
+          serviceAccountName: deadline
+          restartPolicy: Never
+          securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: deadline
+              image: ${HUB}/library/python:3.12.16-alpine
+              command: ["python", "/script/deadline.py"]
+              env: [{name: PROJECT, value: "${PROJECT}"}, {name: ZONE, value: "${ZONE}"}, {name: CLUSTER, value: "${CLUSTER}"}]
+              resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+              volumeMounts: [{name: script, mountPath: /script}]
+          volumes: [{name: script, configMap: {name: deadline-script}}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: deadline, namespace: matchme}
+rules:
+  - {apiGroups: ["apps"], resources: ["deployments/scale"], resourceNames: ["slm-server-gpu"], verbs: ["get", "patch"]}
+  - {apiGroups: [""], resources: ["services"], resourceNames: ["slm-server", "edge"], verbs: ["get", "patch", "delete"]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: deadline, namespace: matchme}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: deadline}
+subjects: [{kind: ServiceAccount, name: deadline, namespace: ops}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: deadline, namespace: ops}
+rules:
+  - {apiGroups: [""], resources: ["configmaps"], resourceNames: ["deadlines"], verbs: ["get", "patch"]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: deadline, namespace: ops}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: deadline}
+subjects: [{kind: ServiceAccount, name: deadline, namespace: ops}]

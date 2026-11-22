@@ -1,0 +1,276 @@
+# The system visitors use. On the request path: edge -> gateway -> slm-lab -> slm-server. Off it: the two consumers.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: edge, namespace: matchme, labels: {app: edge, app.kubernetes.io/part-of: matchme}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: edge}}
+  template:
+    metadata: {labels: {app: edge, app.kubernetes.io/part-of: matchme}}
+    spec:
+      serviceAccountName: edge
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 101, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: nginx
+          image: ${REG}/site:${TAG_CPU}
+          ports: [{containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /healthz, port: 8080}}
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 96Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+# The only public entry point: an external passthrough load balancer whose firewall admits only the allowed IPs.
+apiVersion: v1
+kind: Service
+metadata: {name: edge, namespace: matchme, labels: {app: edge}}
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local          # keep the visitor's IP (per-IP limits), skip the extra node hop
+  loadBalancerSourceRanges: ["${MY_IP}/32"]
+  selector: {app: edge}
+  ports: [{name: http, port: 80, targetPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gateway, namespace: matchme, labels: {app: gateway, app.kubernetes.io/part-of: matchme}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: gateway}}
+  template:
+    metadata: {labels: {app: gateway, app.kubernetes.io/part-of: matchme}}
+    spec:
+      serviceAccountName: gateway
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: gateway
+          image: ${REG}/match-gateway:${TAG_CPU}
+          env:
+            - {name: DB_URL, value: "jdbc:postgresql://postgres.data.svc.cluster.local:5432/matchme"}
+            - {name: DB_USER, value: matchme}
+            - {name: DB_PASSWORD_FILE, value: /secrets/postgres-password}
+            - {name: IP_SALT_FILE, value: /secrets/ip-salt}
+            - {name: KAFKA_BOOTSTRAP, value: "kafka-0.kafka.data.svc.cluster.local:9092"}
+            - {name: SLM_LAB_URL, value: "http://slm-lab.matchme.svc.cluster.local:8090"}
+            - {name: SLM_TIMEOUT_MS, value: "60000"}
+            - {name: PER_IP_PER_MIN, value: "30"}
+            - {name: DAILY_CAP_MATCH, value: "500"}
+            - {name: DAILY_CAP_ASK, value: "1000"}
+            - {name: POOL_SIZE, value: "8"}
+            - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-edge.observability.svc.cluster.local:4318"}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "deployment.environment.name=gke,service.version=${TAG_CPU}"}
+          ports: [{containerPort: 8085}]
+          startupProbe: {httpGet: {path: /healthz, port: 8085}, periodSeconds: 5, failureThreshold: 36}
+          readinessProbe: {httpGet: {path: /healthz, port: 8085}, periodSeconds: 10}
+          resources: {requests: {cpu: 200m, memory: 640Mi}, limits: {memory: 768Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: secrets, mountPath: /secrets, readOnly: true}]
+      volumes:
+        - name: secrets
+          csi: {driver: secrets-store-gke.csi.k8s.io, readOnly: true, volumeAttributes: {secretProviderClass: gateway}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: gateway, namespace: matchme}
+spec:
+  selector: {app: gateway}
+  ports: [{name: http, port: 8085}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: slm-lab, namespace: matchme, labels: {app: slm-lab, app.kubernetes.io/part-of: matchme}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: slm-lab}}
+  template:
+    metadata: {labels: {app: slm-lab, app.kubernetes.io/part-of: matchme}}
+    spec:
+      serviceAccountName: slm-lab
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: api
+          image: ${REG}/slm-lab:${TAG_CPU}
+          command: ["opentelemetry-instrument", "uvicorn", "slm_lab.api:app", "--host", "0.0.0.0", "--port", "8090", "--log-level", "warning"]
+          env:
+            - {name: SLM_SERVER_URL, value: "http://slm-server.matchme.svc.cluster.local:8095"}
+            - {name: SLM_SERVER_TOKEN_FILE, value: /secrets/slm-server-token}
+            - {name: EXPLAIN_BUDGET_S, value: "45"}
+            - {name: OTEL_SERVICE_NAME, value: slm-lab}
+            - &otel1 {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-edge.observability.svc.cluster.local:4318"}
+            - &otel2 {name: OTEL_EXPORTER_OTLP_PROTOCOL, value: http/protobuf}
+            - &otel3 {name: OTEL_RESOURCE_ATTRIBUTES, value: "deployment.environment.name=gke,service.version=${TAG_CPU}"}
+            - &otel4 {name: OTEL_LOGS_EXPORTER, value: none}
+            - &otel5 {name: OTEL_METRIC_EXPORT_INTERVAL, value: "15000"}
+            - &otel6 {name: OTEL_METRICS_EXEMPLAR_FILTER, value: trace_based}
+            - &otel7 {name: OTEL_BSP_SCHEDULE_DELAY, value: "1000"}
+          ports: [{containerPort: 8090}]
+          readinessProbe: {httpGet: {path: /healthz, port: 8090}, periodSeconds: 10}
+          resources: {requests: {cpu: 100m, memory: 384Mi}, limits: {memory: 768Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: secrets, mountPath: /secrets, readOnly: true}]
+      volumes:
+        - name: secrets
+          csi: {driver: secrets-store-gke.csi.k8s.io, readOnly: true, volumeAttributes: {secretProviderClass: slm-token}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: slm-lab, namespace: matchme}
+spec:
+  selector: {app: slm-lab}
+  ports: [{name: http, port: 8090}]
+---
+# The model server. Two deployments behind one Service: the stub (CPU, canned answers) and the real models (GPU,
+# replicas 0 until `gke/cluster.sh gpu`). The Service's `mode` selector decides which one gets traffic.
+apiVersion: v1
+kind: Service
+metadata: {name: slm-server, namespace: matchme}
+spec:
+  selector: {app: slm-server, mode: stub}
+  ports: [{name: http, port: 8095}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: slm-server-stub, namespace: matchme, labels: {app: slm-server, mode: stub, app.kubernetes.io/part-of: matchme}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: slm-server, mode: stub}}
+  template:
+    metadata: {labels: {app: slm-server, mode: stub, app.kubernetes.io/part-of: matchme}}
+    spec:
+      serviceAccountName: slm-server
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: slm
+          image: ${REG}/slm-lab:${TAG_CPU}
+          command: ["opentelemetry-instrument", "uvicorn", "--app-dir", "serve", "slm_server:app", "--host", "0.0.0.0", "--port", "8095", "--log-level", "warning"]
+          env:
+            - {name: SLM_SERVER_MODE, value: stub}
+            - {name: SLM_SERVER_TOKEN_FILE, value: /secrets/slm-server-token}
+            - {name: OTEL_SERVICE_NAME, value: slm-server}
+            - *otel1
+            - *otel2
+            - *otel3
+            - *otel4
+            - *otel5
+            - *otel7
+          ports: [{containerPort: 8095}]
+          readinessProbe: {httpGet: {path: /healthz, port: 8095}, periodSeconds: 10}
+          resources: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 384Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: secrets, mountPath: /secrets, readOnly: true}]
+      volumes:
+        - name: secrets
+          csi: {driver: secrets-store-gke.csi.k8s.io, readOnly: true, volumeAttributes: {secretProviderClass: slm-token}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: slm-server-gpu, namespace: matchme, labels: {app: slm-server, mode: real, app.kubernetes.io/part-of: matchme}}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: slm-server, mode: real}}
+  template:
+    metadata: {labels: {app: slm-server, mode: real, app.kubernetes.io/part-of: matchme}}
+    spec:
+      serviceAccountName: slm-server
+      automountServiceAccountToken: false
+      nodeSelector: {cloud.google.com/gke-accelerator: nvidia-l4, cloud.google.com/gke-spot: "true"}
+      tolerations: [{key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}]
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      terminationGracePeriodSeconds: 25          # spot reclaim gives ~30 s
+      containers:
+        - name: slm
+          image: ${REG}/slm-server-gpu:${TAG_GPU}
+          env:
+            - {name: SLM_SERVER_TOKEN_FILE, value: /secrets/slm-server-token}
+            - {name: OTEL_SERVICE_NAME, value: slm-server}
+            - *otel1
+            - *otel2
+            - *otel3
+            - *otel4
+            - *otel5
+            - *otel7
+          ports: [{containerPort: 8095}]
+          startupProbe: {httpGet: {path: /healthz, port: 8095}, periodSeconds: 10, failureThreshold: 60}
+          readinessProbe: {httpGet: {path: /healthz, port: 8095}, periodSeconds: 10}
+          resources:
+            requests: {cpu: "2", memory: 10Gi, nvidia.com/gpu: 1}
+            limits: {memory: 14Gi, nvidia.com/gpu: 1}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: secrets, mountPath: /secrets, readOnly: true}]
+      volumes:
+        - name: secrets
+          csi: {driver: secrets-store-gke.csi.k8s.io, readOnly: true, volumeAttributes: {secretProviderClass: slm-token}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: dataset-sink, namespace: matchme, labels: {app: dataset-sink, app.kubernetes.io/part-of: matchme}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: dataset-sink}}
+  template:
+    metadata: {labels: {app: dataset-sink, app.kubernetes.io/part-of: matchme}}
+    spec:
+      serviceAccountName: dataset-sink
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: sink
+          image: ${REG}/slm-lab:${TAG_CPU}
+          command: ["opentelemetry-instrument", "python", "-m", "slm_lab.consumers", "dataset-sink"]
+          env:
+            - &kafka {name: KAFKA_BOOTSTRAP, value: "kafka-0.kafka.data.svc.cluster.local:9092"}
+            - &pghost {name: PGHOST, value: postgres.data.svc.cluster.local}
+            - &pgport {name: PGPORT, value: "5432"}
+            - {name: PGPASSWORD_FILE, value: /secrets/postgres-password}
+            - {name: OTEL_SERVICE_NAME, value: dataset-sink}
+            - *otel1
+            - *otel2
+            - *otel3
+            - *otel4
+            - *otel5
+            - *otel7
+          resources: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 384Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: secrets, mountPath: /secrets, readOnly: true}]
+      volumes:
+        - name: secrets
+          csi: {driver: secrets-store-gke.csi.k8s.io, readOnly: true, volumeAttributes: {secretProviderClass: db}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: shadow-scorer, namespace: matchme, labels: {app: shadow-scorer, app.kubernetes.io/part-of: matchme}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: shadow-scorer}}
+  template:
+    metadata: {labels: {app: shadow-scorer, app.kubernetes.io/part-of: matchme}}
+    spec:
+      serviceAccountName: shadow-scorer
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: shadow
+          image: ${REG}/slm-lab:${TAG_CPU}
+          command: ["opentelemetry-instrument", "python", "-m", "slm_lab.consumers", "shadow-scorer"]
+          env:
+            - *kafka
+            - *pghost
+            - *pgport
+            - {name: PGPASSWORD_FILE, value: /secrets/postgres-password}
+            - {name: SLM_SERVER_URL, value: "http://slm-server.matchme.svc.cluster.local:8095"}
+            - {name: SLM_SERVER_TOKEN_FILE, value: /secrets/slm-server-token}
+            - {name: OTEL_SERVICE_NAME, value: shadow-scorer}
+            - *otel1
+            - *otel2
+            - *otel3
+            - *otel4
+            - *otel5
+            - *otel7
+          resources: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 384Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: secrets, mountPath: /secrets, readOnly: true}]
+      volumes:
+        - name: secrets
+          csi: {driver: secrets-store-gke.csi.k8s.io, readOnly: true, volumeAttributes: {secretProviderClass: shadow}}
