@@ -1,0 +1,374 @@
+<title>Match Me Local Stack</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: one wide engineering drawing up top, then the numbered request path, the parts table, telemetry notes, commands. */
+:root {
+  --bg: #f5f6f8; --panel: #ffffff; --band: #eceef4; --fg: #1a2230; --muted: #586377; --line: #c4ccd8;
+  --req: #1d64c8; --async: #b45f00; --tel: #7046cf; --ctl: #7c8799;
+  --sans: "IBM Plex Sans", -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #10141b; --panel: #171c25; --band: #141922; --fg: #e3e7ee; --muted: #98a2b4; --line: #364153;
+  --req: #5ea3ff; --async: #f0a640; --tel: #ab8dff; --ctl: #8792a5; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #10141b; --panel: #171c25; --band: #141922; --fg: #e3e7ee; --muted: #98a2b4; --line: #364153;
+  --req: #5ea3ff; --async: #f0a640; --tel: #ab8dff; --ctl: #8792a5; color-scheme: dark }
+
+body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 15px; line-height: 1.55; }
+.wrap { max-width: 1240px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 6px; font-weight: 700; text-wrap: balance; }
+h2 { font-size: 19px; margin: 0 0 12px; font-weight: 600; text-wrap: balance; }
+.lede { color: var(--muted); max-width: 70ch; margin: 0; }
+code, .mono { font-family: var(--mono); font-size: 0.88em; }
+section { margin-top: 40px; }
+.prose { max-width: 72ch; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 20px 0 10px; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.legend i { display: inline-block; width: 28px; height: 0; border-top: 2.5px solid; }
+.legend .k-req { border-color: var(--req); } .legend .k-async { border-color: var(--async); }
+.legend .k-tel { border-color: var(--tel); } .legend .k-ctl { border-color: var(--ctl); border-top-style: dashed; }
+.legend b { font: 600 11px var(--sans); color: var(--bg); background: var(--req); border-radius: 50%; width: 17px; height: 17px;
+  display: inline-grid; place-items: center; }
+.legend em { font-style: normal; font: 600 10px var(--sans); color: var(--tel); border: 1.5px solid var(--tel); border-radius: 4px; padding: 0 5px; }
+
+figure { margin: 0; }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.scroll svg { display: block; width: 100%; min-width: 980px; height: auto; }
+figcaption { color: var(--muted); font-size: 13.5px; margin-top: 10px; max-width: 80ch; }
+
+/* SVG classes (page CSS so the drawing follows the theme) */
+.bx { fill: var(--panel); stroke: var(--line); stroke-width: 1.3; }
+.bx-gcp { fill: none; stroke: var(--ctl); stroke-width: 1.3; stroke-dasharray: 5 4; }
+.band { fill: var(--band); }
+.sep { stroke: var(--line); stroke-width: 1; }
+.t { fill: var(--fg); font: 600 14px var(--sans); }
+.s { fill: var(--muted); font: 400 11.5px var(--sans); }
+.m { fill: var(--fg); font: 500 12px var(--mono); }
+.zone { fill: var(--muted); font: 600 11px var(--sans); letter-spacing: 0.08em; }
+.topic { fill: var(--bg); stroke: var(--async); stroke-width: 1.3; }
+.e-req { stroke: var(--req); stroke-width: 2; fill: none; }
+.e-async { stroke: var(--async); stroke-width: 2; fill: none; }
+.e-tel { stroke: var(--tel); stroke-width: 2; fill: none; }
+.e-ctl { stroke: var(--ctl); stroke-width: 1.6; fill: none; stroke-dasharray: 6 4; }
+.f-req { fill: var(--req); } .f-async { fill: var(--async); } .f-tel { fill: var(--tel); } .f-ctl { fill: var(--ctl); }
+.lr { fill: var(--req); font: 500 11px var(--mono); }
+.la { fill: var(--async); font: 500 11px var(--mono); }
+.lt { fill: var(--tel); font: 500 11px var(--sans); }
+.lc { fill: var(--muted); font: 400 11px var(--sans); }
+.badge-req { fill: var(--req); } .badge-async { fill: var(--async); }
+.bn { fill: var(--bg); font: 700 10px var(--sans); }
+.pill { fill: none; stroke: var(--tel); stroke-width: 1.3; }
+.pt { fill: var(--tel); font: 600 10px var(--sans); }
+
+ol.steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; max-width: 80ch; }
+ol.steps li { display: grid; grid-template-columns: 26px 1fr; gap: 12px; align-items: start; }
+ol.steps li > span { font: 700 12px var(--sans); color: var(--bg); background: var(--req); width: 22px; height: 22px; border-radius: 50%;
+  display: grid; place-items: center; margin-top: 1px; }
+ol.steps li.async > span { background: var(--async); }
+ol.steps li > div { min-width: 0; }
+
+.tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; min-width: 760px; }
+th, td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+td.port { font-family: var(--mono); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+tr.grp td { background: var(--band); font-weight: 600; font-size: 12.5px; color: var(--muted); padding: 6px 14px; }
+
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px 32px; }
+.cols > div { min-width: 0; }
+ul { padding-left: 20px; margin: 0; } li + li { margin-top: 6px; }
+pre { font-family: var(--mono); font-size: 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  padding: 12px 14px; overflow-x: auto; margin: 0; line-height: 1.6; }
+.c { color: var(--muted); }
+</style>
+
+<div class="wrap">
+  <h1>Match me, running on the laptop</h1>
+  <p class="lede">Everything <code>stack.sh up</code> and <code>apps.sh up</code> start, what each part does, and where a request and its telemetry travel. Ports are the real ones from the scripts.</p>
+
+  <div class="legend" aria-hidden="true">
+    <span><i class="k-req"></i>HTTP call, on the request path</span>
+    <span><i class="k-async"></i>through Kafka, off the request path</span>
+    <span><i class="k-tel"></i>telemetry</span>
+    <span><i class="k-ctl"></i>control, or optional</span>
+    <span><b>1</b>step of one match (list below)</span>
+    <span><em>OTel</em>sends traces and metrics</span>
+  </div>
+
+  <figure>
+    <div class="scroll">
+<svg viewBox="0 0 1280 740" role="img" aria-label="A visitor or the load simulator posts a job description to the Java match-gateway. The gateway records it in Postgres, gets a score from the slm-lab API (which asks the SLM server), and puts the match on Kafka. The explain-worker reads it, asks the SLM server to write the explanation, and puts the card back on Kafka; the gateway stores it and answers. The gateway, the API and the worker send telemetry to the OTel Collector, which feeds Jaeger and Prometheus; Grafana reads Prometheus and links to Jaeger. A laptop guard pauses the load when the laptop is busy.">
+  <defs>
+    <marker id="a-req" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="f-req"/></marker>
+    <marker id="a-async" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="f-async"/></marker>
+    <marker id="a-tel" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="f-tel"/></marker>
+    <marker id="a-ctl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="f-ctl"/></marker>
+  </defs>
+
+  <!-- zones -->
+  <rect class="band" x="0" y="452" width="1280" height="288"/>
+  <line class="sep" x1="0" y1="452" x2="1280" y2="452"/>
+  <text class="zone" x="24" y="44">CALLERS</text>
+  <text class="zone" x="294" y="44">SYSTEM UNDER TEST · apps.sh (Postgres, Kafka: stack.sh)</text>
+  <text class="zone" x="1124" y="44">GCP · OPTIONAL</text>
+  <text class="zone" x="24" y="482">OBSERVABILITY · stack.sh</text>
+
+  <!-- callers -->
+  <rect class="bx" x="24" y="90" width="180" height="86" rx="8"/>
+  <text class="t" x="36" y="112">Website (local copy)</text>
+  <text class="s" x="36" y="131">:8087 · static files</text>
+  <text class="s" x="36" y="147">Match me switched on,</text>
+  <text class="s" x="36" y="163">pointed at :8085</text>
+
+  <rect class="bx" x="24" y="240" width="180" height="96" rx="8"/>
+  <text class="t" x="36" y="262">Load simulator</text>
+  <text class="s" x="36" y="281">prodproxy load --replay</text>
+  <text class="s" x="36" y="297">108 real JDs, 0.4 req/s</text>
+  <text class="s" x="36" y="313">at most 3 in flight</text>
+
+  <!-- gateway -->
+  <rect class="bx" x="294" y="130" width="190" height="150" rx="8"/>
+  <text class="t" x="306" y="152">match-gateway</text>
+  <rect class="pill" x="430" y="139" width="44" height="18" rx="4"/><text class="pt" x="452" y="152" text-anchor="middle">OTel</text>
+  <text class="s" x="306" y="171">Java 21 · Spring Boot</text>
+  <text class="s" x="306" y="187">:8085 · OTel Java agent</text>
+  <text class="s" x="306" y="207">limits, records, scores,</text>
+  <text class="s" x="306" y="223">queues the explanation,</text>
+  <text class="s" x="306" y="239">waits for the card</text>
+  <text class="s" x="306" y="259">heap 384 MB · pool 8</text>
+
+  <!-- postgres -->
+  <rect class="bx" x="294" y="340" width="190" height="72" rx="8"/>
+  <text class="t" x="306" y="362">Postgres :5433</text>
+  <text class="s" x="306" y="381">match_request table,</text>
+  <text class="s" x="306" y="397">one row per match</text>
+
+  <!-- slm-lab api -->
+  <rect class="bx" x="574" y="80" width="200" height="96" rx="8"/>
+  <text class="t" x="586" y="102">slm-lab API</text>
+  <rect class="pill" x="720" y="89" width="44" height="18" rx="4"/><text class="pt" x="742" y="102" text-anchor="middle">OTel</text>
+  <text class="s" x="586" y="121">Python · FastAPI · :8090</text>
+  <text class="s" x="586" y="137">score + layers from the SLM,</text>
+  <text class="s" x="586" y="153">evidence from my profile</text>
+
+  <!-- kafka -->
+  <rect class="bx" x="574" y="230" width="200" height="138" rx="8"/>
+  <text class="t" x="586" y="252">Kafka :9092</text>
+  <text class="s" x="680" y="252">KRaft · 256 MB</text>
+  <rect class="topic" x="590" y="280" width="168" height="26" rx="5"/>
+  <text class="m" x="674" y="297" text-anchor="middle">match.requested</text>
+  <rect class="topic" x="590" y="326" width="168" height="26" rx="5"/>
+  <text class="m" x="674" y="343" text-anchor="middle">match.explained</text>
+
+  <!-- slm server -->
+  <rect class="bx" x="864" y="80" width="190" height="96" rx="8"/>
+  <text class="t" x="876" y="102">SLM server :8095</text>
+  <text class="s" x="876" y="121">the stub on the laptop:</text>
+  <text class="s" x="876" y="137">canned answers, no model</text>
+  <text class="s" x="876" y="153">or the tunnel to GCP</text>
+
+  <!-- worker -->
+  <rect class="bx" x="864" y="240" width="190" height="130" rx="8"/>
+  <text class="t" x="876" y="262">explain-worker</text>
+  <rect class="pill" x="1000" y="249" width="44" height="18" rx="4"/><text class="pt" x="1022" y="262" text-anchor="middle">OTel</text>
+  <text class="s" x="876" y="281">Python · Kafka consumer</text>
+  <text class="s" x="876" y="301">/generate, then postprocess</text>
+  <text class="s" x="876" y="317">builds the match card</text>
+  <text class="s" x="876" y="337">continues the trace</text>
+  <text class="s" x="876" y="353">from the Kafka headers</text>
+
+  <!-- gcp -->
+  <rect class="bx-gcp" x="1124" y="80" width="136" height="110" rx="8"/>
+  <text class="t" x="1136" y="102">Spot L4 VM</text>
+  <text class="s" x="1136" y="121">the real models</text>
+  <text class="s" x="1136" y="137">score head + LoRA</text>
+  <text class="s" x="1136" y="153">only in a time box</text>
+  <text class="s" x="1136" y="169">you grant</text>
+
+  <!-- request path edges -->
+  <line class="e-req" x1="204" y1="132" x2="294" y2="172" marker-end="url(#a-req)"/>
+  <text class="lr" x="246" y="131" text-anchor="middle">/match</text>
+  <circle class="badge-req" cx="249" cy="152" r="8"/><text class="bn" x="249" y="155.5" text-anchor="middle">1</text>
+
+  <line class="e-req" x1="204" y1="288" x2="294" y2="244" marker-end="url(#a-req)"/>
+  <text class="lr" x="254" y="292" text-anchor="middle">/match</text>
+  <circle class="badge-req" cx="249" cy="266" r="8"/><text class="bn" x="249" y="269.5" text-anchor="middle">1</text>
+
+  <line class="e-req" x1="350" y1="280" x2="350" y2="340" marker-end="url(#a-req)"/>
+  <circle class="badge-req" cx="350" cy="310" r="8"/><text class="bn" x="350" y="313.5" text-anchor="middle">2</text>
+  <text class="lc" x="338" y="314" text-anchor="end">write</text>
+
+  <line class="e-req" x1="430" y1="340" x2="430" y2="280" marker-end="url(#a-req)"/>
+  <circle class="badge-req" cx="430" cy="310" r="8"/><text class="bn" x="430" y="313.5" text-anchor="middle">9</text>
+  <text class="lc" x="444" y="314">poll 400 ms</text>
+
+  <line class="e-req" x1="484" y1="165" x2="574" y2="128" marker-end="url(#a-req)"/>
+  <circle class="badge-req" cx="529" cy="146.5" r="8"/><text class="bn" x="529" y="150" text-anchor="middle">3</text>
+  <text class="lr" x="534" y="172" text-anchor="middle">/v2/score</text>
+
+  <line class="e-req" x1="774" y1="128" x2="864" y2="128" marker-end="url(#a-req)"/>
+  <circle class="badge-req" cx="819" cy="128" r="8"/><text class="bn" x="819" y="131.5" text-anchor="middle">4</text>
+  <text class="lr" x="819" y="114" text-anchor="middle">/score</text>
+
+  <line class="e-ctl" x1="1054" y1="128" x2="1124" y2="128" marker-end="url(#a-ctl)"/>
+  <text class="lc" x="1089" y="118" text-anchor="middle">IAP tunnel</text>
+
+  <!-- async edges -->
+  <line class="e-async" x1="484" y1="232" x2="590" y2="293" marker-end="url(#a-async)"/>
+  <circle class="badge-async" cx="537" cy="262.5" r="8"/><text class="bn" x="537" y="266" text-anchor="middle">5</text>
+
+  <line class="e-async" x1="758" y1="293" x2="864" y2="293" marker-end="url(#a-async)"/>
+  <circle class="badge-async" cx="811" cy="293" r="8"/><text class="bn" x="811" y="296.5" text-anchor="middle">6</text>
+  <text class="la" x="811" y="279" text-anchor="middle">{id, jd}</text>
+
+  <line class="e-async" x1="959" y1="240" x2="959" y2="176" marker-end="url(#a-async)"/>
+  <circle class="badge-async" cx="959" cy="208" r="8"/><text class="bn" x="959" y="211.5" text-anchor="middle">6</text>
+  <text class="la" x="973" y="212">/generate</text>
+
+  <line class="e-async" x1="864" y1="339" x2="758" y2="339" marker-end="url(#a-async)"/>
+  <circle class="badge-async" cx="811" cy="339" r="8"/><text class="bn" x="811" y="342.5" text-anchor="middle">7</text>
+  <text class="la" x="811" y="364" text-anchor="middle">{id, card}</text>
+
+  <line class="e-async" x1="590" y1="339" x2="484" y2="266" marker-end="url(#a-async)"/>
+  <circle class="badge-async" cx="537" cy="302.5" r="8"/><text class="bn" x="537" y="306" text-anchor="middle">8</text>
+
+  <!-- observability -->
+  <rect class="bx" x="24" y="530" width="180" height="110" rx="8"/>
+  <text class="t" x="36" y="552">Laptop guard :9101</text>
+  <text class="s" x="36" y="571">CPU, free memory,</text>
+  <text class="s" x="36" y="587">memory per process</text>
+  <text class="s" x="36" y="607">not ok when CPU &gt; 70%</text>
+  <text class="s" x="36" y="623">or free memory &lt; 1.5 GB</text>
+
+  <rect class="bx" x="294" y="510" width="190" height="150" rx="8"/>
+  <text class="t" x="306" y="532">OTel Collector</text>
+  <text class="s" x="306" y="551">:4317 gRPC · :4318 HTTP</text>
+  <text class="s" x="306" y="567">memory_limiter, batch</text>
+  <text class="s" x="306" y="587">span_metrics: request rate,</text>
+  <text class="s" x="306" y="603">errors, latency, made from</text>
+  <text class="s" x="306" y="619">traces, with exemplars</text>
+  <text class="s" x="306" y="639">tail sampling: written, off</text>
+
+  <rect class="bx" x="574" y="520" width="200" height="70" rx="8"/>
+  <text class="t" x="586" y="542">Jaeger :16686</text>
+  <text class="s" x="586" y="561">every trace, kept in memory</text>
+  <text class="s" x="586" y="577">waterfall and call graph</text>
+
+  <rect class="bx" x="574" y="620" width="200" height="84" rx="8"/>
+  <text class="t" x="586" y="642">Prometheus :9090</text>
+  <text class="s" x="586" y="661">scrapes every 15 s</text>
+  <text class="s" x="586" y="677">stores exemplars</text>
+  <text class="s" x="586" y="693">keeps 2 days</text>
+
+  <rect class="bx" x="864" y="580" width="190" height="96" rx="8"/>
+  <text class="t" x="876" y="602">Grafana :3000</text>
+  <text class="s" x="876" y="621">3 dashboards, as code:</text>
+  <text class="s" x="876" y="637">overview, gateway JVM,</text>
+  <text class="s" x="876" y="653">laptop</text>
+
+  <line class="e-tel" x1="389" y1="466" x2="389" y2="510" marker-end="url(#a-tel)"/>
+  <text class="lt" x="399" y="490">OTLP from the 3 OTel apps</text>
+
+  <line class="e-tel" x1="484" y1="550" x2="574" y2="550" marker-end="url(#a-tel)"/>
+  <text class="lt" x="529" y="542" text-anchor="middle">traces</text>
+
+  <line class="e-tel" x1="484" y1="645" x2="574" y2="645" marker-end="url(#a-tel)"/>
+  <text class="lt" x="529" y="637" text-anchor="middle">metrics</text>
+  <text class="lc" x="529" y="661" text-anchor="middle">:8889</text>
+
+  <line class="e-tel" x1="774" y1="650" x2="864" y2="650" marker-end="url(#a-tel)"/>
+  <text class="lt" x="819" y="642" text-anchor="middle">PromQL</text>
+
+  <polyline class="e-tel" points="959,580 959,555 774,555" marker-end="url(#a-tel)"/>
+  <text class="lt" x="866" y="547" text-anchor="middle">click an exemplar: /trace/&lt;id&gt;</text>
+
+  <polyline class="e-tel" points="114,640 114,722 674,722 674,704" marker-end="url(#a-tel)"/>
+  <text class="lt" x="240" y="714">laptop metrics, scraped from :9101</text>
+
+  <line class="e-ctl" x1="114" y1="530" x2="114" y2="336" marker-end="url(#a-ctl)"/>
+  <text class="lc" x="124" y="404">reads guard.json</text>
+  <text class="lc" x="124" y="419">every 2 s, pauses</text>
+  <text class="lc" x="124" y="434">while it says not ok</text>
+</svg>
+    </div>
+    <figcaption>Blue is what the caller waits on. Amber is the slow half, through Kafka. Violet is telemetry: the gateway, the API and the worker send traces and metrics to the Collector, and from there to Jaeger and Prometheus. The SLM server sends no telemetry of its own; the API records the model's time on its own span.</figcaption>
+  </figure>
+
+  <section>
+    <h2>One match, step by step</h2>
+    <ol class="steps">
+      <li><span>1</span><div>A visitor on the local site, or the load simulator, sends <code>POST /match {jd}</code> to the gateway. Both use the same endpoint.</div></li>
+      <li><span>2</span><div>The gateway checks the per-IP limit (off locally), then inserts a <code>match_request</code> row with status <code>received</code> into Postgres through the HikariCP pool.</div></li>
+      <li><span>3</span><div>The gateway calls the slm-lab API, <code>POST /v2/score</code>.</div></li>
+      <li><span>4</span><div>The API calls the SLM server's <code>/score</code>: the score head returns a number, the layers and the discipline gate. The API then picks the matching evidence from my profile (lexical retrieval, no model here) and returns the score, band, highlights and gaps. The gateway saves them on the row: status <code>scored</code>.</div></li>
+      <li class="async"><span>5</span><div>The gateway puts <code>{id, jd}</code> on the <code>match.requested</code> topic. The trace context travels in the message headers.</div></li>
+      <li class="async"><span>6</span><div>The explain-worker reads it and calls the SLM server's <code>/generate</code> to write the explanation. <code>postprocess.py</code> checks the output, drops evidence the model invented, runs the style check and builds the card.</div></li>
+      <li class="async"><span>7</span><div>The worker puts <code>{id, card}</code> on <code>match.explained</code>. It flushes the message before committing its offset, so a finished card is never lost.</div></li>
+      <li class="async"><span>8</span><div>The gateway's Kafka listener (3 threads) reads the card and updates the row: status <code>explained</code>.</div></li>
+      <li><span>9</span><div>All this time, the original <code>POST /match</code> request has been polling the row every 400 ms, for up to 20 s. Once the card is there, the gateway answers with <code>{score, summary, gaps, lanes, highlights}</code>, the same shape the public site expects.</div></li>
+    </ol>
+    <p class="prose" style="margin-top:14px;color:var(--muted)">There is also <code>POST /api/match</code>, which returns the score right away with an id, and <code>GET /api/match/{id}</code> to fetch the card later. The website uses <code>/match</code>.</p>
+  </section>
+
+  <section>
+    <h2>What each part does</h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Part</th><th>Port</th><th>Runs as</th><th>Its job</th></tr></thead>
+        <tbody>
+          <tr class="grp"><td colspan="4">Callers</td></tr>
+          <tr><td>Website (local copy)</td><td class="port">8087</td><td>Python <code>http.server</code> over a copy of <code>website/</code></td><td>The real site, with two meta tags rewritten so Match me is on and calls the gateway. The public site is untouched.</td></tr>
+          <tr><td>Load simulator</td><td class="port">none</td><td><code>prodproxy load</code></td><td>Replays the 108 real JDs as visitors would send them, at a set rate and concurrency. It checks the guard file before each request.</td></tr>
+          <tr class="grp"><td colspan="4">System under test (<code>apps.sh</code>)</td></tr>
+          <tr><td>match-gateway</td><td class="port">8085</td><td>Java 21, Spring Boot, OTel Java agent, 384 MB heap</td><td>The front door: rate limits, the request record, the score call, the Kafka hand-off, and the wait for the card. Knobs are env vars: <code>POOL_SIZE</code>, <code>HTTP_THREADS</code>, <code>SITE_WAIT_MS</code>.</td></tr>
+          <tr><td>slm-lab API</td><td class="port">8090</td><td>Python, FastAPI, <code>opentelemetry-instrument</code></td><td>The fast half: the number from the score head and the evidence from my profile.</td></tr>
+          <tr><td>explain-worker</td><td class="port">none</td><td>Python, Kafka consumer, <code>opentelemetry-instrument</code></td><td>The slow half: the written explanation and the finished card. One worker today, while the topic has 3 partitions.</td></tr>
+          <tr><td>SLM server</td><td class="port">8095</td><td>Python stub on the laptop, or a tunnel to GCP</td><td>The model. On the laptop it is a stub with canned answers, because no model runs on the laptop. With a time box, <code>gcp_serve.sh tunnel</code> puts the real models on the same port and nothing else changes.</td></tr>
+          <tr><td>Postgres</td><td class="port">5433</td><td>Portable native binary, 64 MB shared buffers</td><td>The gateway's request log: one row per match, moving through received, scored, explained (or failed).</td></tr>
+          <tr><td>Kafka</td><td class="port">9092</td><td>KRaft, single node, 256 MB heap</td><td>Moves matches between the gateway and the worker: <code>match.requested</code> out, <code>match.explained</code> back. Keeps 24 h.</td></tr>
+          <tr class="grp"><td colspan="4">Observability (<code>stack.sh</code>)</td></tr>
+          <tr><td>OTel Collector</td><td class="port">4317, 4318<br>8889 out</td><td><code>otelcol-contrib</code>, 200 MB cap</td><td>Receives all traces and metrics. Sends traces to Jaeger, turns the same spans into request rate, error and latency metrics with exemplars, and offers every metric to Prometheus on :8889.</td></tr>
+          <tr><td>Jaeger</td><td class="port">16686</td><td>Jaeger v2, in memory</td><td>Stores traces and draws them: one match is one trace across Java, Python, Postgres and both Kafka hops.</td></tr>
+          <tr><td>Prometheus</td><td class="port">9090</td><td>Exemplar storage on, 2-day retention</td><td>Scrapes the Collector, the guard and the stack's own metrics every 15 s.</td></tr>
+          <tr><td>Grafana</td><td class="port">3000</td><td>Dashboards provisioned from <code>dashboards.py</code></td><td>Overview, gateway JVM and laptop dashboards. A dot on a latency panel is one real request; clicking it opens that trace in Jaeger.</td></tr>
+          <tr><td>Laptop guard</td><td class="port">9101</td><td><code>guard.py</code></td><td>Watches CPU and memory, writes <code>guard.json</code> every 2 s, and exports the readings as metrics. The load pauses while it says not ok.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="cols">
+    <div>
+      <h2>How the telemetry is made</h2>
+      <ul>
+        <li><strong>Java:</strong> the OTel agent is attached at JVM start, so the HTTP server, the outgoing HTTP call, JDBC, HikariCP, Kafka and the JVM are traced and measured with no code change. The <code>MatchStore</code> methods get their own spans from one line of config.</li>
+        <li><strong>Python:</strong> <code>opentelemetry-instrument</code> is the zero-code equivalent. The API adds two hand-made spans, <code>slm /score</code> and <code>retrieve</code>, with the model's time as attributes.</li>
+        <li><strong>Across Kafka:</strong> the trace id rides in the message headers. The Python Kafka library only links traces, so the worker reads the headers and continues the same trace.</li>
+        <li><strong>Exemplars:</strong> the Collector's <code>span_metrics</code> attaches trace ids to the latency histograms, and Prometheus stores them. That is how a Grafana dot opens a Jaeger trace.</li>
+        <li><strong>Sampling:</strong> every trace is kept today. A tail-sampling policy (keep errors, anything over 3 s, and 10% of the rest) is written in <code>otelcol.yaml</code> and switched off.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>What it has already shown</h2>
+      <ul>
+        <li>The slowest matches spend most of their time <strong>waiting in Kafka</strong>, because one explain-worker handles every explanation.</li>
+        <li><code>POST /match</code> <strong>polls Postgres every 400 ms</strong> while it waits: about 300 SELECTs a minute at this tiny load.</li>
+        <li>A laptop sleep <strong>crashed the worker</strong> (<code>UNKNOWN_MEMBER_ID</code> on commit). Fixed, and kept as a first incident for prodproxy to find on its own.</li>
+      </ul>
+      <h2 style="margin-top:28px">Run it</h2>
+<pre><span class="c"># start (about 1 minute, about 1.7 GB of memory)</span>
+~/portfolio/prodproxy/stack/stack.sh up
+~/portfolio/prodproxy/stack/apps.sh up
+
+<span class="c"># stop</span>
+~/portfolio/prodproxy/stack/apps.sh down
+~/portfolio/prodproxy/stack/stack.sh down</pre>
+    </div>
+  </section>
+</div>

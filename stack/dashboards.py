@@ -67,37 +67,59 @@ def dashboard(uid, title, panels, desc=""):
             "panels": layout(panels)}
 
 
-GW, LAB, WK = 'service_name="match-gateway"', 'service_name="slm-lab"', 'service_name="explain-worker"'
+GW, LAB = 'service_name="match-gateway"', 'service_name="slm-lab"'
 SITE = f'{GW},span_name="POST /match"'
-ASYNC = f'{GW},span_name="POST /api/match"'
+ASK = f'{GW},span_name="POST /ask"'
 
 overview = dashboard("matchme-overview", "Match me: requests end to end", [
-    stat("Matches / min", f'sum(rate({CALLS}{{{GW},span_kind="SPAN_KIND_SERVER",span_name=~"POST /match|POST /api/match"}}[{RI}])) * 60', "none"),
-    stat("Explained / min", f'sum(rate({CALLS}{{{WK},span_name="explain"}}[{RI}])) * 60', "none"),
-    stat("p95 score (async API)", p(0.95, ASYNC), "ms", thresholds=[{"color": "green", "value": None}, {"color": "orange", "value": 2000}, {"color": "red", "value": 5000}]),
+    stat("Matches / min", f'sum(rate({CALLS}{{{SITE},span_kind="SPAN_KIND_SERVER"}}[{RI}])) * 60', "none"),
+    stat("Questions / min", f'sum(rate({CALLS}{{{ASK},span_kind="SPAN_KIND_SERVER"}}[{RI}])) * 60', "none"),
+    stat("p95 match", p(0.95, SITE), "ms", thresholds=[{"color": "green", "value": None}, {"color": "orange", "value": 8000}, {"color": "red", "value": 15000}]),
     stat("Errors / min", f'sum(rate({CALLS}{{status_code="STATUS_CODE_ERROR",service_name!="jaeger"}}[{RI}])) * 60 or vector(0)', "none",
          thresholds=[{"color": "green", "value": None}, {"color": "red", "value": 1}]),
     row("Latency, with exemplars (dots are single requests: hover, then open the trace)"),
-    ts("Website call: POST /match (score + waits for the explanation)",
+    ts("Match: POST /match (score and explanation in parallel)",
        [q(p(0.5, SITE), "p50", ref="A"), q(p(0.95, SITE), "p95", True, "B"), q(p(0.99, SITE), "p99", ref="C")],
-       desc="End to end as the visitor feels it. Includes Kafka and text generation."),
-    ts("Async API: POST /api/match (score only)",
-       [q(p(0.5, ASYNC), "p50", ref="A"), q(p(0.95, ASYNC), "p95", True, "B"), q(p(0.99, ASYNC), "p99", ref="C")],
-       desc="Returns as soon as the score head answers; the explanation follows via Kafka."),
+       desc="End to end as the visitor feels it: the slower of the score and the explanation, plus retrieval and postprocessing."),
+    ts("Ask: POST /ask",
+       [q(p(0.5, ASK), "p50", ref="A"), q(p(0.95, ASK), "p95", True, "B"), q(p(0.99, ASK), "p99", ref="C")],
+       desc="Written and declined answers return in milliseconds; only questions the model answers take seconds."),
     ts("Where the time goes (p95 by step)",
-       [q(p(0.95, 'span_name=~"slm /score|slm /generate|retrieve|postprocess|explain|match.requested publish|match.explained process"', "span_name"),
-          "{{span_name}}", True)], w=24, h=9,
-       desc="slm /score and slm /generate are the calls to the SLM server (on GCP, or the stub)."),
+       [q(p(0.95, 'span_name=~"slm /score|slm /generate|slm /ask|POST /score|POST /generate|POST /ask|retrieve|ask.retrieve|postprocess|Quota.take"', "service_name, span_name"),
+          "{{service_name}}: {{span_name}}", True)], w=24, h=9,
+       desc="slm /* are slm-lab's calls to the SLM server; POST /* on slm-server are the model's own time."),
     row("Throughput"),
     ts("Requests / min by service (server spans)",
        [q(f'sum by (service_name) (rate({CALLS}{{span_kind="SPAN_KIND_SERVER",service_name!="jaeger"}}[{RI}])) * 60', "{{service_name}}")], unit="none"),
-    ts("Kafka: messages / min",
-       [q(f'sum by (span_name) (rate({CALLS}{{span_kind=~"SPAN_KIND_PRODUCER",service_name!="jaeger"}}[{RI}])) * 60', "{{span_name}}"),
-        q(f'max by (topic) (kafka_consumer_records_lag_max{{{GW}}})', "gateway consumer lag {{topic}}", ref="B")], unit="none"),
-    row("Database calls (match-gateway → Postgres)"),
+    ts("Ask answers by route / min",
+       [q(f'sum by (ask_route) (rate({CALLS}{{{LAB},span_name="POST /v2/ask",span_kind="SPAN_KIND_SERVER"}}[{RI}])) * 60', "{{ask_route}}")], unit="none",
+       desc="written / declined / not-written need no model; model and fallback do."),
+    row("Database calls on the request path (the daily cap)"),
     ts("p95 by statement", [q(p(0.95, f'{GW},span_kind="SPAN_KIND_CLIENT",span_name=~"(INSERT|UPDATE|SELECT).*"', "span_name"), "{{span_name}}", True)]),
     ts("Statements / min", [q(f'sum by (span_name) (rate({CALLS}{{{GW},span_kind="SPAN_KIND_CLIENT",span_name=~"(INSERT|UPDATE|SELECT).*"}}[{RI}])) * 60', "{{span_name}}")], unit="none"),
-], "Every match: website → Java gateway → Python → SLM server, then Kafka → Python worker → SLM server → Kafka → Java.")
+], "Every request: edge → Java gateway → Python → SLM server, synchronous. Kafka only carries what happens after the answer.")
+
+pipelines = dashboard("matchme-pipelines", "Match me: async pipelines (Kafka)", [
+    stat("Interactions published / min", f'sum(rate({CALLS}{{{GW},span_kind="SPAN_KIND_PRODUCER"}}[{RI}])) * 60 or vector(0)', "none"),
+    stat("dataset-sink lag", 'sum(kafka_consumer_group_lag_sum_ratio{group="dataset-sink"}) or vector(0)', "none",
+         thresholds=[{"color": "green", "value": None}, {"color": "orange", "value": 100}, {"color": "red", "value": 1000}]),
+    stat("shadow-scorer lag", 'sum(kafka_consumer_group_lag_sum_ratio{group="shadow-scorer"}) or vector(0)', "none",
+         thresholds=[{"color": "green", "value": None}, {"color": "orange", "value": 50}, {"color": "red", "value": 500}]),
+    stat("Band agreement (candidate vs live)", 'sum(rate(shadow_band_comparisons_total{agree="true"}[30m])) / sum(rate(shadow_band_comparisons_total[30m]))', "percentunit"),
+    row("Consumer lag: how far behind each reader is (messages)"),
+    ts("matchme.interactions", [q('sum by (group) (kafka_consumer_group_lag_sum_ratio{topic="matchme.interactions"})', "{{group}}")], unit="none",
+       desc="Lag here never slows a visitor: these readers are off the request path. It only delays the dataset and the shadow results."),
+    ts("otlp_spans (telemetry)", [q('sum by (group) (kafka_consumer_group_lag_sum_ratio{topic="otlp_spans"})', "{{group}}")], unit="none",
+       desc="otel-ingest feeds Jaeger and the span metrics; prodproxy reads the same spans for its own analysis."),
+    row("Shadow scoring: would the candidate model (1.5B score head) agree with the live one (0.5B)?"),
+    ts("|candidate - live| score, p50 and p90", [
+        q('histogram_quantile(0.5, sum by (le) (rate(shadow_score_delta_points_bucket[15m])))', "p50"),
+        q('histogram_quantile(0.9, sum by (le) (rate(shadow_score_delta_points_bucket[15m])))', "p90", ref="B")], unit="none"),
+    ts("Comparisons / min by agreement", [q('sum by (agree) (rate(shadow_band_comparisons_total[5m])) * 60', "agree={{agree}}")], unit="none"),
+    row("Consumers at work"),
+    ts("Batch processing p95 (exemplars)", [q(p(0.95, 'span_name=~"dataset-sink batch|shadow-scorer batch"', "span_name"), "{{span_name}}", True)]),
+    ts("Messages in / min", [q('sum by (topic) (rate(kafka_partition_current_offset_ratio[5m])) * 60', "{{topic}}")], unit="none"),
+], "Everything Kafka carries: one event per answered request, consumed later by the dataset sink and the shadow scorer; and every span, between the two Collectors.")
 
 jvm = dashboard("matchme-gateway-jvm", "match-gateway: JVM, HTTP and connection pool", [
     row("Connection pool (HikariCP, from the OTel Java agent)"),
@@ -128,6 +150,6 @@ laptop = dashboard("matchme-laptop", "Laptop and stack: is it safe to push more 
 ])
 
 OUT.mkdir(parents=True, exist_ok=True)
-for d in (overview, jvm, laptop):
+for d in (overview, jvm, laptop, pipelines):
     (OUT / f"{d['uid']}.json").write_text(json.dumps(d, indent=1))
     print("wrote", d["uid"])
