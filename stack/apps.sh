@@ -11,7 +11,7 @@
 #   site      the website on :8087 with Match me pointed at the gateway (a local copy; the public site is untouched)
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); H=${STACK_HOME:-$HOME/obs-stack}; L=$H/logs; R=$H/run; mkdir -p "$L" "$R"
-LAB=${SLM_LAB_DIR:-$HOME/slm-lab}; SITE_SRC=${SITE_DIR:-$HOME/website}
+LAB=${SLM_LAB_DIR:-$HOME/portfolio/slm-lab}; SITE_SRC=${SITE_DIR:-$HOME/portfolio/website}
 JAVA=${JAVA_HOME:-/usr/local/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home}/bin/java
 set -a; [ -f "$LAB/.env" ] && source "$LAB/.env"; set +a       # SLM_SERVER_TOKEN (and SLM_SERVER_URL when on GCP)
 REMOTE_SLM=${SLM_SERVER_URL:-}
