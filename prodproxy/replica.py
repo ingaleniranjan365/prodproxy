@@ -8,6 +8,7 @@ import asyncio
 import os
 import random
 import shutil
+import signal
 import socket
 import subprocess
 import time
@@ -16,6 +17,7 @@ from pathlib import Path
 import httpx
 import yaml
 
+from .resolve import resolve
 from .store import Store
 
 
@@ -43,6 +45,8 @@ class Replica:
         env.update({"OTEL_SERVICE_NAME": t.get("service_name", "replica"), "OTEL_TRACES_EXPORTER": "otlp",
                     "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf", "OTEL_EXPORTER_OTLP_ENDPOINT": t.get("store", "http://127.0.0.1:4318"),
                     "OTEL_METRICS_EXPORTER": "none", "OTEL_LOGS_EXPORTER": "none", "OTEL_BSP_SCHEDULE_DELAY": "1000"})
+        if t.get("agent") in ("sdk", "none"):  # the service already has an OpenTelemetry SDK (Go, .NET, Rust...): env only
+            return cmd
         if t.get("agent") == "java":
             env["JAVA_TOOL_OPTIONS"] = (env.get("JAVA_TOOL_OPTIONS", "") + f" -javaagent:{t['jar']}").strip()
             return cmd
@@ -59,23 +63,52 @@ class Replica:
         return "opentelemetry-instrument " + rest
 
     def _start(self) -> None:
-        env = {**os.environ, **{k: str(v) for k, v in self.spec.get("env", {}).items()}}
+        env = {**os.environ, **{k: str(v) for k, v in resolve(self.spec.get("env", {})).items()}}
         state = self.workdir / "state"
         state.mkdir(parents=True, exist_ok=True)
         env.setdefault("SLM_STATE_DIR", str(state))
-        cmd = self._traced(self.spec["start"].format(port=self.port), env)
+        cmd = self._traced(resolve(self.spec["start"]).replace("{port}", str(self.port)), env)
         self.store.run(0, "start", cmd)
         log = open(self.workdir / "replica.log", "a")
-        self.procs.append(subprocess.Popen(cmd, shell=True, cwd=self.spec["cwd"], env=env, stdout=log, stderr=subprocess.STDOUT))
+        # own process group: stop() must reach the service, not just the shell that started it
+        self.procs.append(subprocess.Popen(cmd, shell=True, cwd=self.spec["cwd"], env=env, stdout=log, stderr=subprocess.STDOUT,
+                                           start_new_session=True))
+
+    def _check(self) -> bool:
+        """health: an HTTP path (default /healthz), `tcp` (the port accepts connections, e.g. gRPC), or
+        `cmd: <shell command>` (healthy when it exits 0, e.g. grpc_health_probe inside the replica's container)."""
+        h = str(self.spec.get("health", "/healthz"))
+        if h == "tcp":
+            return not port_free(self.port)
+        if h.startswith("cmd:"):
+            r = subprocess.run(h[4:].strip().replace("{port}", str(self.port)), shell=True, cwd=self.spec["cwd"],
+                               capture_output=True, timeout=20)
+            return r.returncode == 0
+        try:
+            return httpx.get(f"http://127.0.0.1:{self.port}{h}", timeout=2).status_code == 200
+        except httpx.HTTPError:
+            return False
+
+    def _shell(self, what: str, cmd: str, timeout: int = 1800) -> bool:
+        """A setup step (build, cleanup): logged, output kept in replica.log."""
+        self.store.run(0, what, cmd)
+        with open(self.workdir / "replica.log", "a") as log:
+            try:
+                r = subprocess.run(cmd, shell=True, cwd=self.spec["cwd"], stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self.store.run(0, "failed", f"{what} timed out after {timeout}s")
+                return False
+        if r.returncode != 0:
+            self.store.run(0, "failed", f"{what} exited {r.returncode}: " + (self.workdir / "replica.log").read_text(errors="ignore")[-600:])
+        return r.returncode == 0
 
     def _healthy(self, timeout_s: float) -> bool:
-        url = f"http://127.0.0.1:{self.port}{self.spec.get('health', '/healthz')}"
         deadline = time.time() + timeout_s
         while time.time() < deadline:
             try:
-                if httpx.get(url, timeout=2).status_code == 200:
+                if self._check():
                     return True
-            except httpx.HTTPError:
+            except subprocess.TimeoutExpired:
                 pass
             if any(p.poll() is not None for p in self.procs):
                 return False
@@ -85,15 +118,23 @@ class Replica:
     def stop(self) -> None:
         for p in self.procs:
             if p.poll() is None:
-                p.terminate()
                 try:
+                    os.killpg(p.pid, signal.SIGTERM)
                     p.wait(timeout=10)
                 except subprocess.TimeoutExpired:
-                    p.kill()
+                    os.killpg(p.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
         self.procs = []
+        if self.spec.get("cleanup"):  # e.g. remove the replica's container so the next start can reuse the name
+            subprocess.run(self.spec["cleanup"], shell=True, cwd=self.spec["cwd"], capture_output=True)
 
     def up(self, attempts: int = 4) -> bool:
+        if self.spec.get("build") and not self._shell("build", resolve(self.spec["build"])):
+            return False
         for attempt in range(1, attempts + 1):
+            if self.spec.get("cleanup"):
+                subprocess.run(self.spec["cleanup"], shell=True, cwd=self.spec["cwd"], capture_output=True)
             if not port_free(self.port):
                 self.store.run(attempt, "remedy", f"port {self.port} busy, moving to {self.port + 1}")
                 self.port += 1
@@ -156,6 +197,31 @@ def run_load(port: int, load: dict, shape: dict, scale: float, duration_s: int) 
     res = asyncio.run(_fire(f"http://127.0.0.1:{port}{load['path']}", bodies, rps, load.get("concurrency", 2)))
     lat = sorted(ms for _, ms in res)
     ok = [s for s, _ in res if 200 <= s < 300]
-    pick = lambda p: round(lat[min(len(lat) - 1, int(p * (len(lat) - 1)))]) if lat else None
+    pick = lambda p: round(lat[min(len(lat) - 1, int(round(p * (len(lat) - 1))))]) if lat else None
     return {"requests": len(res), "target_rps": round(rps, 3), "ok": len(ok), "error_rate": round(1 - len(ok) / len(res), 3) if res else None,
             "latency_ms": {"p50": pick(.5), "p95": pick(.95), "max": round(lat[-1]) if lat else None}}
+
+
+def run_script_load(port: int, load: dict, shape: dict, scale: float, duration_s: int, cwd: str) -> dict:
+    """Load from an external script, for protocols the built-in HTTP generator can't speak (gRPC, queues...).
+    The script gets REPLICA_ADDR, RPS, DURATION_S and CONCURRENCY (plus load.env, placeholders resolved) and must
+    print one JSON line last: {"requests", "ok", "latencies_ms": [...]} or a ready summary with "latency_ms"."""
+    import json
+    rps = max(0.05, (shape.get("mean_rps") or load.get("rps", 0.5)) * scale)
+    env = {**os.environ, **{k: str(v) for k, v in resolve(load.get("env", {})).items()},
+           "REPLICA_ADDR": f"127.0.0.1:{port}", "RPS": str(round(rps, 3)), "DURATION_S": str(duration_s),
+           "CONCURRENCY": str(load.get("concurrency", 2)), "PRODPROXY_ROOT": str(Path(__file__).resolve().parents[1])}
+    r = subprocess.run(load["script"], shell=True, cwd=cwd, env=env, capture_output=True, text=True, timeout=duration_s + 600)
+    last = next((ln for ln in reversed(r.stdout.strip().splitlines()) if ln.startswith("{")), None)
+    if r.returncode != 0 or not last:
+        return {"requests": 0, "ok": 0, "error_rate": None, "target_rps": round(rps, 3),
+                "script_error": (r.stderr or r.stdout)[-800:], "exit_code": r.returncode}
+    out = json.loads(last)
+    if "latency_ms" not in out:
+        lat = sorted(out.get("latencies_ms", []))
+        pick = lambda p: round(lat[min(len(lat) - 1, int(round(p * (len(lat) - 1))))]) if lat else None
+        n, ok = out.get("requests", len(lat)), out.get("ok", 0)
+        out = {"requests": n, "target_rps": round(rps, 3), "ok": ok, "error_rate": round(1 - ok / n, 3) if n else None,
+               "latency_ms": {"p50": pick(.5), "p95": pick(.95), "max": round(lat[-1]) if lat else None},
+               **({"errors": out["errors"]} if out.get("errors") else {})}
+    return out
