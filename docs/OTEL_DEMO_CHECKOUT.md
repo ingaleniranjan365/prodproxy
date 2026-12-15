@@ -33,3 +33,35 @@ build and cleanup steps, Podman port placeholders, script-based load, and a Jaeg
 ## Next
 Plant a bottleneck in checkout, let a coding agent find it from CONTEXT.md and the replica traces,
 fix it, and replay the same load to prove the fix.
+
+## Milestone 2 in progress (2026-12-15): the planted bug in production
+
+Bug: `examples/otel-demo/bugs/payment-pending.patch` (see `examples/otel-demo/bugs/README.md`).
+Applied to the demo, checkout and frontend rebuilt from source, checkout memory limit raised to 80 MB.
+
+Normal traffic (15 shoppers): no order went pending. Every checkout took 0.1-0.5 s in total, so no charge came near
+the 1 s limit and the retry job never ran. A trigger is needed.
+
+Trigger tried: `paymentUnreachable` on from about 22:04 to 22:10 IST, then off. Retry-job batches (`processPendingPayments`):
+
+| time (IST) | batch held all slots for | pending | settled |
+|---|---|---|---|
+| 22:06:12 | 9.1 s | 31 | 0 |
+| 22:07:17 | 25.2 s | 39 | 0 |
+| 22:10:40 | 28.2 s | 60 | 0 |
+| 22:11:10 | 28.5 s | 69 | 0 |
+| 22:11:41 | 18.3 s | 71 | 30 |
+| 22:11:59 | 0.8 s | 43 | 43 |
+| 22:12:06 | 1.2 s | 1 | 1 |
+
+What this shows:
+- During the outage each failed charge takes about 0.3 s (the bad gateway address has to fail to resolve), so a batch
+  of 30-70 orders holds every payment slot for 9-28 s, with only a 2 s gap between batches.
+- After the outage the backlog cleared in about 1.5 minutes: a successful settle (charge, ship, email) costs about 20 ms,
+  and at about 0.3 orders/s live traffic can't refill the queue. No lasting snowball yet; an order placed at about
+  22:12 was paid straight away.
+
+Next options:
+1. Make a gateway failure slow, as real outages are (connection timeouts of seconds, not a fast DNS failure), so holds stay long.
+2. Make settling cost more per order while the slots are held.
+3. Keep the outage window itself as the incident: checkouts during and just after it are blocked by the retry job.
