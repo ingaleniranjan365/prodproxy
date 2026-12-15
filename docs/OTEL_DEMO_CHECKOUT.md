@@ -1,5 +1,7 @@
 # prodproxy on the OpenTelemetry demo: checkout
 
+![prodproxy on the Astronomy Shop](img/prodproxy-otel-demo.svg)
+
 The OpenTelemetry demo (Astronomy Shop) plays production. prodproxy replicates its checkout service
 (Go, gRPC, six downstream services) on the same laptop and replays production-shaped orders through it.
 
