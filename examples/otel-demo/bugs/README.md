@@ -26,12 +26,24 @@ code, and the frontend confirmation page.
 
 ## Apply
 
+Checkout built from source needs more memory than the demo's 20 MB limit (the release image fits, the source build gets OOM-killed).
+Raise it once in the demo's compose.yaml, in the checkout section only:
+
+```
+sed -i '' '/^  checkout:/,/^  [a-z]/{s/memory: 20M/memory: 80M/;s/GOMEMLIMIT=16MiB/GOMEMLIMIT=64MiB/;}' compose.yaml
+```
+
+Build checkout and frontend one at a time with `--no-deps`. `up --build checkout frontend` also rebuilds every service
+they depend on (the whole shop, including the Java ad service), which runs a 16 GB laptop out of memory.
+
 ```
 cd ../opentelemetry-demo
 git apply ../prodproxy/examples/otel-demo/bugs/payment-pending.patch
-podman compose --env-file .env --env-file .env.override -f compose.yaml -f compose.observability.yaml -f compose.extras.yaml up -d --build checkout frontend
+C="podman compose --env-file .env --env-file .env.override -f compose.yaml -f compose.observability.yaml -f compose.extras.yaml"
+$C build checkout && $C up -d --no-deps --no-build checkout
+$C build frontend && $C up -d --no-deps --no-build frontend
 ```
 
 Peak load makes it visible: raise the load generator's users in its UI (http://localhost:8080/loadgen/).
 
-Undo: `git apply -R` with the same patch, then the same `up -d --build checkout frontend`.
+Undo: `git apply -R` with the same patch, then the same build and up commands.
