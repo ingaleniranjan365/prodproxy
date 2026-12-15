@@ -1,0 +1,430 @@
+diff --git a/pb/demo.proto b/pb/demo.proto
+index aed0c2c..a91b527 100644
+--- a/pb/demo.proto
++++ b/pb/demo.proto
+@@ -211,6 +211,8 @@ message OrderResult {
+     Money shipping_cost = 3;
+     Address  shipping_address = 4;
+     repeated OrderItem items = 5;
++    // "paid", or "pending" when the order was accepted while the payment gateway was busy
++    string   payment_status = 6;
+ }
+ 
+ message SendOrderConfirmationRequest {
+diff --git a/src/checkout/genproto/oteldemo/demo.pb.go b/src/checkout/genproto/oteldemo/demo.pb.go
+index 181cb2a..061e28d 100644
+--- a/src/checkout/genproto/oteldemo/demo.pb.go
++++ b/src/checkout/genproto/oteldemo/demo.pb.go
+@@ -1332,8 +1332,10 @@ type OrderResult struct {
+ 	ShippingCost       *Money                 `protobuf:"bytes,3,opt,name=shipping_cost,json=shippingCost,proto3" json:"shipping_cost,omitempty"`
+ 	ShippingAddress    *Address               `protobuf:"bytes,4,opt,name=shipping_address,json=shippingAddress,proto3" json:"shipping_address,omitempty"`
+ 	Items              []*OrderItem           `protobuf:"bytes,5,rep,name=items,proto3" json:"items,omitempty"`
+-	unknownFields      protoimpl.UnknownFields
+-	sizeCache          protoimpl.SizeCache
++	// "paid", or "pending" when the order was accepted while the payment gateway was busy
++	PaymentStatus string `protobuf:"bytes,6,opt,name=payment_status,json=paymentStatus,proto3" json:"payment_status,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
+ }
+ 
+ func (x *OrderResult) Reset() {
+@@ -1401,6 +1403,13 @@ func (x *OrderResult) GetItems() []*OrderItem {
+ 	return nil
+ }
+ 
++func (x *OrderResult) GetPaymentStatus() string {
++	if x != nil {
++		return x.PaymentStatus
++	}
++	return ""
++}
++
+ type SendOrderConfirmationRequest struct {
+ 	state         protoimpl.MessageState `protogen:"open.v1"`
+ 	Email         string                 `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
+@@ -2300,13 +2309,14 @@ const file_demo_proto_rawDesc = "" +
+ 	"\x0etransaction_id\x18\x01 \x01(\tR\rtransactionId\"X\n" +
+ 	"\tOrderItem\x12&\n" +
+ 	"\x04item\x18\x01 \x01(\v2\x12.oteldemo.CartItemR\x04item\x12#\n" +
+-	"\x04cost\x18\x02 \x01(\v2\x0f.oteldemo.MoneyR\x04cost\"\xf9\x01\n" +
++	"\x04cost\x18\x02 \x01(\v2\x0f.oteldemo.MoneyR\x04cost\"\xa0\x02\n" +
+ 	"\vOrderResult\x12\x19\n" +
+ 	"\border_id\x18\x01 \x01(\tR\aorderId\x120\n" +
+ 	"\x14shipping_tracking_id\x18\x02 \x01(\tR\x12shippingTrackingId\x124\n" +
+ 	"\rshipping_cost\x18\x03 \x01(\v2\x0f.oteldemo.MoneyR\fshippingCost\x12<\n" +
+ 	"\x10shipping_address\x18\x04 \x01(\v2\x11.oteldemo.AddressR\x0fshippingAddress\x12)\n" +
+-	"\x05items\x18\x05 \x03(\v2\x13.oteldemo.OrderItemR\x05items\"a\n" +
++	"\x05items\x18\x05 \x03(\v2\x13.oteldemo.OrderItemR\x05items\x12%\n" +
++	"\x0epayment_status\x18\x06 \x01(\tR\rpaymentStatus\"a\n" +
+ 	"\x1cSendOrderConfirmationRequest\x12\x14\n" +
+ 	"\x05email\x18\x01 \x01(\tR\x05email\x12+\n" +
+ 	"\x05order\x18\x02 \x01(\v2\x15.oteldemo.OrderResultR\x05order\"\xcf\x01\n" +
+diff --git a/src/checkout/main.go b/src/checkout/main.go
+index 2a68ea1..bd352a8 100644
+--- a/src/checkout/main.go
++++ b/src/checkout/main.go
+@@ -6,6 +6,7 @@ import (
+ 	"bytes"
+ 	"context"
+ 	"encoding/json"
++	"errors"
+ 	"fmt"
+ 	"io"
+ 	"log/slog"
+@@ -15,6 +16,7 @@ import (
+ 	"os/signal"
+ 	"strconv"
+ 	"strings"
++	"sync"
+ 	"syscall"
+ 	"time"
+ 
+@@ -137,6 +139,7 @@ func main() {
+ 	c = mustCreateClient(svc.paymentSvcAddr)
+ 	svc.paymentSvcClient = pb.NewPaymentServiceClient(c)
+ 	defer c.Close()
++	go svc.processPendingPayments()
+ 
+ 	svc.kafkaBrokerSvcAddr = os.Getenv("KAFKA_ADDR")
+ 
+@@ -257,8 +260,14 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
+ 	totalPriceFloat, _ := strconv.ParseFloat(fmt.Sprintf("%d.%02d", total.GetUnits(), total.GetNanos()/10000000), 64)
+ 
+ 	chargeStart := time.Now()
+-	txID, err := cs.chargeCard(ctx, total, req.CreditCard)
++	paymentStatus := paymentPaid
++	txID, err := cs.chargeCardWithin(ctx, total, req.CreditCard, paymentTimeout)
+ 	chargeDurationMs := time.Since(chargeStart).Milliseconds()
++	if errors.Is(err, errPaymentBusy) {
++		// accept the order now and charge it in the background, like a large retailer would
++		paymentStatus = paymentPending
++		err = nil
++	}
+ 	if err != nil {
+ 		logger.ErrorContext(ctx, "failed to charge card: "+err.Error(),
+ 			slog.Any("error", err),
+@@ -271,16 +280,31 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
+ 		return nil, status.Errorf(codes.Internal, "failed to charge card: %+v", err)
+ 	}
+ 
+-	span.AddEvent("charged",
+-		trace.WithAttributes(attribute.String("demo.payment.transaction.id", txID)))
+-	logger.LogAttrs(
+-		ctx,
+-		slog.LevelInfo, fmt.Sprintf("Payment charged: transaction %s in %d ms", txID, chargeDurationMs),
+-		slog.String("demo.payment.transaction.id", txID),
+-		slog.Float64("demo.order.amount", totalPriceFloat),
+-	)
++	span.SetAttributes(attribute.String("app.payment.status", paymentStatus))
++	if paymentStatus == paymentPending {
++		span.AddEvent("payment pending")
++		logger.LogAttrs(
++			ctx,
++			slog.LevelInfo, fmt.Sprintf("Payment gateway busy after %d ms: order %s accepted with payment pending", chargeDurationMs, orderID.String()),
++			slog.String("demo.order.id", orderID.String()),
++			slog.Float64("demo.order.amount", totalPriceFloat),
++		)
++	} else {
++		span.AddEvent("charged",
++			trace.WithAttributes(attribute.String("demo.payment.transaction.id", txID)))
++		logger.LogAttrs(
++			ctx,
++			slog.LevelInfo, fmt.Sprintf("Payment charged: transaction %s in %d ms", txID, chargeDurationMs),
++			slog.String("demo.payment.transaction.id", txID),
++			slog.Float64("demo.order.amount", totalPriceFloat),
++		)
++	}
+ 
+-	shippingTrackingID, err := cs.shipOrder(ctx, req.Address, prep.cartItems)
++	// an order ships once it is paid; pending orders ship when the background charge succeeds
++	shippingTrackingID := ""
++	if paymentStatus == paymentPaid {
++		shippingTrackingID, err = cs.shipOrder(ctx, req.Address, prep.cartItems)
++	}
+ 	if err != nil {
+ 		logger.ErrorContext(ctx, "failed to ship order: "+err.Error(),
+ 			slog.Any("error", err),
+@@ -292,7 +316,9 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
+ 		return nil, status.Errorf(codes.Unavailable, "shipping error: %+v", err)
+ 	}
+ 	shippingTrackingAttribute := attribute.String("demo.shipping.tracking.id", shippingTrackingID)
+-	span.AddEvent("shipped", trace.WithAttributes(shippingTrackingAttribute))
++	if paymentStatus == paymentPaid {
++		span.AddEvent("shipped", trace.WithAttributes(shippingTrackingAttribute))
++	}
+ 
+ 	_ = cs.emptyUserCart(ctx, req.UserId)
+ 
+@@ -302,6 +328,7 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
+ 		ShippingCost:       prep.shippingCostLocalized,
+ 		ShippingAddress:    req.Address,
+ 		Items:              prep.orderItems,
++		PaymentStatus:      paymentStatus,
+ 	}
+ 
+ 	shippingCostFloat, _ := strconv.ParseFloat(fmt.Sprintf("%d.%02d", prep.shippingCostLocalized.GetUnits(), prep.shippingCostLocalized.GetNanos()/10000000), 64)
+@@ -323,6 +350,19 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
+ 		slog.String("user.id", req.UserId),
+ 	)
+ 
++	if paymentStatus == paymentPending {
++		enqueuePendingPayment(&pendingPayment{
++			orderID: orderID.String(),
++			email:   req.Email,
++			amount:  total,
++			card:    req.CreditCard,
++			address: req.Address,
++			items:   prep.cartItems,
++			order:   orderResult,
++		})
++		return &pb.PlaceOrderResponse{Order: orderResult}, nil
++	}
++
+ 	if err := cs.sendOrderConfirmation(ctx, req.Email, orderResult); err != nil {
+ 		logger.WarnContext(ctx, "failed to send order confirmation: "+err.Error(),
+ 			slog.Any("error", err),
+@@ -347,6 +387,131 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
+ 	return resp, nil
+ }
+ 
++const (
++	paymentPaid    = "paid"
++	paymentPending = "pending"
++	// how long a checkout waits for the payment gateway before accepting the order with payment pending
++	paymentTimeout = time.Second
++	// how many times a pending payment is retried before the order is given up
++	maxPaymentAttempts = 5
++)
++
++var errPaymentBusy = errors.New("payment gateway busy")
++
++// paymentSlots caps concurrent calls to the payment gateway.
++var paymentSlots = make(chan struct{}, 4)
++
++// chargeCardWithin charges the card if the payment gateway answers within limit.
++// It returns errPaymentBusy when no gateway slot frees up, or the charge doesn't finish, in time.
++func (cs *checkout) chargeCardWithin(ctx context.Context, amount *pb.Money, paymentInfo *pb.CreditCardInfo, limit time.Duration) (string, error) {
++	ctx, cancel := context.WithTimeout(ctx, limit)
++	defer cancel()
++	select {
++	case paymentSlots <- struct{}{}:
++		defer func() { <-paymentSlots }()
++	case <-ctx.Done():
++		return "", errPaymentBusy
++	}
++	txID, err := cs.chargeCard(ctx, amount, paymentInfo)
++	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
++		return "", errPaymentBusy
++	}
++	return txID, err
++}
++
++type pendingPayment struct {
++	orderID  string
++	email    string
++	amount   *pb.Money
++	card     *pb.CreditCardInfo
++	address  *pb.Address
++	items    []*pb.CartItem
++	order    *pb.OrderResult
++	txID     string
++	attempts int
++}
++
++var (
++	pendingMu       sync.Mutex
++	pendingPayments []*pendingPayment
++)
++
++func enqueuePendingPayment(p *pendingPayment) {
++	pendingMu.Lock()
++	defer pendingMu.Unlock()
++	pendingPayments = append(pendingPayments, p)
++}
++
++// processPendingPayments charges orders that were accepted while the payment gateway was busy,
++// then ships them and sends the confirmation email.
++// It reserves the gateway for the whole batch, so retries aren't starved by live checkouts.
++func (cs *checkout) processPendingPayments() {
++	for {
++		pendingMu.Lock()
++		batch := pendingPayments
++		pendingPayments = nil
++		pendingMu.Unlock()
++		if len(batch) == 0 {
++			time.Sleep(2 * time.Second)
++			continue
++		}
++
++		ctx, span := tracer.Start(context.Background(), "processPendingPayments",
++			trace.WithAttributes(attribute.Int("app.payment.pending", len(batch))))
++		for i := 0; i < cap(paymentSlots); i++ {
++			paymentSlots <- struct{}{}
++		}
++		var retry []*pendingPayment
++		for _, p := range batch {
++			p.attempts++
++			if err := cs.settlePendingPayment(ctx, p); err != nil {
++				if p.attempts < maxPaymentAttempts {
++					retry = append(retry, p)
++					continue
++				}
++				logger.ErrorContext(ctx, fmt.Sprintf("payment for order %s failed after %d attempts: %v", p.orderID, p.attempts, err),
++					slog.String("demo.order.id", p.orderID))
++			}
++		}
++		for i := 0; i < cap(paymentSlots); i++ {
++			<-paymentSlots
++		}
++		span.End()
++
++		pendingMu.Lock()
++		pendingPayments = append(retry, pendingPayments...)
++		pendingMu.Unlock()
++	}
++}
++
++// settlePendingPayment charges one pending order, ships it and emails the confirmation.
++func (cs *checkout) settlePendingPayment(ctx context.Context, p *pendingPayment) error {
++	if p.txID == "" {
++		txID, err := cs.chargeCard(ctx, p.amount, p.card)
++		if err != nil {
++			return err
++		}
++		p.txID = txID
++		logger.InfoContext(ctx, fmt.Sprintf("Pending payment charged: order %s, transaction %s", p.orderID, txID),
++			slog.String("demo.order.id", p.orderID),
++			slog.String("demo.payment.transaction.id", txID))
++	}
++
++	trackingID, err := cs.shipOrder(ctx, p.address, p.items)
++	if err != nil {
++		return err
++	}
++	p.order.ShippingTrackingId = trackingID
++	p.order.PaymentStatus = paymentPaid
++
++	if err := cs.sendOrderConfirmation(ctx, p.email, p.order); err != nil {
++		logger.WarnContext(ctx, "failed to send order confirmation: "+err.Error(),
++			slog.Any("error", err),
++			slog.String("demo.order.id", p.orderID))
++	}
++	return nil
++}
++
+ type orderPrep struct {
+ 	orderItems            []*pb.OrderItem
+ 	cartItems             []*pb.CartItem
+diff --git a/src/frontend/pages/cart/checkout/[orderId]/index.tsx b/src/frontend/pages/cart/checkout/[orderId]/index.tsx
+index 68e5577..db97431 100644
+--- a/src/frontend/pages/cart/checkout/[orderId]/index.tsx
++++ b/src/frontend/pages/cart/checkout/[orderId]/index.tsx
+@@ -18,7 +18,8 @@ import { IProductCheckout } from '../../../../types/Cart';
+ 
+ const Checkout: NextPage = () => {
+   const { query } = useRouter();
+-  const { orderId, items = [], shippingAddress, shippingCost = { units: 0, currencyCode: 'USD', nanos: 0 } } = JSON.parse((query.order || '{}') as string) as IProductCheckout;
++  const { orderId, items = [], shippingAddress, shippingCost = { units: 0, currencyCode: 'USD', nanos: 0 }, paymentStatus } = JSON.parse((query.order || '{}') as string) as IProductCheckout;
++  const paymentPending = paymentStatus === 'pending';
+ 
+   const orderTotal = useMemo<Money>(() => {
+     const itemsTotal = items.reduce((acc, { item, cost = { units: 0, nanos: 0, currencyCode: 'USD' } }) => {
+@@ -51,8 +52,12 @@ const Checkout: NextPage = () => {
+         <S.Checkout>
+           <S.Container>
+             <S.LeftColumn>
+-              <S.Title>Your order is complete!</S.Title>
+-              <S.Subtitle>We&apos;ve sent you a confirmation email.</S.Subtitle>
++              <S.Title>{paymentPending ? 'Your order has been placed!' : 'Your order is complete!'}</S.Title>
++              <S.Subtitle>
++                {paymentPending
++                  ? 'Payment pending: we\'re confirming your payment and will email you once it goes through.'
++                  : 'We\'ve sent you a confirmation email.'}
++              </S.Subtitle>
+               <S.OrderInfo>
+                 <S.InfoLabel>Order ID:</S.InfoLabel>
+                 <S.InfoValue>{orderId}</S.InfoValue>
+diff --git a/src/frontend/protos/demo.ts b/src/frontend/protos/demo.ts
+index e57a697..32019c5 100644
+--- a/src/frontend/protos/demo.ts
++++ b/src/frontend/protos/demo.ts
+@@ -175,6 +175,8 @@ export interface OrderResult {
+   shippingCost: Money | undefined;
+   shippingAddress: Address | undefined;
+   items: OrderItem[];
++  /** "paid", or "pending" when the order was accepted while the payment gateway was busy */
++  paymentStatus: string;
+ }
+ 
+ export interface SendOrderConfirmationRequest {
+@@ -2433,7 +2435,14 @@ export const OrderItem: MessageFns<OrderItem> = {
+ };
+ 
+ function createBaseOrderResult(): OrderResult {
+-  return { orderId: "", shippingTrackingId: "", shippingCost: undefined, shippingAddress: undefined, items: [] };
++  return {
++    orderId: "",
++    shippingTrackingId: "",
++    shippingCost: undefined,
++    shippingAddress: undefined,
++    items: [],
++    paymentStatus: "",
++  };
+ }
+ 
+ export const OrderResult: MessageFns<OrderResult> = {
+@@ -2453,6 +2462,9 @@ export const OrderResult: MessageFns<OrderResult> = {
+     for (const v of message.items) {
+       OrderItem.encode(v!, writer.uint32(42).fork()).join();
+     }
++    if (message.paymentStatus !== "") {
++      writer.uint32(50).string(message.paymentStatus);
++    }
+     return writer;
+   },
+ 
+@@ -2509,6 +2521,14 @@ export const OrderResult: MessageFns<OrderResult> = {
+             message.items.push(OrderItem.decode(reader, reader.uint32()));
+             continue;
+           }
++          case 6: {
++            if (tag !== 50) {
++              break;
++            }
++
++            message.paymentStatus = reader.string();
++            continue;
++          }
+         }
+         if ((tag & 7) === 4 || tag === 0) {
+           break;
+@@ -2546,6 +2566,11 @@ export const OrderResult: MessageFns<OrderResult> = {
+       items: globalThis.Array.isArray(object?.items)
+         ? object.items.map((e: any) => OrderItem.fromJSON(e))
+         : [],
++      paymentStatus: isSet(object.paymentStatus)
++        ? globalThis.String(object.paymentStatus)
++        : isSet(object.payment_status)
++        ? globalThis.String(object.payment_status)
++        : "",
+     };
+   },
+ 
+@@ -2566,6 +2591,9 @@ export const OrderResult: MessageFns<OrderResult> = {
+     if (message.items?.length) {
+       obj.items = message.items.map((e) => OrderItem.toJSON(e));
+     }
++    if (message.paymentStatus !== "") {
++      obj.paymentStatus = message.paymentStatus;
++    }
+     return obj;
+   },
+ 
+@@ -2583,6 +2611,7 @@ export const OrderResult: MessageFns<OrderResult> = {
+       ? Address.fromPartial(object.shippingAddress)
+       : undefined;
+     message.items = object.items?.map((e) => OrderItem.fromPartial(e)) || [];
++    message.paymentStatus = object.paymentStatus ?? "";
+     return message;
+   },
+ };
