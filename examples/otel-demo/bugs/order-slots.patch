@@ -1,0 +1,102 @@
+diff --git a/src/checkout/main.go b/src/checkout/main.go
+index 2a68ea1..354bc16 100644
+--- a/src/checkout/main.go
++++ b/src/checkout/main.go
+@@ -15,6 +15,7 @@ import (
+ 	"os/signal"
+ 	"strconv"
+ 	"strings"
++	"sync"
+ 	"syscall"
+ 	"time"
+ 
+@@ -137,6 +138,7 @@ func main() {
+ 	c = mustCreateClient(svc.paymentSvcAddr)
+ 	svc.paymentSvcClient = pb.NewPaymentServiceClient(c)
+ 	defer c.Close()
++	go svc.reconcileShippingQuotes()
+ 
+ 	svc.kafkaBrokerSvcAddr = os.Getenv("KAFKA_ADDR")
+ 
+@@ -223,6 +225,13 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
+ 		}
+ 	}()
+ 
++	select {
++	case orderSlots <- struct{}{}:
++		defer func() { <-orderSlots }()
++	case <-ctx.Done():
++		return nil, status.Errorf(codes.DeadlineExceeded, "no order slot: %v", ctx.Err())
++	}
++
+ 	orderID, err := uuid.NewUUID()
+ 	if err != nil {
+ 		logger.ErrorContext(ctx, "failed to generate order uuid: "+err.Error(),
+@@ -242,6 +251,7 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
+ 		return nil, status.Error(codes.Internal, err.Error())
+ 	}
+ 	span.AddEvent("prepared")
++	rememberOrder(req.Address, prep.cartItems)
+ 
+ 	total := &pb.Money{
+ 		CurrencyCode: req.UserCurrency,
+@@ -347,6 +357,59 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
+ 	return resp, nil
+ }
+ 
++// orderSlots caps how many orders are processed at once, to protect downstream services.
++var orderSlots = make(chan struct{}, 4)
++
++type recentOrder struct {
++	address *pb.Address
++	items   []*pb.CartItem
++}
++
++const recentOrdersKept = 100
++
++var (
++	recentOrdersMu sync.Mutex
++	recentOrders   []recentOrder
++)
++
++func rememberOrder(address *pb.Address, items []*pb.CartItem) {
++	recentOrdersMu.Lock()
++	defer recentOrdersMu.Unlock()
++	recentOrders = append(recentOrders, recentOrder{address: address, items: items})
++	if len(recentOrders) > recentOrdersKept {
++		recentOrders = recentOrders[len(recentOrders)-recentOrdersKept:]
++	}
++}
++
++// reconcileShippingQuotes re-quotes recent orders so shipping costs stay consistent with the quote service.
++// New orders are paused while it runs, so they don't race with the re-quotes.
++func (cs *checkout) reconcileShippingQuotes() {
++	for {
++		time.Sleep(5 * time.Second)
++		recentOrdersMu.Lock()
++		batch := append([]recentOrder(nil), recentOrders...)
++		recentOrdersMu.Unlock()
++		if len(batch) == 0 {
++			continue
++		}
++
++		ctx, span := tracer.Start(context.Background(), "reconcileShippingQuotes",
++			trace.WithAttributes(attribute.Int("app.reconcile.orders", len(batch))))
++		for i := 0; i < cap(orderSlots); i++ {
++			orderSlots <- struct{}{}
++		}
++		for _, o := range batch {
++			if _, err := cs.quoteShipping(ctx, o.address, o.items); err != nil {
++				logger.WarnContext(ctx, "re-quote failed", slog.Any("error", err))
++			}
++		}
++		for i := 0; i < cap(orderSlots); i++ {
++			<-orderSlots
++		}
++		span.End()
++	}
++}
++
+ type orderPrep struct {
+ 	orderItems            []*pb.OrderItem
+ 	cartItems             []*pb.CartItem
