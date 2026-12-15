@@ -12,6 +12,7 @@ so prodproxy sees every span the observability pipeline sees, at its own pace, w
 from __future__ import annotations
 
 import json
+import gzip
 import os
 import sqlite3
 import threading
@@ -107,12 +108,21 @@ def create_app(db_path: Path, load_defaults: dict | None = None) -> FastAPI:
     @app.post("/v1/traces")
     async def ingest(request: Request):
         body = await request.body()
+        if request.headers.get("content-encoding", "") == "gzip":
+            body = gzip.decompress(body)
         req = ExportTraceServiceRequest()
         if "json" in request.headers.get("content-type", ""):
             Parse(body.decode(), req)
         else:
             req.ParseFromString(body)
         store(req)
+        return {}
+
+    @app.post("/v1/metrics")
+    @app.post("/v1/logs")
+    async def drop():
+        """SDKs that export everything to one endpoint (e.g. Go with otelc) also send metrics and logs here.
+        Accept and drop them, so the service doesn't log export errors that look like its own failures."""
         return {}
 
     if os.getenv("PRODPROXY_KAFKA"):

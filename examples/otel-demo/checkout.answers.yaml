@@ -1,0 +1,61 @@
+# prodproxy against the OpenTelemetry demo (Astronomy Shop): replicate the checkout service.
+# Run from the prodproxy repo. Assumes the demo is cloned next to it (../opentelemetry-demo) and runs under Podman (network "opentelemetry-demo"), with the UI on :8080.
+# Placeholders like {podman_port:cart:7070} resolve to the host port Podman published, so restarts don't break this file.
+service:
+  name: checkout
+  repo: ../opentelemetry-demo/src/checkout
+  start: "Go gRPC service; the replica runs it as a container on the demo's network (see replica.start)"
+  health: "grpc_health_probe on :5050"
+  dependencies:
+    - "cart (gRPC, Valkey behind it), product-catalog (gRPC, Postgres behind it), currency (gRPC), payment (gRPC)"
+    - "shipping (HTTP, calls quote), email (HTTP), flagd (feature flags); Kafka is optional and off in the minimal stack"
+
+# No request logs for checkout, so the production traffic shape comes from Jaeger traces of PlaceOrder.
+production_traces:
+  mode: jaeger
+  base_url: http://localhost:8080/jaeger/ui
+  service: checkout
+  operation: oteldemo.CheckoutService/PlaceOrder
+  lookback: 1h
+  limit: 200
+
+metrics:
+  mode: prometheus
+  base_url: http://localhost:9090
+  queries:
+    - 'sum(rate(traces_span_metrics_calls_total{service_name="checkout"}[5m])) by (span_name)'
+    - 'histogram_quantile(0.95, sum(rate(traces_span_metrics_duration_milliseconds_bucket{service_name="checkout"}[5m])) by (le, span_name))'
+
+approval:
+  policy: read-only
+
+replica:
+  cwd: ../opentelemetry-demo
+  # built from the source in this repo, so a fix to src/checkout is what the replica runs
+  build: "podman build -t localhost/prodproxy/checkout-replica:dev -f src/checkout/Dockerfile ."
+  cleanup: "podman rm -f checkout-replica"
+  # on the demo's network, so it reaches the live cart, catalog, currency, payment, shipping and email by name
+  start: >-
+    podman run --rm --name checkout-replica --network opentelemetry-demo -p {port}:5050
+    -e CHECKOUT_PORT=5050 -e CART_ADDR=cart:7070 -e CURRENCY_ADDR=currency:7001 -e EMAIL_ADDR=http://email:6060
+    -e PAYMENT_ADDR=payment:50051 -e PRODUCT_CATALOG_ADDR=product-catalog:3550 -e SHIPPING_ADDR=http://shipping:50050
+    -e FLAGD_HOST=flagd -e FLAGD_PORT=8013 -e FLAGD_OFREP_PORT=8016
+    -e OTEL_SERVICE_NAME=checkout-replica -e OTEL_METRICS_EXPORTER=none -e OTEL_LOGS_EXPORTER=none -e OTEL_EXPORTER_OTLP_ENDPOINT=http://host.containers.internal:4318
+    -e OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf -e OTEL_RESOURCE_ATTRIBUTES=service.namespace=prodproxy
+    localhost/prodproxy/checkout-replica:dev
+  port: 5051
+  health: "cmd: podman exec checkout-replica /bin/grpc_health_probe -addr=:5050"
+  health_timeout_s: 120
+  tracing:
+    agent: sdk          # checkout already has the OpenTelemetry Go SDK; prodproxy only points it at its own store
+    bind: 0.0.0.0       # the container reaches prodproxy's store through the host, not 127.0.0.1
+
+load:
+  script: "uv run --with grpcio --with grpcio-tools python $PRODPROXY_ROOT/examples/otel-demo/checkout_load.py"
+  env:
+    PROTO: pb/demo.proto
+    PEOPLE: src/load-generator/people.json
+    CART_ADDR: "{podman_port:cart:7070}"
+    CATALOG_ADDR: "{podman_port:product-catalog:3550}"
+  scale: 1.0
+  concurrency: 2

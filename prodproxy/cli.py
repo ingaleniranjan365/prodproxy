@@ -11,9 +11,11 @@ from pathlib import Path
 from . import context
 from .approve import Gate
 from .interview import load_answers
-from .replica import Replica, run_load
+from .replica import Replica, run_load, run_script_load
+from .resolve import resolve
 from . import loadgen
 from .sources import db as dbsrc
+from .sources import jaeger as jsrc
 from .sources import logs as logsrc
 from .sources import metrics as msrc
 from .sources import traces as tsrc
@@ -45,6 +47,15 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
         store.finding("logs", "traffic_shape", logsrc.traffic_shape(hits))
         store.source("logs", "openobserve-api", {"base_url": L["base_url"], "token_env": L["token_env"]}, f"{len(hits)} hits")
 
+    # --- production traces (when there are no request logs: the traffic shape comes from Jaeger) ---
+    P = a.get("production_traces", {})
+    if P.get("mode") == "jaeger" and gate.ok("traces", f"query Jaeger for {P['service']} {P.get('operation') or ''}", P["base_url"]):
+        traces = jsrc.fetch(resolve(P["base_url"]), P["service"], P.get("operation"), P.get("lookback", "1h"), int(P.get("limit", 200)))
+        shape = jsrc.traffic_shape(traces, P["service"], P.get("operation"))
+        store.finding("logs", "traffic_shape", shape)
+        store.finding("traces", "production_downstream_ms", shape.get("downstream_ms", {}))
+        store.source("traces", "jaeger", {"base_url": P["base_url"], "service": P["service"]}, f"{len(traces)} traces, {shape['events']} requests")
+
     # --- metrics ---
     M = a.get("metrics", {})
     if M.get("mode") == "scrape" and gate.ok("metrics", "scrape /metrics", M["url"]):
@@ -55,7 +66,7 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
         store.finding("metrics", "highlights", hl)
         store.source("metrics", "scrape", {"url": M["url"]}, f"{len(samples)} samples")
     elif M.get("mode") == "prometheus" and gate.ok("metrics", "run PromQL", M["base_url"]):
-        store.finding("metrics", "highlights", {q: msrc.promql(M["base_url"], q, M.get("token_env")) for q in M.get("queries", [])})
+        store.finding("metrics", "highlights", {q: msrc.promql(resolve(M["base_url"]), q, M.get("token_env")) for q in M.get("queries", [])})
         store.source("metrics", "prometheus", {"base_url": M["base_url"]}, "queried")
     elif M.get("mode") == "manual":
         qs = msrc.default_queries(a["service"]["name"])
@@ -110,12 +121,12 @@ def trace_summary(db: Path) -> dict:
     return {"traces": roots, "slowest": {"trace_id": slowest[0], "dur_ms": round(slowest[1], 1)} if slowest else None, "spans_by_avg_ms": [{"service": s, "span": n, "count": c, "avg_ms": round(a, 1), "max_ms": round(m, 1)} for s, n, c, a, m in rows]}
 
 
-def serve_traces(db: Path, port: int, load_defaults: dict | None, background: bool):
+def serve_traces(db: Path, port: int, load_defaults: dict | None, background: bool, bind: str | None = None):
     import threading
     import uvicorn
     from .tracestore import create_app
     import os
-    host = os.getenv("PRODPROXY_BIND", "127.0.0.1")
+    host = bind or os.getenv("PRODPROXY_BIND", "127.0.0.1")
     server = uvicorn.Server(uvicorn.Config(create_app(db, load_defaults), host=host, port=port, log_level="warning"))
     if not background:
         server.run()
@@ -181,12 +192,19 @@ def main() -> None:
         rspec, load = answers["replica"], answers["load"]
         server = None
         if rspec.get("tracing"):
-            server = serve_traces(out / "traces.db", a.port, load_defaults(answers, None), background=True)
+            rspec["tracing"].setdefault("store", f"http://127.0.0.1:{a.port}")  # the replica exports to the store we start
+            # a replica in a container reaches the store via the host's address, so it must not listen on 127.0.0.1 only
+            server = serve_traces(out / "traces.db", a.port, load_defaults(answers, None), background=True,
+                                  bind=rspec["tracing"].get("bind"))
         rep = Replica(rspec, store, out)
         try:
             if rep.up():
                 try:
-                    res = run_load(rep.port, load, store.latest("logs").get("traffic_shape", {}), float(load.get("scale", 1.0)), a.duration)
+                    shape = store.latest("logs").get("traffic_shape", {})
+                    if load.get("script"):
+                        res = run_script_load(rep.port, load, shape, float(load.get("scale", 1.0)), a.duration, rspec["cwd"])
+                    else:
+                        res = run_load(rep.port, load, shape, float(load.get("scale", 1.0)), a.duration)
                     store.finding("replica", "port", rep.port)
                     store.finding("replica", "load_result", res)
                     if rspec.get("tracing"):
