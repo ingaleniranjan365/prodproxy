@@ -3,16 +3,35 @@
 Patches against the OpenTelemetry demo repo. Applying one puts a production-style bug into
 "production" (the running Astronomy Shop) and into the source the replica is built from.
 
-| Patch | Symptom | Mirrors |
-|---|---|---|
-| `order-slots.patch` | Some checkouts take seconds longer; the time is lost at the start of PlaceOrder, before any downstream call | A background job that takes every pooled slot, then makes one slow downstream call per recent order (calls in a loop), so API requests queue (HikariCP incident) |
+## payment-pending.patch
 
-Apply, then rebuild the shop's checkout:
+A feature with a bug in it, the way bugs usually arrive.
+
+The feature (Amazon-style payments):
+- Checkout tries to charge the card, but waits for the payment gateway for at most 1 second.
+- If the gateway is busy or slow, the order is accepted with payment "pending" instead of failing.
+  The confirmation page says so; the email goes out once the payment goes through.
+- A background job charges pending orders, ships them and sends the confirmation email.
+
+The bug: the background job reserves every payment-gateway slot for its whole batch
+("so retries aren't starved by live checkouts") and charges, ships and emails each order in turn
+while holding them. Live checkouts can't get a slot, hit the 1 second limit, and go pending too,
+so the next batch is bigger and holds the slots longer. Under peak load it snowballs (a retry storm).
+
+Symptoms in production: checkouts slow to about 1 s more than usual, more and more orders "payment pending",
+confirmation emails arriving late. Mirrors a background job holding pooled connections (HikariCP) so API requests queue.
+
+It touches `pb/demo.proto` (new `OrderResult.payment_status`), checkout (Go), the generated Go and TypeScript
+code, and the frontend confirmation page.
+
+## Apply
 
 ```
 cd ../opentelemetry-demo
-git apply ../prodproxy/examples/otel-demo/bugs/order-slots.patch
-podman compose --env-file .env --env-file .env.override -f compose.yaml -f compose.observability.yaml -f compose.extras.yaml up -d --build checkout
+git apply ../prodproxy/examples/otel-demo/bugs/payment-pending.patch
+podman compose --env-file .env --env-file .env.override -f compose.yaml -f compose.observability.yaml -f compose.extras.yaml up -d --build checkout frontend
 ```
 
-Undo: `git apply -R ../prodproxy/examples/otel-demo/bugs/order-slots.patch`, then the same `up -d --build checkout`.
+Peak load makes it visible: raise the load generator's users in its UI (http://localhost:8080/loadgen/).
+
+Undo: `git apply -R` with the same patch, then the same `up -d --build checkout frontend`.
