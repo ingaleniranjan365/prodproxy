@@ -60,7 +60,7 @@ index 181cb2a..061e28d 100644
  	"\x05email\x18\x01 \x01(\tR\x05email\x12+\n" +
  	"\x05order\x18\x02 \x01(\v2\x15.oteldemo.OrderResultR\x05order\"\xcf\x01\n" +
 diff --git a/src/checkout/main.go b/src/checkout/main.go
-index 2a68ea1..bd352a8 100644
+index 2a68ea1..f829d8d 100644
 --- a/src/checkout/main.go
 +++ b/src/checkout/main.go
 @@ -6,6 +6,7 @@ import (
@@ -183,7 +183,7 @@ index 2a68ea1..bd352a8 100644
  	if err := cs.sendOrderConfirmation(ctx, req.Email, orderResult); err != nil {
  		logger.WarnContext(ctx, "failed to send order confirmation: "+err.Error(),
  			slog.Any("error", err),
-@@ -347,6 +387,131 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
+@@ -347,6 +387,142 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
  	return resp, nil
  }
  
@@ -193,7 +193,9 @@ index 2a68ea1..bd352a8 100644
 +	// how long a checkout waits for the payment gateway before accepting the order with payment pending
 +	paymentTimeout = time.Second
 +	// how many times a pending payment is retried before the order is given up
-+	maxPaymentAttempts = 5
++	maxPaymentAttempts = 30
++	// how long the retry job waits after a batch in which no payment went through
++	paymentRetryBackoff = 2 * time.Second
 +)
 +
 +var errPaymentBusy = errors.New("payment gateway busy")
@@ -202,7 +204,8 @@ index 2a68ea1..bd352a8 100644
 +var paymentSlots = make(chan struct{}, 4)
 +
 +// chargeCardWithin charges the card if the payment gateway answers within limit.
-+// It returns errPaymentBusy when no gateway slot frees up, or the charge doesn't finish, in time.
++// It returns errPaymentBusy when no gateway slot frees up in time, the charge doesn't finish in time,
++// or the gateway is unreachable: the order can still be accepted and charged later.
 +func (cs *checkout) chargeCardWithin(ctx context.Context, amount *pb.Money, paymentInfo *pb.CreditCardInfo, limit time.Duration) (string, error) {
 +	ctx, cancel := context.WithTimeout(ctx, limit)
 +	defer cancel()
@@ -213,7 +216,7 @@ index 2a68ea1..bd352a8 100644
 +		return "", errPaymentBusy
 +	}
 +	txID, err := cs.chargeCard(ctx, amount, paymentInfo)
-+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
++	if err != nil && (errors.Is(ctx.Err(), context.DeadlineExceeded) || status.Code(err) == codes.Unavailable) {
 +		return "", errPaymentBusy
 +	}
 +	return txID, err
@@ -262,25 +265,33 @@ index 2a68ea1..bd352a8 100644
 +			paymentSlots <- struct{}{}
 +		}
 +		var retry []*pendingPayment
++		settled := 0
 +		for _, p := range batch {
 +			p.attempts++
-+			if err := cs.settlePendingPayment(ctx, p); err != nil {
-+				if p.attempts < maxPaymentAttempts {
-+					retry = append(retry, p)
-+					continue
-+				}
-+				logger.ErrorContext(ctx, fmt.Sprintf("payment for order %s failed after %d attempts: %v", p.orderID, p.attempts, err),
-+					slog.String("demo.order.id", p.orderID))
++			err := cs.settlePendingPayment(ctx, p)
++			if err == nil {
++				settled++
++				continue
 +			}
++			if p.attempts < maxPaymentAttempts {
++				retry = append(retry, p)
++				continue
++			}
++			logger.ErrorContext(ctx, fmt.Sprintf("payment for order %s failed after %d attempts: %v", p.orderID, p.attempts, err),
++				slog.String("demo.order.id", p.orderID))
 +		}
 +		for i := 0; i < cap(paymentSlots); i++ {
 +			<-paymentSlots
 +		}
++		span.SetAttributes(attribute.Int("app.payment.settled", settled))
 +		span.End()
 +
 +		pendingMu.Lock()
 +		pendingPayments = append(retry, pendingPayments...)
 +		pendingMu.Unlock()
++		if settled == 0 {
++			time.Sleep(paymentRetryBackoff) // the gateway is still down
++		}
 +	}
 +}
 +

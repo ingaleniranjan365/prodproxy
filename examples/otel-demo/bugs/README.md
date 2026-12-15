@@ -9,7 +9,7 @@ A feature with a bug in it, the way bugs usually arrive.
 
 The feature (Amazon-style payments):
 - Checkout tries to charge the card, but waits for the payment gateway for at most 1 second.
-- If the gateway is busy or slow, the order is accepted with payment "pending" instead of failing.
+- If the gateway is busy, slow or unreachable, the order is accepted with payment "pending" instead of failing.
   The confirmation page says so; the email goes out once the payment goes through.
 - A background job charges pending orders, ships them and sends the confirmation email.
 
@@ -17,6 +17,11 @@ The bug: the background job reserves every payment-gateway slot for its whole ba
 ("so retries aren't starved by live checkouts") and charges, ships and emails each order in turn
 while holding them. Live checkouts can't get a slot, hit the 1 second limit, and go pending too,
 so the next batch is bigger and holds the slots longer. Under peak load it snowballs (a retry storm).
+
+The trigger: a short payment-gateway outage, using the demo's own `paymentUnreachable` flag (flagd UI at
+http://localhost:8080/feature/). Turn it on for about a minute, then off. Orders taken during the outage pile up as
+pending; when the gateway is back, the retry job takes every slot to work through them, live checkouts time out and go
+pending, and the queue refills. The outage is over but checkout doesn't recover: a metastable failure.
 
 Symptoms in production: checkouts slow to about 1 s more than usual, more and more orders "payment pending",
 confirmation emails arriving late. Mirrors a background job holding pooled connections (HikariCP) so API requests queue.
