@@ -3,6 +3,7 @@
 # Run from anywhere; expects ~/portfolio/prodproxy and ~/portfolio/opentelemetry-demo, with the shop running.
 #   bash examples/otel-demo/agent-run.sh            # starts in the background, keeps the Mac awake
 #   tail -f ~/portfolio/prodproxy/.prodproxy/agent/agent-run.log
+#   MODEL=claude-opus-4-8 bash examples/otel-demo/agent-run.sh   # another model (default: claude-opus-5-5)
 set -euo pipefail
 PP="$(cd "$(dirname "$0")/../.." && pwd)"
 DEMO="$(cd "$PP/../opentelemetry-demo" && pwd)"
@@ -25,6 +26,7 @@ At the end, report: the root cause in two or three sentences, the diff, and the 
 
 cd "$DEMO"
 nohup caffeinate -i env MCP_TOOL_TIMEOUT=1800000 claude -p "$TICKET" \
+  --model "${MODEL:-claude-opus-5-5}" \
   --mcp-config "$OUT/mcp.json" \
   --allowedTools "mcp__prodproxy" "Read" "Grep" "Glob" "Edit" "Bash(git diff:*)" "Bash(git status:*)" \
   --output-format stream-json --verbose --max-turns 80 \
