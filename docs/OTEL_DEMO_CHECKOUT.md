@@ -89,3 +89,35 @@ prodproxy run 2 (07:01, image cached, outage on for the first ~2 minutes of the 
 
 Replica PlaceOrder p50 8.0 s, p95 8.1 s: every replayed order waited the full 8 s for a payment slot while the retry job held
 them all for up to 58 s. Charge itself stays fast (26 ms average): the time goes to waiting for a slot, not to the gateway.
+
+
+## Reproduce from recorded signals: no live outage needed (2026-12-16)
+
+The first replica run missed the bug: the replica took 6 minutes to build and started after the live outage had ended.
+prodproxy shouldn't depend on an incident happening while it runs, so it now replays recorded dependency incidents.
+
+1. **Incident profile from production traces.** `collect` reads every client call checkout made in the window, whatever
+   the root span (background jobs included), and for each dependency computes per-30 s calls, error rate and latency,
+   a healthy baseline, and incidents: runs where the dependency was down (most calls failed) or slow. CONTEXT.md lists
+   them under "Downstream incidents in production". On the traces from the 15 Dec outage it finds:
+   `oteldemo.PaymentService/Charge was down from 16:36:13 to 16:41:42 UTC (~329 s, 762/762 calls failed): name resolver error`.
+2. **Fault proxy.** `prodproxy/faultproxy.py` runs on the host in front of a dependency (here payment; the replica's
+   `PAYMENT_ADDR` points at it). It forwards normally, except during a scheduled phase: `down` closes existing connections
+   and closes new ones as they arrive (gRPC sees UNAVAILABLE), `slow` delays traffic.
+3. **Schedule on the load's clock.** `schedule: from_production` turns the recorded incident into a phase that starts
+   `start_after_s` into the replay and lasts the recorded duration, capped to `max_share` of the replay so recovery is
+   visible. The clock starts when the load starts, so build time doesn't matter. The harness log records each phase.
+
+Run on the laptop (the shop running, no flag changes):
+
+```
+cd ~/portfolio/prodproxy && git pull -q && uv sync -q
+uv run prodproxy run --answers examples/otel-demo/checkout.answers.yaml --out .prodproxy/bug --duration 240
+```
+
+The MCP tools do the same: `start_replica` starts the fault proxy, `replay_load` replays the incident during its load.
+
+Notes:
+- The incident must still be in Jaeger: its in-memory store forgets on restart. `incident_lookback` (default 6h here) sets how far back to look.
+- After a long `down` phase, gRPC clients reconnect with exponential backoff, so the replica can keep failing for a
+  little while after the phase ends, as real clients do after an outage.

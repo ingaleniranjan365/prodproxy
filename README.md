@@ -37,6 +37,10 @@ prodproxy replicates its checkout service (Go, gRPC, six downstream services) on
 Planted bug for the agent to find (`examples/otel-demo/bugs/`): Amazon-style "payment pending" orders, with a retry job that reserves
 every payment-gateway slot for its whole batch. A payment outage makes it hold the slots for up to 28 s, blocking live checkouts.
 
+Incidents reproduce from recorded signals: prodproxy finds dependency incidents in production traces (for example a
+5-minute payment outage) and replays them through a fault proxy in front of the replica during the load, so an outage
+from last week reproduces now, without anything happening live.
+
 Walkthrough, commands and results: [docs/OTEL_DEMO_CHECKOUT.md](docs/OTEL_DEMO_CHECKOUT.md).
 
 ## The signals
