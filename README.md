@@ -1,112 +1,136 @@
 # prodproxy
 
-**Give your coding agent a copy of production to break, fix and prove against.**
+### Your coding agent has never seen production. prodproxy shows it.
 
-"It works on my machine" happens because your machine isn't production. prodproxy reads your production signals
-(read-only, with your approval), builds a laptop-sized replica of the service, replays production-shaped load and
-recorded incidents against it, and hands the evidence to your coding agent over MCP. The agent reproduces the bug,
-fixes the code, and replays the same incident to prove the fix.
+A ticket said *"checkout hangs after a payment outage."* Claude Code, given only that ticket and prodproxy, replayed
+the recorded outage against a copy of checkout, reproduced the bug, found the root cause, fixed it, and proved the fix
+by replaying the same outage again:
 
-![prodproxy and a coding agent](docs/img/agent-loop.svg)
+![Checkout p95 latency in the replica, same replayed outage and load: 8,034 ms before the fix, 478 ms after](docs/img/before-after.svg)
 
-## It works: a coding agent fixed a production bug it had never seen
+**19 minutes, no human in the loop after the ticket, and the fix was proven rather than claimed.**
 
-Production is the [OpenTelemetry demo](https://github.com/open-telemetry/opentelemetry-demo) (Astronomy Shop) with a
-planted bug. After a short payment-gateway outage, checkout hangs for 8 seconds and orders go "payment pending",
-even after the gateway is back.
+---
 
-Claude Code got only that ticket and prodproxy's MCP tools. On its own, in 19 minutes, it:
-1. read production's traces and found the recorded payment outage;
-2. started a replica of checkout and replayed the outage with production-shaped orders: **8 s stalls reproduced**;
-3. traced the stalls to a retry job that held every payment-gateway slot for a whole batch (up to 18.7 s);
-4. fixed checkout's code, rebuilt the replica and replayed the same outage:
+## Why agents need this
 
-![before and after](docs/img/before-after.svg)
+Coding agents check their work against unit tests and mocks. Production bugs don't live there. They live in
+production's traffic, its data shapes, and the outage that happened last Tuesday. So the agent guesses, and you find
+out in production whether it guessed right.
 
-Full run, numbers and what the agent flagged but didn't change: [docs/OTEL_DEMO_CHECKOUT.md](docs/OTEL_DEMO_CHECKOUT.md).
+prodproxy closes that gap. It is **not another agent**. It's a **harness** around the agent you already use:
+1. It reads your production observability, read-only and with your approval.
+2. It builds a small **production twin** of the service on your laptop.
+3. It replays production-shaped traffic and **recorded incidents** against the twin.
+4. It hands the evidence to the agent over **MCP**.
 
-**Run it yourself:** [docs/DEMO.md](docs/DEMO.md) is the whole recipe, from cloning the shop to the agent's proven fix. A person can follow it, or hand it to a coding agent.
+The agent gets a loop it can't get anywhere else:
+
+> **Reproduce → Diagnose → Fix → Prove**, against production's own conditions, as many times as it needs.
+
+![The agent loop: the coding agent reads evidence and fixes code; prodproxy reads production, starts a replica, replays the incident and measures](docs/img/agent-loop.svg)
+
+## What's inside
+
+These are the ideas prodproxy is built on, and where each one lives in the code.
+
+| Idea | What it means here | Where |
+|---|---|---|
+| **Agent harness over MCP** | Works with Claude Code, VS Code, Cursor or any MCP client. It provides 8 tools plus a playbook prompt for the loop. The agent decides what to call next. | [`mcp_server.py`](prodproxy/mcp_server.py) |
+| **Closed-loop verification** | "Fixed" means the same incident, replayed under the same load, now measures healthy. The agent compares before and after numbers; it doesn't just say it's done. | `compare_with_production` |
+| **Time-shifted incident replay** | An outage found in production traces is replayed through a fault proxy in front of the replica, on the load's clock. It doesn't matter if the outage was last week; prodproxy is not an on-call bot. | [`faultproxy.py`](prodproxy/faultproxy.py), [`jaeger.py`](prodproxy/sources/jaeger.py) |
+| **Production twin** | The service is built from the code being changed and runs next to its real (non-prod) neighbours. It gets production-shaped traffic over HTTP or gRPC. | [`replica.py`](prodproxy/replica.py) |
+| **Context engineering** | The agent gets one compact `CONTEXT.md`, not raw telemetry. It holds the traffic shape, incidents, where time goes, and replica against production. | [`context.py`](prodproxy/context.py) |
+| **Telemetry as the agent's senses** | The replica's OpenTelemetry spans land in prodproxy's own trace store, so the agent can ask for the slowest traces and see where the time went. | [`tracestore.py`](prodproxy/tracestore.py) |
+| **Guardrails and consent** | Every production read goes through an approval gate and is logged. Database access is proven read-only before use. Secrets are never stored. The agent gets a tool allowlist. | [`approve.py`](prodproxy/approve.py), [`db.py`](prodproxy/sources/db.py) |
+| **Stateful tools** | One replica stays alive across tool calls, so the agent can edit, rebuild and replay without starting over. | [`mcp_server.py`](prodproxy/mcp_server.py) |
+
+## Go as deep as you like
+
+| You have | Do this |
+|---|---|
+| **2 minutes** | **[Open the interactive map →](https://ingaleniranjan365.github.io/prodproxy/map/#architecture)** Every file is a card. Switch between **Files** and **Architecture**, and watch the same cards regroup. Or play *"an agent fixes a bug"* step by step. |
+| **10 minutes** | Read the full agent run: what Claude Code did, the numbers, and what it flagged but left alone. See [docs/OTEL_DEMO_CHECKOUT.md](docs/OTEL_DEMO_CHECKOUT.md). |
+| **An hour** | Run the whole demo on your laptop: the shop, the outage, the agent, the proven fix. [docs/DEMO.md](docs/DEMO.md) is written so a person can follow it, or hand it to a coding agent. |
+| **Your own service** | Use the quick start below. |
+
+[![prodproxy architecture map: the same file cards grouped into Front door, Questions and consent, Production readers, Memory and report, Replica, Traffic and outages and Replica traces, with arrows for what flows between them](docs/img/architecture-map.png)](https://ingaleniranjan365.github.io/prodproxy/map/#architecture)
+
+## The demo, in short
+
+"Production" is the [OpenTelemetry demo](https://github.com/open-telemetry/opentelemetry-demo) (Astronomy Shop) with
+Amazon-style "payment pending" orders added to checkout, carrying a planted bug. After a one-minute payment outage,
+checkouts stall for 8 seconds and orders go pending even after the gateway is back.
+
+Claude Code, with only the ticket and prodproxy:
+1. found the recorded payment outage in production's traces;
+2. replayed it in front of a checkout replica, with production-shaped gRPC orders: **8 s stalls reproduced**;
+3. traced the stalls to a retry job holding every payment-gateway slot for a whole batch, up to 18.7 s;
+4. fixed checkout's code, rebuilt, replayed the same outage: **p95 8,034 → 478 ms; 7 orders stranded before, 0 after**.
 
 ## Quick start
 
 ```bash
 git clone https://github.com/ingaleniranjan365/prodproxy && cd prodproxy && uv sync
+claude mcp add prodproxy -- uv --directory "$PWD" run prodproxy-mcp       # Claude Code
 ```
 
-**Claude Code**
-
-```bash
-claude mcp add prodproxy -- uv --directory "$PWD" run prodproxy-mcp
-```
-
-**VS Code** (`.vscode/mcp.json`)
+VS Code (`.vscode/mcp.json`); setup for other clients is in [docs/MCP.md](docs/MCP.md):
 
 ```json
 { "servers": { "prodproxy": { "type": "stdio", "command": "uv", "args": ["--directory", "/path/to/prodproxy", "run", "prodproxy-mcp"] } } }
 ```
 
-Then give your agent the ticket: *"Checkout hangs after a payment outage. Use prodproxy to reproduce it, find the root
-cause, fix it and replay to prove the fix."* Tools and setup for each IDE: [docs/MCP.md](docs/MCP.md).
+Then give your agent the ticket, for example: *"Checkout hangs after a payment outage. Use prodproxy to reproduce it,
+find the root cause, fix it and replay to prove the fix."*
 
-Without an agent, the same loop runs from the CLI:
+prodproxy learns how to reach your signals from an answers file. See
+[`examples/otel-demo/checkout.answers.yaml`](examples/otel-demo/checkout.answers.yaml) for a gRPC service in
+containers, or [`examples/slm-lab.answers.yaml`](examples/slm-lab.answers.yaml) for an HTTP service. The same loop
+also runs without an agent:
 
 ```bash
-uv run prodproxy run --answers examples/otel-demo/checkout.answers.yaml --out .prodproxy/checkout
+uv run prodproxy run --answers examples/otel-demo/checkout.answers.yaml --out .prodproxy/checkout   # writes CONTEXT.md
 ```
 
-It writes `.prodproxy/checkout/CONTEXT.md`: production's shape, the incidents it found, where the replica's time goes,
-and replica against production.
+## Reference
 
-## Explore the code
-
-**[Open the interactive map →](https://ingaleniranjan365.github.io/prodproxy/map/#architecture)** Every file is a card. Switch between **Files** (how the repository is organised) and **Architecture** (how the running system fits together): the same cards move into place, so you can see which code makes up which part. Tap a card to read what it is for, or play a flow to watch a bug fix travel through the system step by step.
-
-[![prodproxy architecture map: the same file cards grouped into Front door, Questions and consent, Production readers, Memory and report, Replica, Traffic and outages and Replica traces, with arrows for what flows between them](docs/img/architecture-map.png)](https://ingaleniranjan365.github.io/prodproxy/map/#architecture)
-
-## How it works
-
-![prodproxy on the Astronomy Shop](docs/img/prodproxy-otel-demo.svg)
-
-| Step | What prodproxy does |
-|---|---|
-| **Read** | Production traces, metrics, logs and a read-only database, each read approved and logged. Secrets never stored. |
-| **Replicate** | Builds the service from source and runs it next to its real (non-prod) dependencies, as a process or a container, HTTP or gRPC. |
-| **Recreate the incident** | Finds dependency incidents in production traces (say, payment down for 66 s) and replays them through a fault proxy in front of the replica, on the load's clock. An outage from last week reproduces now. |
-| **Replay load** | Production-shaped traffic: same rate, same request shapes, from a corpus or a script for any protocol. |
-| **Measure** | The replica's traces go to prodproxy's own trace store and UI; `CONTEXT.md` compares replica and production, before and after. |
-
-## The signals
+<details><summary><b>What prodproxy reads, and how</b></summary>
 
 | Signal | Programmatic | Manual |
 |---|---|---|
-| **Logs** (most important) | log file, or the OpenObserve search API (token via env var name) | Share a few OpenObserve links. prodproxy learns the pattern (org, stream, how the query and time window are encoded) and generates its own links for you to approve and open |
+| **Traces** | production traces from Jaeger (internal or v3 API): traffic shape and per-dependency incidents. It also detects existing tracing (code, `OTEL_*` env, OTLP/Jaeger ports) and recommends the cheapest way to get more | n/a |
+| **Logs** | a log file, or the OpenObserve search API (token via env var name) | share a few OpenObserve links. prodproxy learns the pattern and generates its own links for you to approve and open |
 | **Metrics** | `/metrics` scrape, or Prometheus/Promxy PromQL | prodproxy lists the PromQL it needs; you approve, run and paste the results |
-| **DB** | non-prod read-only login: **proven** read-only (a write must fail) before use; profiles the data shape with stats only, never row values | n/a |
-| **Traces** | detects existing tracing (code, `OTEL_*` env, OTLP/Jaeger ports) and recommends the cheapest way to get more; reads production traces from Jaeger (internal or v3 API) | n/a |
+| **Database** | non-prod read-only login, **proven** read-only (a write must fail); profiles the data shape with stats only, never row values | n/a |
 
-Every read goes through the approval gate and is recorded. Secrets are never stored; config only holds env var names.
+Every read goes through the approval gate and is recorded. Config holds env var names, never secrets.
+</details>
 
-## Traces and load
+<details><summary><b>Replicas, load and traces</b></summary>
 
-- **Agent, no code changes:** when the answers file asks for tracing, prodproxy runs the replica under the OpenTelemetry agent: `opentelemetry-instrument` for Python, `-javaagent` for JVM services. Services that already have an OpenTelemetry SDK (Go, .NET, Rust) are only pointed at prodproxy's trace store.
-- **Containers and gRPC:** replicas can be built and run as containers on the production stack's network, with gRPC or command health checks and script-based load for any protocol.
-- **Its own trace store:** spans arrive over OTLP/HTTP at `/v1/traces` and are kept in SQLite.
-- **Trace UI** (`prodproxy traces`, then http://127.0.0.1:4318):
-  - search by service, operation, minimum duration, attribute text, or errors only
-  - p50/p95 and a latency histogram
-  - per-trace waterfalls with span attributes
-  - deep links (`#trace=<id>`)
-- **Load generator:** steady, ramp, spike, or production-shaped load, from the CLI (`prodproxy load --profile spike --rps 0.3`) or the UI panel.
+- **Replicas:** a process or a container on the production stack's network. Health checks can be HTTP, TCP, gRPC or a
+  command. prodproxy retries with fixes, and port placeholders survive container restarts.
+- **Load:** production-shaped traffic from a corpus, or a script for any protocol, such as the gRPC order generator in
+  the demo. Steady, ramp or spike profiles come from `prodproxy load`.
+- **Tracing with no code changes:** for Python and the JVM, the replica runs under the OpenTelemetry agent. Services
+  that already use an OpenTelemetry SDK (Go, .NET, Rust) are pointed at prodproxy's store.
+- **Trace store and UI** (`prodproxy traces`, then http://127.0.0.1:4318):
+  - OTLP/HTTP into SQLite;
+  - search by service, operation, duration, attribute or errors;
+  - p50/p95 with a histogram;
+  - per-trace waterfalls and deep links.
+- **First traced run** was against a FastAPI + LLM service. The model's `verdict` span was about 96% of a 2.3 s
+  request. Under a 5× spike, p50 went from 2.2 s to 3.7 s as requests queued behind the CPU-bound model.
+</details>
 
-First traced run against a FastAPI + LLM service: the model's `verdict` span is ~96% of a 2.3 s request, `retrieve` 84 ms, reading the job description 9 ms. Under a 5× spike, p50 went from 2.2 s to 3.7 s as requests queued behind the CPU-bound model.
+## Status and roadmap
 
-## Status
-
-Works end to end with Claude Code on the OpenTelemetry demo's checkout (Go, gRPC, containers), and with the CLI on a
+**Works today:** end to end with Claude Code on the OpenTelemetry demo's checkout (Go, gRPC, containers), and with the CLI on a
 FastAPI + LLM service.
 
-Next:
+**Next:**
 - VS Code and IntelliJ agents, and a second, unrelated repository
-- keep incidents found in production traces in prodproxy's own store, so short trace retention can't lose them
-- discovery first: draft the answers file from the repo and the observability endpoints, and interview only for the gaps
-- recording real traffic for replay, alongside the production-shaped traffic it generates now
+- keep incidents in prodproxy's own store, so short trace retention can't lose them
+- discovery first: draft the answers file from the repo and the observability endpoints, and ask only about the gaps
+- record real traffic for replay, alongside the production-shaped traffic it generates now
