@@ -121,3 +121,13 @@ Notes:
 - The incident must still be in Jaeger: its in-memory store forgets on restart. `incident_lookback` (default 6h here) sets how far back to look.
 - After a long `down` phase, gRPC clients reconnect with exponential backoff, so the replica can keep failing for a
   little while after the phase ends, as real clients do after an outage.
+
+## Recorded-incident replay, first run on the laptop (2026-12-16)
+
+No live outage. prodproxy found the incidents in the recorded traces:
+- `PaymentService/Charge` down 01:34:22-01:35:21 UTC (~59 s, 30/30 calls failed, "name resolver error: produced zero addresses");
+- two slow stretches afterwards (~96 ms and ~660 ms calls).
+
+It replayed the outage through the fault proxy in front of the replica (`PAYMENT_ADDR=host.containers.internal:15051`):
+"down from +20 s for 59 s of load", with the up -> down and down -> up switches in the harness log. The proxy and
+`{podman_port:payment:50051}` worked from the replica container on Podman.
