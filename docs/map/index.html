@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>prodproxy code map</title>
+<meta name="claude:search" content="An interactive map of the prodproxy repository. Every file is a card grouped by what it does, with lines showing which files use which; tap a card to read what it is for, and play a flow to watch a request travel through the modules step by step. A code explainer and architecture walkthrough, like a codebase map or repo tour.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--card:light-dark(#ffffff,#1e2023);--ink:light-dark(#111214,#eceef0);--mute:light-dark(#5b5f66,#9aa0a8);--line:light-dark(#c9ccd1,#33363b);--acc:#ff4f00;--acc2:light-dark(#fff1ea,#3a2216);--ok:light-dark(#0f6e56,#5dcaa5)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,-apple-system,Segoe UI,sans-serif;overflow-x:clip}
+code,.mono{font-family:"Geist Mono",ui-monospace,Menlo,monospace;font-size:.88em}
+a{color:inherit}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,.card:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{max-width:1240px;margin:0 auto;padding:28px 16px 8px}
+h1{font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0 0 10px;font-weight:700;letter-spacing:-.02em}
+.lede{max-width:70ch;color:var(--mute);margin:0}
+.lede b{color:var(--ink);font-weight:600}
+</style>
+<header>
+<h1>How prodproxy is put together</h1>
+<p class="lede">Every file is a card. Switch between <b>Files</b>, how the repository is organised, and <b>Architecture</b>, how the running system fits together: the same cards move into place, so you can see which code makes up which part. <b>Tap a card</b> to see what it is for. <b>Play a flow</b> to watch one job move through it, step by step.</p>
+</header>
+
+<style>
+.bar{position:sticky;top:0;z-index:11;background:var(--bg);border-bottom:1px solid var(--line)}
+.bar>div{max-width:1240px;margin:0 auto;padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.flow{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:8px 14px;min-height:44px;font-size:15px}
+.flow[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+#q{flex:1 1 180px;min-height:44px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:8px 14px;font:16px Geist,system-ui,sans-serif}
+.bar>.player{display:none;max-width:1240px;margin:0 auto;padding:0 16px 12px;gap:10px;align-items:center}
+.bar>.player.on{display:flex;flex-wrap:wrap}
+.step{flex:1 1 320px;background:var(--acc2);border-left:4px solid var(--acc);border-radius:0;padding:10px 14px;font-size:15px}
+.step b{display:block;font-size:13px;color:var(--acc);font-weight:600}
+@media(max-width:900px){.bar>div:first-child{flex-wrap:nowrap;overflow-x:auto}.flow{flex:none}#q{flex:0 0 200px}.step{flex-basis:100%;order:-1}}
+.seg{display:flex;flex:none;border:1px solid var(--line);border-radius:999px;padding:3px;background:var(--card)}
+.vbtn{border:0;background:transparent;border-radius:999px;padding:6px 14px;min-height:38px;font-size:15px;font-weight:500}
+.vbtn[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.pbtn{min-width:44px;min-height:44px;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:0 12px}
+</style>
+<div class="bar">
+ <div>
+  <div class="seg" role="group" aria-label="View"><button class="vbtn" data-view="code" aria-pressed="true">Files</button><button class="vbtn" data-view="arch" aria-pressed="false">Architecture</button></div>
+  <button class="flow" data-flow="agent" aria-pressed="false">Play: an agent fixes a bug</button>
+  <button class="flow" data-flow="cli" aria-pressed="false">Play: prodproxy run</button>
+  <button class="flow" data-flow="incident" aria-pressed="false">Play: replaying an outage</button>
+  <input id="q" type="search" placeholder="Find a file or function" aria-label="Find a file or function">
+ </div>
+ <div class="player" id="player">
+  <button class="pbtn" id="prev" aria-label="Previous step">&#8592;</button>
+  <div class="step" id="stepText"></div>
+  <button class="pbtn" id="next" aria-label="Next step">&#8594;</button>
+  <button class="pbtn" id="auto">Auto</button>
+  <button class="pbtn" id="stop">Close</button>
+ </div>
+</div>
+
+<style>
+main{max-width:1240px;margin:0 auto;padding:12px 16px 40px;display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:20px;align-items:start}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+#map{position:relative}
+#wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+#wires path{fill:none;stroke:var(--line);stroke-width:1.3;transition:stroke .2s,opacity .2s}
+#wires path.hot{stroke:var(--acc);stroke-width:2.4}
+#wires path.dim{opacity:.12}
+.lane{position:relative;margin:0 0 18px;padding:12px;border-radius:14px;background:light-dark(#dfe1e4,#1a1c1f)}
+.lane h2{font-size:15px;margin:0 0 2px;font-weight:600}
+.lane p{margin:0 0 10px;font-size:13.5px;color:var(--mute)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.card{position:relative;z-index:1;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:72px;transition:border-color .2s,opacity .2s,transform .2s}
+.card .t{font-weight:600;font-size:15px;line-height:1.25;display:block}
+.card .p{font-size:12.5px;color:var(--mute);display:block;margin-top:2px}
+.card .n{font-size:12.5px;color:var(--mute);display:block;margin-top:6px;line-height:1.35}
+.card.sel{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc) inset}
+.card.hot{border-color:var(--acc)}
+.card.dim{opacity:.35}
+.card.miss{display:none}
+.card{border-left:5px solid var(--k,var(--line))}
+.card.sel{border-left-color:var(--acc)}
+.card .p{overflow-wrap:anywhere}
+#map.moving #wires,#map.moving #awires{opacity:0}
+#wires,#awires{transition:opacity .25s}
+#legend{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 14px;font-size:13.5px;color:var(--mute)}
+#legend .lg{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:4px 10px;min-height:34px;font-size:13.5px}
+#legend .lg i,.ab h2 i{width:10px;height:10px;border-radius:3px;background:var(--k);display:inline-block;flex:none}
+body[data-view=arch] #lanes,body[data-view=arch] #legend,body[data-view=code] #arch{display:none}
+#arch{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:64px 92px;grid-template-areas:"prod read consent" "evidence entry agent" "observe replica traffic" ". runtime ." "side side side";padding:4px 0}
+#awires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:2}
+#awires line{stroke:var(--mute);stroke-width:1.6;transition:stroke .2s}
+#awires g.hot line{stroke:var(--acc);stroke-width:2.6}
+#awires text{font:500 12.5px Geist,system-ui,sans-serif;fill:var(--mute);paint-order:stroke;stroke:var(--bg);stroke-width:5px;stroke-linejoin:round}
+#awires g.hot text{fill:var(--acc)}
+.ab{position:relative;align-self:start;border:1.5px solid var(--k);border-radius:14px;padding:10px;background:color-mix(in srgb,var(--k) 9%,var(--bg))}
+.ab.ext{border-style:dashed;background:transparent}
+.ab.side{border-color:var(--line);background:transparent}
+.ab h2{display:flex;flex-wrap:wrap;align-items:center;gap:7px;font-size:15px;margin:0 0 2px;font-weight:600}
+.ab h2 button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:7px}
+.ab h2 button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.ab .tag{white-space:nowrap;font-size:11px;font-weight:500;color:var(--mute);border:1px solid var(--line);border-radius:999px;padding:0 6px;margin-left:auto}
+.ab>p{margin:0 0 8px;font-size:13px;line-height:1.4;color:var(--mute)}
+.ab .cards{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.ab.side .cards{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+#arch .card{min-height:0;padding:7px 10px}
+#arch .card .n{display:none}
+#arch .card .t{font-size:14px}
+.outs{display:none;list-style:none;margin:8px 0 0;padding:0;font-size:13px;color:var(--mute)}
+.outs b{color:var(--ink);font-weight:500}
+@media(max-width:900px){#arch{grid-template-columns:minmax(0,1fr);gap:14px;grid-template-areas:"agent" "entry" "consent" "read" "prod" "evidence" "replica" "traffic" "observe" "runtime" "side"}#awires{display:none}.outs{display:block}}
+</style>
+<main>
+<div id="map"><svg id="wires" aria-hidden="true"></svg><div id="legend"></div><div id="lanes"></div><div id="arch"><svg id="awires" aria-hidden="true"></svg></div></div>
+
+<style>
+aside{position:sticky;top:120px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;max-height:calc(100vh - 140px);overflow:auto}
+@media(max-width:900px){aside{position:fixed;left:0;right:0;bottom:0;top:auto;max-height:60vh;border-radius:16px 16px 0 0;z-index:10;transform:translateY(105%);transition:transform .25s;box-shadow:0 -8px 30px rgba(0,0,0,.25)}aside.open{transform:none}}
+aside h3{font-size:22px;line-height:1.15;margin:0 0 2px}
+aside .path{color:var(--mute);font-size:13px;margin:0 0 12px}
+aside h4{font-size:13px;color:var(--acc);margin:14px 0 4px;font-weight:600}
+aside p{margin:0 0 8px;font-size:15px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:transparent;border-radius:999px;padding:6px 10px;font-size:13.5px;min-height:36px}
+.fns{display:flex;flex-wrap:wrap;gap:6px}
+.fns code{background:light-dark(#f1f2f4,#26292d);padding:3px 7px;border-radius:6px}
+.close{float:right;border:0;background:transparent;font-size:22px;min-width:44px;min-height:44px;margin:-10px -10px 0 0}
+.gh{display:inline-block;margin-top:14px;font-size:14px;color:var(--acc)}
+</style>
+<aside id="panel" aria-live="polite">
+ <button class="close" id="close" aria-label="Close">&#215;</button>
+ <div id="pbody"><h3>Pick a card</h3><p class="path">or play a flow from the bar above</p>
+ <p>prodproxy reads production's signals, builds a small copy of the service on your laptop, replays production-shaped traffic and recorded outages against it, and gives a coding agent the evidence over MCP.</p>
+ <p>The <b>lines</b> show which file uses which. Selecting a card lights up its neighbours.</p>
+ <p>The <b>colour</b> on each card is the part of the architecture it belongs to. Switch to <b>Architecture</b> to see those parts and what flows between them.</p></div>
+</aside>
+</main>
+
+<style>
+footer{max-width:1240px;margin:0 auto;padding:0 16px 40px;color:var(--mute);font-size:13.5px}
+</style>
+<footer>Generated from the prodproxy repository: imports read from the source, descriptions written from the code. Links open the file on GitHub. Open with <code>#architecture</code> at the end of the address to start in the Architecture view.</footer>
+
+<script>
+{
+const GH='https://github.com/ingaleniranjan365/prodproxy/blob/main/';
+const lanes=[
+ {id:'entry',t:'Ways in',d:'How a person or a coding agent starts prodproxy.'},
+ {id:'core',t:'Bookkeeping',d:'Questions, approvals, memory and the report it writes.'},
+ {id:'read',t:'Reading production',d:'Read-only access to logs, metrics, database shape and traces.'},
+ {id:'rep',t:'Replica and replay',d:'Run a copy of the service, send it traffic, break its dependencies on cue, record its traces.'},
+ {id:'demo',t:'Example: the Astronomy Shop',d:'Config, load script, planted bug and the agent runner used in the demo.'},
+ {id:'side',t:'Around the code',d:'Tests, docs and the Match me stack prodproxy was first built against.'}
+];
+const N=[
+ {id:'cli',lane:'entry',t:'Command line',p:'prodproxy/cli.py',n:'prodproxy run: the whole pipeline in one command',
+  what:'The command a person types. It runs every step in order: ask or load the answers, read production with approval, start the replica, replay load, and write CONTEXT.md.',
+  when:'Used directly from a terminal, and reused by the MCP server, which calls its collect and replay functions.',
+  fns:['main','collect','replay','serve_traces','leads','trace_summary','load_defaults'],
+  uses:['interview','approve','store','replica','resolve','logs','metrics','db','traces','jaeger','tracestore','context']},
+ {id:'mcp',lane:'entry',t:'MCP server',p:'prodproxy/mcp_server.py',n:'the same steps as tools a coding agent can call',
+  what:'Turns prodproxy into tools for Claude Code, VS Code or Cursor: start_task, collect_production_signals, start_replica, replay_load, replica_traces, compare_with_production, read_context. It also ships a playbook prompt for the loop from ticket to proven fix.',
+  when:'Started by the IDE over stdio (uv run prodproxy-mcp). It keeps one replica alive across tool calls, so the agent can edit code, rebuild and replay again.',
+  fns:['start_task','collect_production_signals','start_replica','replay_load','replica_traces','compare_with_production','read_context'],
+  uses:['cli','approve','interview','replica','store','context','faultproxy']},
+ {id:'agentrun',lane:'demo',t:'Agent runner',p:'examples/otel-demo/agent-run.sh',n:'hands a ticket to Claude Code with prodproxy attached',
+  what:'Starts Claude Code headless with the prodproxy MCP server and only the ticket text. It limits the agent to prodproxy, reading and editing the shop’s code, and logs the whole session.',
+  when:'Used for the demo run where Claude Code reproduced, fixed and proved the payment bug on its own.',
+  fns:['claude -p','--mcp-config','--allowedTools'],uses:['mcp']},
+ {id:'interview',lane:'core',t:'Interview',p:'prodproxy/interview.py',n:'what signals exist, and how to reach them',
+  what:'Asks which production signals exist and how prodproxy may read them, or loads the same answers from a YAML file so a run is repeatable.',
+  when:'The first step of every run.',fns:['load_answers'],uses:[]},
+ {id:'approve',lane:'core',t:'Approval gate',p:'prodproxy/approve.py',n:'nothing is read without a yes, and every yes is logged',
+  what:'Every read of a production signal passes through here. Depending on the policy it asks the person, accepts read-only reads in advance, or treats an agent’s tool call as the approval. Each decision is written to the store.',
+  when:'Before each source reads anything.',fns:['Gate.ok'],uses:['store']},
+ {id:'store',lane:'core',t:'Memory',p:'prodproxy/store.py',n:'one SQLite file for everything learned',
+  what:'Keeps findings, sources, approvals and harness events in one SQLite file, so later steps and later runs build on earlier ones.',
+  when:'Written by almost every step; read when CONTEXT.md is written.',fns:['Store.finding','Store.latest','Store.run','Store.approval'],uses:[]},
+ {id:'context',lane:'core',t:'The report',p:'prodproxy/context.py',n:'CONTEXT.md, for a person and for an agent',
+  what:'Writes CONTEXT.md: the task, production’s traffic shape, incidents found in production, where the replica’s time goes, replica against production, each replay, the harness log and the approvals.',
+  when:'At the end of a run, and after every MCP step.',fns:['write','task_text'],uses:['store','jaeger']},
+ {id:'resolve',lane:'core',t:'Placeholders',p:'prodproxy/resolve.py',n:'finds ports that change on every restart',
+  what:'Turns {podman_port:cart:7070} in the answers file into the real host port, so the config survives container restarts.',
+  when:'Whenever commands, addresses or load settings are read from the answers file.',fns:['resolve','host_port'],uses:[]},
+ {id:'logs',lane:'read',t:'Logs',p:'prodproxy/sources/logs.py',n:'request logs and OpenObserve links',
+  what:'Reads request logs to learn the shape of traffic: rate, latency, payload sizes, status codes. For OpenObserve it can learn the link pattern from a few examples and generate its own links for approval.',
+  when:'When the answers file points at logs.',fns:['traffic_shape','read_jsonl','learn_openobserve','openobserve_link'],uses:[]},
+ {id:'metrics',lane:'read',t:'Metrics',p:'prodproxy/sources/metrics.py',n:'Prometheus queries or a /metrics scrape',
+  what:'Runs PromQL against Prometheus, or scrapes the service’s /metrics page, and summarises histograms into percentiles.',
+  when:'When the answers file lists metrics.',fns:['promql','scrape','summarise_histogram'],uses:[]},
+ {id:'db',lane:'read',t:'Database shape',p:'prodproxy/sources/db.py',n:'proves read-only first, then stats only',
+  what:'Connects with a non-prod login, proves it is read-only (a write must fail), then records the shape of the data: tables, row counts, null rates, distinct values. Never row values.',
+  when:'When the answers file gives a database.',fns:['sqlite_profile','postgres_profile'],uses:[]},
+ {id:'traces',lane:'read',t:'Tracing check',p:'prodproxy/sources/traces.py',n:'is tracing set up already?',
+  what:'Looks through the code, environment and local ports for existing tracing, and recommends the cheapest way to get more.',
+  when:'Every run, to decide how to trace the replica.',fns:['detect'],uses:[]},
+ {id:'jaeger',lane:'read',t:'Production traces',p:'prodproxy/sources/jaeger.py',n:'traffic shape and incidents from Jaeger',
+  what:'Reads production traces from Jaeger (both API versions). It works out the traffic shape and, per dependency, when it failed or slowed down: for example, payment down for 66 s with every call failing.',
+  when:'When the service has no request logs, and to find incidents to replay.',fns:['fetch','traffic_shape','dependency_profile','incident_summary'],uses:[]},
+ {id:'replica',lane:'rep',t:'Replica',p:'prodproxy/replica.py',n:'builds, starts and health-checks the copy',
+  what:'Builds the service from source, starts it as a process or container, waits until it is healthy (HTTP, TCP or a command such as a gRPC probe), retries with fixes, and sends it load from a corpus or a script.',
+  when:'After production has been read; again after every code change.',fns:['Replica.up','Replica.stop','run_load','run_script_load'],uses:['store','resolve','loadscript']},
+ {id:'faultproxy',lane:'rep',t:'Outage replay',p:'prodproxy/faultproxy.py',n:'breaks a dependency on cue',
+  what:'A small proxy between the replica and one dependency. It forwards traffic, and on schedule cuts connections or slows them, replaying the outage found in production traces. The clock starts with the load, so a slow build never misses the outage.',
+  when:'When the answers file lists faults for a dependency.',fns:['FaultProxy','ensure','begin_all','stop_all'],uses:['resolve','jaeger']},
+ {id:'loadgen',lane:'rep',t:'Load generator',p:'prodproxy/loadgen.py',n:'steady, ramp, spike or production-shaped',
+  what:'Sends HTTP traffic with a chosen profile and rate, from the command line or the trace UI’s panel.',
+  when:'For load tests outside a full run.',fns:['run','rate_at','run_in_background'],uses:[]},
+ {id:'tracestore',lane:'rep',t:'Trace store',p:'prodproxy/tracestore.py',n:'receives the replica’s spans',
+  what:'A small OTLP endpoint and SQLite store for the replica’s traces, with search and a web UI.',
+  when:'Runs during a replay; the replica’s spans land here.',fns:['create_app'],uses:['loadgen','ui']},
+ {id:'ui',lane:'rep',t:'Trace UI',p:'prodproxy/ui.html',n:'search, histograms and waterfalls',
+  what:'The page behind prodproxy traces: search by service, operation, duration or errors, p50/p95 with a histogram, and per-trace waterfalls.',
+  when:'Open http://127.0.0.1:4318 during or after a run.',fns:[],uses:[]},
+ {id:'answers',lane:'demo',t:'Checkout answers',p:'examples/otel-demo/checkout.answers.yaml',n:'how to reach the shop and run its checkout',
+  what:'Tells prodproxy where production’s traces and metrics are, how to build and run checkout as a container on the shop’s network, which outage to replay in front of payment, and how to send orders.',
+  when:'Passed to every run against the demo.',fns:['production_traces','replica','faults','load'],uses:['cli','mcp']},
+ {id:'loadscript',lane:'demo',t:'Order generator',p:'examples/otel-demo/checkout_load.py',n:'real gRPC orders at production’s rate',
+  what:'Adds 1–3 products to a fresh cart, then places a real gRPC order on the replica, using the shop’s own shoppers and protocol definitions.',
+  when:'Run by the replica during each replay.',fns:['main','stubs'],uses:[]},
+ {id:'bug',lane:'demo',t:'Planted bug',p:'examples/otel-demo/bugs/',n:'Amazon-style pending payments, with a flaw',
+  what:'A patch for the shop: checkout accepts an order as payment pending when the gateway is busy, and a retry job charges it later. The flaw: the job holds every gateway slot for its whole batch.',
+  when:'Applied to the shop before a demo.',fns:['payment-pending.patch'],uses:[]},
+ {id:'slm',lane:'demo',t:'Match me answers',p:'examples/slm-lab.answers.yaml',n:'the first service prodproxy ran against',
+  what:'Answers for a FastAPI and LLM service: logs file, metrics scrape, SQLite shape and an HTTP replica.',
+  when:'prodproxy run --answers examples/slm-lab.answers.yaml',fns:[],uses:['cli']},
+ {id:'tests',lane:'side',t:'Tests',p:'tests/test_otel_demo.py',n:'placeholders, health checks, load, Jaeger',
+  what:'Checks the pieces added for gRPC services in containers: placeholders, health modes, build and cleanup, script load and the Jaeger source.',
+  when:'uv run python tests/test_otel_demo.py',fns:[],uses:['resolve','replica','jaeger']},
+ {id:'docs',lane:'side',t:'Docs',p:'docs/',n:'walkthroughs, MCP setup, results',
+  what:'The Astronomy Shop walkthrough with every result, the MCP setup for each IDE, and the diagrams.',
+  when:'Start with docs/OTEL_DEMO_CHECKOUT.md.',fns:['OTEL_DEMO_CHECKOUT.md','MCP.md'],uses:[]},
+ {id:'stack',lane:'side',t:'Match me stack',p:'stack/',n:'local and GKE stack for the first app',
+  what:'Scripts and config that run the Match me app with full observability, on a laptop or a small GKE cluster.',
+  when:'Only for the Match me example.',fns:['stack.sh','gke/'],uses:[]}
+];
+const ARCH=[
+ {id:'agent',ext:1,t:'Coding agent',k:'#8a8f98',d:'Claude Code, VS Code or Cursor. It reads and edits the service’s code, and calls prodproxy’s tools for evidence.'},
+ {id:'entry',t:'Front door',k:'#3b6fd8',d:'One pipeline, two ways in: a command for people, MCP tools for agents.',cards:['mcp','cli','agentrun']},
+ {id:'consent',t:'Questions and consent',k:'#8a5cf0',d:'What signals exist, how to reach them, and a logged yes before any read.',cards:['interview','answers','approve','resolve','slm']},
+ {id:'read',t:'Production readers',k:'#0f9a83',d:'Read-only adapters. Shapes, summaries and incidents come back, never row values.',cards:['jaeger','logs','metrics','db','traces']},
+ {id:'prod',ext:1,t:'Production',k:'#8a8f98',d:'Jaeger, Prometheus, request logs, a read-only database login. Only ever read, and the outage may be days old.'},
+ {id:'evidence',t:'Memory and report',k:'#64748b',d:'Everything learned, in one SQLite file and one CONTEXT.md the agent reads.',cards:['store','context']},
+ {id:'replica',t:'Replica',k:'#3f9a3a',d:'A copy of the service on the laptop, built from the code being changed, next to its real neighbours.',cards:['replica']},
+ {id:'traffic',t:'Traffic and outages',k:'#d0467f',d:'Production-shaped load, and production’s recorded outage replayed in front of a dependency.',cards:['loadscript','faultproxy','loadgen']},
+ {id:'observe',t:'Replica traces',k:'#a0782c',d:'Receives the replica’s spans, so a replay can be measured and compared with production.',cards:['tracestore','ui']},
+ {id:'runtime',ext:1,t:'Service under test',k:'#8a8f98',d:'Its source code, Podman or Docker, and its real neighbours (the shop’s cart, payment…). In the demo it carries the planted bug.',cards:['bug']},
+ {id:'side',side:1,t:'Around the code',k:'#8a8f98',d:'Tests, docs and the first example stack. Not part of the running system.',cards:['tests','docs','stack']}
+];
+const AE=[['agent','entry','MCP tool calls'],['entry','consent','may I read?'],['consent','read','approved reads'],['read','prod','read-only queries'],['read','evidence','findings'],['evidence','entry','CONTEXT.md'],['entry','replica','build · start · rebuild'],['traffic','replica','orders + outages'],['replica','observe','spans (OTLP)'],['observe','evidence','replica traces'],['replica','runtime','runs in Podman']];
+const aById=Object.fromEntries(ARCH.map(a=>[a.id,a]));
+const compOf={};ARCH.forEach(a=>(a.cards||[]).forEach(c=>compOf[c]=a.id));
+const byId=Object.fromEntries(N.map(x=>[x.id,x]));
+const E=[];N.forEach(a=>a.uses.forEach(b=>{if(byId[b])E.push([a.id,b])}));
+const usedBy=id=>E.filter(e=>e[1]===id).map(e=>e[0]);
+
+const FLOWS={
+ agent:[
+  ['agentrun','A ticket arrives','The agent runner starts Claude Code with only the ticket and the prodproxy MCP server attached.'],
+  ['mcp','The agent asks prodproxy for help','Claude Code calls start_task. The ticket becomes the first section of CONTEXT.md.'],
+  ['answers','It reads the config','The answers file says where production’s traces are and how to run checkout.'],
+  ['approve','Reads are approved','Read-only reads are approved by the agent’s tool call and logged.'],
+  ['jaeger','Production traces','prodproxy reads Jaeger: the traffic shape, and the incident where payment was down for 66 s.'],
+  ['replica','A copy of checkout starts','Built from source, run as a container next to the shop’s real services, health-checked.'],
+  ['faultproxy','The outage is replayed','Payment is cut off in front of the replica, on the load’s clock, as it was in production.'],
+  ['loadscript','Orders are placed','Real gRPC orders at production’s rate. Checkouts stall for 8 s: the bug is reproduced.'],
+  ['tracestore','The replica’s traces','Every span lands in the trace store. The agent asks for the slowest traces.'],
+  ['context','The evidence','CONTEXT.md compares the replica with production. The agent spots the retry job holding every slot.'],
+  ['bug','The fix','The agent edits checkout: each retry takes one slot only for its own charge.'],
+  ['replica','Rebuild and replay','start_replica rebuilds from the edited code; the same outage and load run again.'],
+  ['mcp','Proof','compare_with_production: p95 8,034 ms before, 478 ms after.']],
+ cli:[
+  ['cli','prodproxy run','One command runs the whole pipeline.'],
+  ['interview','Answers','Loaded from YAML, or asked one question at a time.'],
+  ['approve','Approval','Each read is approved or refused, and logged.'],
+  ['logs','Signals','Logs, metrics, database shape and traces are read where the answers point.'],
+  ['store','Memory','Findings go into the SQLite store.'],
+  ['tracestore','Trace store up','The replica will send its spans here.'],
+  ['replica','Replica up','Build, start, health check, retry with fixes.'],
+  ['loadscript','Load','Production-shaped traffic, at the production rate scaled to the laptop.'],
+  ['context','CONTEXT.md','Everything learned, replica against production, and where to look first.']],
+ incident:[
+  ['jaeger','Find the incident','dependency_profile buckets each downstream call into 30 s windows and finds where it failed or slowed.'],
+  ['store','Keep it','The incident profile is stored with the run’s findings.'],
+  ['answers','Which dependency','The answers file names the dependency and how the replica reaches it through the proxy.'],
+  ['faultproxy','Schedule it','The recorded incident becomes phases: up, down for its recorded length, then up again.'],
+  ['loadscript','Start the clock','The phases start when the load starts, so a slow build can’t miss the outage.'],
+  ['faultproxy','Break and heal','Connections are cut while down; the replica sees the same failure production saw.'],
+  ['context','Log it','Every switch between phases is written to the harness log in CONTEXT.md.']]
+};
+
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+$('#lanes').innerHTML=lanes.map(l=>`<section class="lane" id="ln-${l.id}"><h2>${l.t}</h2><p>${l.d}</p><div class="cards">${
+ N.filter(n=>n.lane===l.id).map(n=>`<button class="card" id="c-${n.id}" data-id="${n.id}" style="--k:${aById[compOf[n.id]].k}"><span class="t">${esc(n.t)}</span><span class="p mono">${esc(n.p)}</span><span class="n">${esc(n.n)}</span></button>`).join('')}</div></section>`).join('');
+$('#arch').insertAdjacentHTML('beforeend',ARCH.map(a=>`<section class="ab${a.ext?' ext':''}${a.side?' side':''}" id="ab-${a.id}" style="grid-area:${a.id};--k:${a.k}"><h2><button data-comp="${a.id}"><i></i>${esc(a.t)}</button>${a.ext?'<span class="tag">outside prodproxy</span>':''}</h2><p>${esc(a.d)}</p>${a.cards?'<div class="cards"></div>':''}${
+ AE.some(e=>e[0]===a.id)?`<ul class="outs">${AE.filter(e=>e[0]===a.id).map(e=>`<li>&#8594; <b>${esc(aById[e[1]].t)}</b>: ${esc(e[2])}</li>`).join('')}</ul>`:''}</section>`).join(''));
+$('#legend').innerHTML='<span>Colours show the architecture:</span>'+ARCH.filter(a=>!a.ext&&!a.side).map(a=>`<button class="lg" data-comp="${a.id}" style="--k:${a.k}"><i></i>${esc(a.t)}</button>`).join('');
+
+const svg=$('#wires'),map=$('#map'),asvg=$('#awires');
+let view='code',drawnFor;
+function clip(R,cx,cy,tx,ty,pad){const dx=tx-cx,dy=ty-cy;const s=Math.min(dx?(R.width/2+pad)/Math.abs(dx):1e9,dy?(R.height/2+pad)/Math.abs(dy):1e9);return [cx+dx*s,cy+dy*s]}
+function drawArch(){
+ if(view!=='arch'||getComputedStyle(asvg).display==='none'){asvg.innerHTML='';return}
+ const r=$('#arch').getBoundingClientRect();asvg.setAttribute('viewBox',`0 0 ${r.width} ${r.height}`);
+ const box=id=>{const b=$('#ab-'+id).getBoundingClientRect();return {width:b.width,height:b.height,cx:b.left-r.left+b.width/2,cy:b.top-r.top+b.height/2}};
+ asvg.innerHTML='<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8b9099"/></marker><marker id="ahh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#ff4f00"/></marker></defs>'+
+ AE.map(([a,b,l])=>{const A=box(a),B=box(b);let x1,y1,x2,y2,horiz=false;
+  const ot=Math.max(A.cy-A.height/2,B.cy-B.height/2),ob=Math.min(A.cy+A.height/2,B.cy+B.height/2);
+  const ol=Math.max(A.cx-A.width/2,B.cx-B.width/2),orr=Math.min(A.cx+A.width/2,B.cx+B.width/2);
+  if(ob-ot>40){const y=Math.min(ot+70,(ot+ob)/2);const d=B.cx>A.cx?1:-1;x1=A.cx+d*(A.width/2+4);x2=B.cx-d*(B.width/2+6);y1=y2=y;horiz=true}
+  else if(orr-ol>40){const x=(ol+orr)/2;const d=B.cy>A.cy?1:-1;y1=A.cy+d*(A.height/2+4);y2=B.cy-d*(B.height/2+6);x1=x2=x}
+  else{[x1,y1]=clip(A,A.cx,A.cy,B.cx,B.cy,4);[x2,y2]=clip(B,B.cx,B.cy,A.cx,A.cy,6)}
+  const mx=(x1+x2)/2,my=(y1+y2)/2,w=l.split(' ');
+  const txt=horiz&&w.length>1?`<text x="${mx}" y="${my-22}" text-anchor="middle"><tspan x="${mx}">${esc(w.slice(0,Math.ceil(w.length/2)).join(' '))}</tspan><tspan x="${mx}" dy="14">${esc(w.slice(Math.ceil(w.length/2)).join(' '))}</tspan></text>`
+   :`<text x="${horiz?mx:mx+(x1===x2?8:0)}" y="${horiz?my-8:my+4}" text-anchor="${!horiz&&x1===x2?'start':'middle'}">${esc(l)}</text>`;
+  return `<g data-a="${a}" data-b="${b}"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" marker-end="url(#ah)"/>${txt}</g>`}).join('');
+}
+function draw(){
+ const r=map.getBoundingClientRect();
+ svg.setAttribute('viewBox',`0 0 ${r.width} ${r.height}`);
+ drawArch();drawnFor=sel;
+ svg.innerHTML=E.filter(([a,b])=>view==='code'||(sel&&(a===sel||b===sel))).map(([a,b])=>{
+  const A=$('#c-'+a),B=$('#c-'+b);if(!A||!B||A.offsetParent===null||B.offsetParent===null)return '';
+  const p=A.getBoundingClientRect(),q=B.getBoundingClientRect();
+  const x1=p.left+p.width/2-r.left,y1=p.top+p.height/2-r.top,x2=q.left+q.width/2-r.left,y2=q.top+q.height/2-r.top;
+  const dy=Math.max(40,Math.abs(y2-y1)/2);
+  return `<path data-a="${a}" data-b="${b}" d="M${x1},${y1} C${x1},${y1+(y2>y1?dy:-dy)} ${x2},${y2-(y2>y1?dy:-dy)} ${x2},${y2}"/>`}).join('');
+ paint();
+}
+let sel=null,hot=new Set();
+function paint(){
+ if(view==='arch'&&drawnFor!==sel){draw();return}
+ const hc=new Set([...hot].map(h=>compOf[h]).filter(Boolean)),sc=sel&&compOf[sel];
+ asvg.querySelectorAll('g[data-a]').forEach(g=>{const a=g.dataset.a,b=g.dataset.b;const on=sc?(a===sc||b===sc):(hc.size>1&&hc.has(a)&&hc.has(b));g.classList.toggle('hot',on);g.querySelector('line').setAttribute('marker-end',on?'url(#ahh)':'url(#ah)')});
+ const focus=sel?new Set([sel,...byId[sel].uses,...usedBy(sel)]):(hot.size?hot:null);
+ document.querySelectorAll('.card').forEach(c=>{const id=c.dataset.id;c.classList.toggle('sel',id===sel);c.classList.toggle('hot',!!(focus&&focus.has(id)&&id!==sel));c.classList.toggle('dim',!!(focus&&!focus.has(id)))});
+ svg.querySelectorAll('path').forEach(p=>{const a=p.dataset.a,b=p.dataset.b;const on=sel?(a===sel||b===sel):(hot.size>1&&hot.has(a)&&hot.has(b));p.classList.toggle('hot',on);p.classList.toggle('dim',!!(focus&&!on))});
+}
+const chip=id=>`<button class="chip" data-go="${id}">${esc(byId[id].t)}</button>`;
+function show(id){
+ sel=id;const n=byId[id];
+ $('#pbody').innerHTML=`<h3>${esc(n.t)}</h3><p class="path mono">${esc(n.p)}</p><h4>What it does</h4><p>${esc(n.what)}</p><h4>When it is used</h4><p>${esc(n.when)}</p>`+
+ (n.uses.length?`<h4>Uses</h4><div class="chips">${n.uses.map(chip).join('')}</div>`:'')+
+ (usedBy(id).length?`<h4>Used by</h4><div class="chips">${usedBy(id).map(chip).join('')}</div>`:'')+
+ (n.fns.length?`<h4>Look for</h4><div class="fns">${n.fns.map(f=>`<code>${esc(f)}</code>`).join('')}</div>`:'')+
+ `<a class="gh" href="${GH}${esc(n.p)}">Open on GitHub &#8599;</a>`;
+ if(!flow||matchMedia('(min-width:901px)').matches)$('#panel').classList.add('open');paint();
+}
+map.addEventListener('click',e=>{const c=e.target.closest('.card');if(c){stopFlow();show(c.dataset.id)}});
+$('#panel').addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g){show(g.dataset.go);$('#c-'+g.dataset.go).scrollIntoView({block:'center',behavior:'smooth'})}});
+$('#close').addEventListener('click',()=>{sel=null;hot=new Set();$('#panel').classList.remove('open');paint()});
+
+function showComp(cid){
+ stopFlow();const a=aById[cid];sel=null;hot=new Set(a.cards||[]);
+ const outs=AE.filter(e=>e[0]===cid),ins=AE.filter(e=>e[1]===cid);
+ $('#pbody').innerHTML=`<h3>${esc(a.t)}</h3><p class="path">${a.ext?'Outside prodproxy':a.side?'Not part of the running system':'Part of prodproxy'}</p><p>${esc(a.d)}</p>`+
+ (a.cards?`<h4>Made of</h4><div class="chips">${a.cards.map(chip).join('')}</div>`:'')+
+ (outs.length?`<h4>Sends</h4>${outs.map(e=>`<p>&#8594; <b>${esc(aById[e[1]].t)}</b>: ${esc(e[2])}</p>`).join('')}`:'')+
+ (ins.length?`<h4>Receives</h4>${ins.map(e=>`<p>&#8592; <b>${esc(aById[e[0]].t)}</b>: ${esc(e[2])}</p>`).join('')}`:'');
+ $('#panel').classList.add('open');paint();
+}
+document.addEventListener('click',e=>{const c=e.target.closest('[data-comp]');if(c)showComp(c.dataset.comp)});
+const reduce=matchMedia('(prefers-reduced-motion:reduce)');
+function setView(v,first){
+ if(v===view&&!first)return;
+ const cards=[...document.querySelectorAll('.card')],before=new Map(cards.map(c=>[c,c.getBoundingClientRect()]));
+ view=v;document.body.dataset.view=v;
+ if(v==='arch')ARCH.forEach(a=>(a.cards||[]).forEach(id=>$('#ab-'+a.id+' .cards').appendChild($('#c-'+id))));
+ else lanes.forEach(l=>{const box=$('#ln-'+l.id+' .cards');N.filter(n=>n.lane===l.id).forEach(n=>box.appendChild($('#c-'+n.id)))});
+ document.querySelectorAll('.vbtn').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===v)));
+ if(!first)history.replaceState(null,'',v==='arch'?'#architecture':location.pathname+location.search);
+ draw();
+ if(first||reduce.matches)return;
+ map.classList.add('moving');
+ cards.forEach(c=>{const a=before.get(c),b=c.getBoundingClientRect();const dx=a.left-b.left,dy=a.top-b.top;if(!dx&&!dy)return;c.style.transition='none';c.style.transform=`translate(${dx}px,${dy}px)`});
+ requestAnimationFrame(()=>requestAnimationFrame(()=>cards.forEach(c=>{c.style.transition='transform .65s cubic-bezier(.2,.7,.2,1)';c.style.transform=''})));
+ setTimeout(()=>{cards.forEach(c=>c.style.transition='');map.classList.remove('moving');draw()},700);
+}
+document.querySelectorAll('.vbtn').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.view)));
+setView(location.hash==='#architecture'?'arch':'code',true);
+
+let flow=null,i=0,timer=null;
+function stepTo(k){
+ const f=FLOWS[flow];i=Math.max(0,Math.min(f.length-1,k));const [id,h,t]=f[i];
+ $('#stepText').innerHTML=`<b>Step ${i+1} of ${f.length} · ${esc(h)}</b>${esc(t)}`;
+ hot=new Set([id]);if(i>0)hot.add(f[i-1][0]);sel=null;show(id);sel=null;hot=new Set([id,...(i>0?[f[i-1][0]]:[])]);
+ document.querySelectorAll('.card').forEach(c=>c.classList.remove('sel'));$('#c-'+id).classList.add('sel');paint();$('#c-'+id).classList.add('sel');
+ $('#c-'+id).scrollIntoView({block:'center',behavior:'smooth'});
+}
+function startFlow(name){flow=name;document.querySelectorAll('.flow').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.flow===name)));$('#player').classList.add('on');stepTo(0)}
+function stopFlow(){if(!flow)return;flow=null;clearInterval(timer);timer=null;$('#auto').textContent='Auto';hot=new Set();$('#player').classList.remove('on');document.querySelectorAll('.flow').forEach(b=>b.setAttribute('aria-pressed','false'));paint()}
+document.querySelectorAll('.flow').forEach(b=>b.addEventListener('click',()=>startFlow(b.dataset.flow)));
+$('#next').addEventListener('click',()=>stepTo(i+1));$('#prev').addEventListener('click',()=>stepTo(i-1));
+$('#stop').addEventListener('click',stopFlow);
+$('#auto').addEventListener('click',()=>{if(timer){clearInterval(timer);timer=null;$('#auto').textContent='Auto';return}
+ $('#auto').textContent='Pause';timer=setInterval(()=>{if(i>=FLOWS[flow].length-1){clearInterval(timer);timer=null;$('#auto').textContent='Auto';return}stepTo(i+1)},3500)});
+document.addEventListener('keydown',e=>{if(!flow)return;if(e.key==='ArrowRight')stepTo(i+1);if(e.key==='ArrowLeft')stepTo(i-1);if(e.key==='Escape')stopFlow()});
+
+$('#q').addEventListener('input',e=>{const s=e.target.value.trim().toLowerCase();
+ N.forEach(n=>{const hit=!s||[n.t,n.p,n.n,n.what,...n.fns].join(' ').toLowerCase().includes(s);$('#c-'+n.id).classList.toggle('miss',!hit)});draw()});
+
+const ro=new ResizeObserver(draw);ro.observe(map);
+document.fonts&&document.fonts.ready.then(draw);
+draw();
+}
+</script>
+</body>
+</html>
