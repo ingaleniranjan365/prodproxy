@@ -25,6 +25,8 @@ Claude Code got only that ticket and prodproxy's MCP tools. On its own, in 19 mi
 
 Full run, numbers and what the agent flagged but didn't change: [docs/OTEL_DEMO_CHECKOUT.md](docs/OTEL_DEMO_CHECKOUT.md).
 
+**Run it yourself:** [docs/DEMO.md](docs/DEMO.md) is the whole recipe, from cloning the shop to the agent's proven fix. A person can follow it, or hand it to a coding agent.
+
 ## Quick start
 
 ```bash
