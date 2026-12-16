@@ -21,6 +21,7 @@ production_traces:
   operation: oteldemo.CheckoutService/PlaceOrder
   lookback: 1h
   limit: 200
+  incident_lookback: 6h      # how far back to look for dependency incidents (Jaeger's in-memory store forgets on restart)
 
 metrics:
   mode: prometheus
@@ -41,7 +42,7 @@ replica:
   start: >-
     podman run --rm --name checkout-replica --network opentelemetry-demo -p {port}:5050
     -e CHECKOUT_PORT=5050 -e CART_ADDR=cart:7070 -e CURRENCY_ADDR=currency:7001 -e EMAIL_ADDR=http://email:6060
-    -e PAYMENT_ADDR=payment:50051 -e PRODUCT_CATALOG_ADDR=product-catalog:3550 -e SHIPPING_ADDR=http://shipping:50050
+    -e PAYMENT_ADDR=host.containers.internal:15051 -e PRODUCT_CATALOG_ADDR=product-catalog:3550 -e SHIPPING_ADDR=http://shipping:50050
     -e FLAGD_HOST=flagd -e FLAGD_PORT=8013 -e FLAGD_OFREP_PORT=8016
     -e OTEL_SERVICE_NAME=checkout-replica -e OTEL_METRICS_EXPORTER=none -e OTEL_LOGS_EXPORTER=none -e OTEL_EXPORTER_OTLP_ENDPOINT=http://host.containers.internal:4318
     -e OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf -e OTEL_RESOURCE_ATTRIBUTES=service.namespace=prodproxy
@@ -49,6 +50,16 @@ replica:
   port: 5051
   health: "cmd: podman exec checkout-replica /bin/grpc_health_probe -addr=:5050"
   health_timeout_s: 120
+  # Dependency incidents recorded in production replay in front of the replica during load, so an outage from last week
+  # reproduces now. Payment goes through a fault proxy on the host (the replica's PAYMENT_ADDR above points at it).
+  faults:
+    - dependency: payment
+      client_operation: oteldemo.PaymentService/Charge
+      upstream: "{podman_port:payment:50051}"
+      listen_port: 15051
+      schedule: from_production   # or explicit: [{at_s: 20, for_s: 120, mode: down}]
+      start_after_s: 20           # seconds into the load before the recorded outage starts
+      max_share: 0.6              # the outage takes at most 60% of the replay, leaving time to see recovery
   tracing:
     agent: sdk          # checkout already has the OpenTelemetry Go SDK; prodproxy only points it at its own store
     bind: 0.0.0.0       # the container reaches prodproxy's store through the host, not 127.0.0.1

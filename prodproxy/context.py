@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .sources.jaeger import incident_summary
 from .store import Store
 
 
@@ -28,6 +29,7 @@ def write(store: Store, answers: dict, out: Path) -> Path:
     load = replica.get("load_result", {})
     task = store.latest("task").get("text") or task_text(answers)
     replays = [(k.split(":", 1)[1], v) for k, v in replica.items() if k.startswith("replay:")]
+    inc_lines = incident_summary(traces.get("dependency_incidents") or {})
     lines = [
         f"# CONTEXT: {svc['name']}",
         "",
@@ -50,6 +52,10 @@ def write(store: Store, answers: dict, out: Path) -> Path:
         f"- Degraded responses: {shape.get('degraded') or 'none'}",
         *([f"- Downstream calls per request (from production traces):", _j(shape["downstream_ms"])] if shape.get("downstream_ms") else []),
         "",
+        *(["## Downstream incidents in production",
+           *([f"- {x}" for x in inc_lines] or ["- None recorded: every dependency stayed healthy in the window."]),
+           *(["- Replayed in front of the replica during load (see Harness log for when each phase started and ended)."]
+             if answers.get("replica", {}).get("faults") else []), ""] if traces.get("dependency_incidents") is not None else []),
         "## Metrics snapshot",
         _j(metrics.get("highlights", {})),
         "",

@@ -18,7 +18,7 @@ from pathlib import Path
 import anyio
 from mcp.server.mcpserver import MCPServer
 
-from . import context
+from . import context, faultproxy
 from .approve import Gate
 from .cli import collect, leads, load_defaults, replay, serve_traces
 from .interview import load_answers
@@ -35,8 +35,10 @@ PLAYBOOK = """You are fixing a production problem with prodproxy, a production-l
    The answers file says where production's signals are, how to build and run the service, and how to load it.
 2. collect_production_signals: read production's traffic shape and per-dependency latency (read-only, approved, logged).
 3. start_replica: build the service from the working copy and run it next to its real dependencies, with tracing.
-4. replay_load (label "before"): send production-shaped traffic; compare with production. If the symptom doesn't show,
-   reproduce the trigger described in the task (for example a dependency outage) and replay again.
+4. replay_load (label "before"): send production-shaped traffic; compare with production. Dependency incidents recorded
+   in production (an outage, a slowdown) are replayed in front of the replica during the load when the answers file lists
+   replica.faults, so the trigger reproduces without anything happening live. If the symptom still doesn't show,
+   check "Downstream incidents in production" in CONTEXT.md and the fault schedule in the harness log.
 5. replica_traces: find where the time goes. Look for gaps (time inside a span with no child doing work: waiting
    on a lock, pool or queue), background spans that overlap the slow requests, and calls inside loops.
 6. Find the root cause in the code and fix it with your own edit tools. Explain the cause in one or two sentences.
@@ -153,6 +155,7 @@ async def start_replica(answers_path: str = "", out_dir: str = "") -> str:
             if s.trace_server is None:
                 s.trace_server = serve_traces(s.out / "traces.db", TRACE_PORT, load_defaults(s.answers, None), background=True,
                                               bind=rspec["tracing"].get("bind"))
+        faultproxy.ensure(s.answers, s.store)  # dependencies with a recorded incident go through a fault proxy
         rep = Replica(rspec, s.store, s.out)
         ok = rep.up()
         if ok:
@@ -183,6 +186,8 @@ async def replay_load(label: str = "before", duration_s: int = 60, scale: float 
     """Send production-shaped traffic to the running replica for duration_s seconds.
 
     label: name for this run, e.g. "before" and "after" the fix; compare_with_production shows them side by side.
+    If the answers file lists replica.faults, the dependency incidents recorded in production (e.g. a payment outage)
+    are replayed during this load, on the load's clock, so an incident from last week reproduces now.
     scale: multiple of production's request rate (1.0 = production's rate).
     Returns requests, errors, latency percentiles, and where the replica's time went during this run."""
     def run():

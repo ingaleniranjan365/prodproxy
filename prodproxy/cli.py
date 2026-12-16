@@ -8,7 +8,7 @@ import argparse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import context
+from . import context, faultproxy
 from .approve import Gate
 from .interview import load_answers
 from .replica import Replica, run_load, run_script_load
@@ -55,6 +55,19 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
         store.finding("logs", "traffic_shape", shape)
         store.finding("traces", "production_downstream_ms", shape.get("downstream_ms", {}))
         store.source("traces", "jaeger", {"base_url": P["base_url"], "service": P["service"]}, f"{len(traces)} traces, {shape['events']} requests")
+        # every client call the service made in the window, whatever the root (background jobs too): how each dependency behaved
+        if P.get("incidents", True) and gate.ok("traces", f"query Jaeger for all of {P['service']}'s downstream calls", P["base_url"]):
+            lb, lim = P.get("incident_lookback", P.get("lookback", "1h")), int(P.get("incident_limit", 1000))
+            all_traces = jsrc.fetch(resolve(P["base_url"]), P["service"], None, lb, lim)
+            # the dependencies the replica will replay faults for: query their client operation directly, so an incident
+            # further back than the newest `incident_limit` traces is still found
+            for f in a.get("replica", {}).get("faults", []) or []:
+                if f.get("client_operation"):
+                    all_traces += jsrc.fetch(resolve(P["base_url"]), P["service"], f["client_operation"], lb, lim)
+            prof = jsrc.dependency_profile(all_traces, P["service"], int(P.get("bucket_s", 30)))
+            store.finding("traces", "dependency_incidents", prof)
+            store.source("traces", "jaeger-dependencies", {"service": P["service"]},
+                         f"{len(all_traces)} traces, {sum(len(v['incidents']) for v in prof.values())} dependency incidents")
 
     # --- metrics ---
     M = a.get("metrics", {})
@@ -154,10 +167,12 @@ def replay(rep: Replica, answers: dict, store: Store, out: Path, duration_s: int
     rspec, load = answers["replica"], answers["load"]
     shape = store.latest("logs").get("traffic_shape", {})
     scale = float(load.get("scale", 1.0)) if scale is None else scale
+    faultproxy.begin_all(answers, store, duration_s)  # recorded dependency incidents replay on the load's clock
     if load.get("script"):
         res = run_script_load(rep.port, load, shape, scale, duration_s, rspec["cwd"])
     else:
         res = run_load(rep.port, load, shape, scale, duration_s)
+    faultproxy.drain_events(store)
     store.finding("replica", "port", rep.port)
     store.finding("replica", "load_result", res)
     if rspec.get("tracing"):
@@ -215,6 +230,7 @@ def main() -> None:
             server = serve_traces(out / "traces.db", a.port, load_defaults(answers, None), background=True,
                                   bind=rspec["tracing"].get("bind"))
         rep = Replica(rspec, store, out)
+        faultproxy.ensure(answers, store)
         try:
             if rep.up():
                 try:
@@ -223,6 +239,7 @@ def main() -> None:
                     rep.stop()
             store.finding("replica", "leads", leads(store))
         finally:
+            faultproxy.stop_all()
             if server:
                 server.should_exit = True
     path = context.write(store, answers, out / "CONTEXT.md")
