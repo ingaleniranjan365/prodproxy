@@ -1,0 +1,290 @@
+"""prodproxy as an MCP server, so any coding agent (VS Code, Claude Code, Cursor) can drive it from a task.
+
+The agent's own loop does the thinking and edits the code; prodproxy supplies the production-like sandbox:
+production's shape read from approved, read-only signals, a replica built from the agent's working copy,
+production-shaped load, and the replica's traces.
+
+Run:  uv --directory <path to prodproxy> run prodproxy-mcp   (stdio)
+"""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import anyio
+from mcp.server.mcpserver import MCPServer
+
+from . import context
+from .approve import Gate
+from .cli import collect, leads, load_defaults, replay, serve_traces
+from .interview import load_answers
+from .replica import Replica
+from .store import Store
+
+DEFAULT_ANSWERS = os.getenv("PRODPROXY_ANSWERS", "")
+DEFAULT_OUT = os.getenv("PRODPROXY_OUT", ".prodproxy/mcp")
+TRACE_PORT = int(os.getenv("PRODPROXY_PORT", "4318"))
+
+PLAYBOOK = """You are fixing a production problem with prodproxy, a production-like sandbox on this machine.
+
+1. start_task: record the task (what the customer sees, the objective: reproduce, root-cause, fix) and the answers file.
+   The answers file says where production's signals are, how to build and run the service, and how to load it.
+2. collect_production_signals: read production's traffic shape and per-dependency latency (read-only, approved, logged).
+3. start_replica: build the service from the working copy and run it next to its real dependencies, with tracing.
+4. replay_load (label "before"): send production-shaped traffic; compare with production. If the symptom doesn't show,
+   reproduce the trigger described in the task (for example a dependency outage) and replay again.
+5. replica_traces: find where the time goes. Look for gaps (time inside a span with no child doing work: waiting
+   on a lock, pool or queue), background spans that overlap the slow requests, and calls inside loops.
+6. Find the root cause in the code and fix it with your own edit tools. Explain the cause in one or two sentences.
+7. start_replica again (it rebuilds from the edited code), then replay_load with label "after" under the same conditions.
+8. compare_with_production: show before vs after. The fix is proven only when the symptom is gone under the same load.
+9. read_context: CONTEXT.md is the written record to hand to a reviewer.
+Never change production. prodproxy only reads production signals, and every read is recorded."""
+
+mcp = MCPServer("prodproxy", instructions=PLAYBOOK)
+
+
+@dataclass
+class Session:
+    answers_path: Path
+    out: Path
+    answers: dict
+    store: Store
+    gate: Gate
+    replica: Replica | None = None
+    trace_server: object | None = None
+    replays: dict = field(default_factory=dict)
+
+
+_sessions: dict[str, Session] = {}
+
+
+def _session(answers_path: str, out_dir: str) -> Session:
+    answers_path = answers_path or DEFAULT_ANSWERS
+    if not answers_path:
+        raise ValueError("answers_path is required (or set PRODPROXY_ANSWERS): the YAML that says where production's signals are "
+                         "and how to build, run and load the service. See examples/ in the prodproxy repo.")
+    out = Path(out_dir or DEFAULT_OUT).resolve()
+    key = str(out)
+    s = _sessions.get(key)
+    ap = Path(answers_path).resolve()
+    if s is None or s.answers_path != ap:
+        answers = load_answers(str(ap))
+        store = Store(out / "context.db")
+        s = Session(ap, out, answers, store, Gate(store, "tool-call"))
+        _sessions[key] = s
+    else:
+        s.answers = load_answers(str(ap))  # pick up edits to the answers file
+    return s
+
+
+def _write(s: Session) -> Path:
+    return context.write(s.store, s.answers, s.out / "CONTEXT.md")
+
+
+def _tail(path: Path, n: int = 2000) -> str:
+    return path.read_text(errors="ignore")[-n:] if path.exists() else ""
+
+
+def _j(x) -> str:
+    return json.dumps(x, indent=2, default=str)
+
+
+@mcp.tool()
+async def start_task(task: str, answers_path: str = "", out_dir: str = "") -> str:
+    """Start a prodproxy task. Call this first.
+
+    task: the developer's request in plain words, like a ticket: what users see, since when, and the objective
+          (replicate the service, reproduce a bug, find the root cause, fix it and prove the fix).
+    answers_path: the prodproxy answers YAML for the service (production signals, how to build/run the replica, how to load it).
+    out_dir: where prodproxy keeps its SQLite stores and CONTEXT.md (default .prodproxy/mcp).
+    Returns what prodproxy knows about the service and the next steps."""
+    def run():
+        s = _session(answers_path, out_dir)
+        s.store.finding("task", "text", task)
+        _write(s)
+        a = s.answers
+        return _j({
+            "service": a.get("service", {}).get("name"), "repo": a.get("service", {}).get("repo"),
+            "production_signals": [k for k in ("logs", "production_traces", "metrics", "db") if a.get(k)],
+            "replica": {k: a.get("replica", {}).get(k) for k in ("cwd", "build", "port", "health")},
+            "load": "script" if a.get("load", {}).get("script") else "http",
+            "context_md": str(s.out / "CONTEXT.md"),
+            "next": "collect_production_signals, then start_replica, then replay_load(label='before')",
+        })
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def collect_production_signals(answers_path: str = "", out_dir: str = "") -> str:
+    """Read production's signals named in the answers file: traffic shape and latency (from logs or Jaeger traces),
+    per-dependency latency, metrics, data shape. Read-only; every read is recorded in CONTEXT.md under Approvals.
+    Returns the traffic shape, per-dependency latency and where to look first."""
+    def run():
+        s = _session(answers_path, out_dir)
+        collect(s.answers, s.store, s.gate)
+        s.store.finding("replica", "leads", leads(s.store))
+        _write(s)
+        shape = s.store.latest("logs").get("traffic_shape", {})
+        return _j({"traffic_shape": {k: v for k, v in shape.items() if k != "downstream_ms"},
+                   "downstream_ms": shape.get("downstream_ms"), "metrics": s.store.latest("metrics").get("highlights"),
+                   "where_to_look_first": s.store.latest("replica").get("leads")})
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def start_replica(answers_path: str = "", out_dir: str = "") -> str:
+    """Build the service from the current working copy and start it as a replica next to its real dependencies.
+    If a replica is already running it is stopped first, so call this again after editing code to run the fix.
+    Starts prodproxy's trace store (OTLP/HTTP) so the replica's traces are captured.
+    Returns whether the replica is healthy, its port, and the end of its log (build errors show up there)."""
+    def run():
+        s = _session(answers_path, out_dir)
+        if s.replica:
+            s.replica.stop()
+            s.replica = None
+        rspec = s.answers["replica"]
+        if rspec.get("tracing"):
+            rspec["tracing"].setdefault("store", f"http://127.0.0.1:{TRACE_PORT}")
+            if s.trace_server is None:
+                s.trace_server = serve_traces(s.out / "traces.db", TRACE_PORT, load_defaults(s.answers, None), background=True,
+                                              bind=rspec["tracing"].get("bind"))
+        rep = Replica(rspec, s.store, s.out)
+        ok = rep.up()
+        if ok:
+            s.replica = rep
+        runs = s.store.rows("select ts, attempt, outcome, detail from runs order by id desc limit 6")
+        _write(s)
+        return _j({"healthy": ok, "port": rep.port if ok else None,
+                   "harness_log": [f"{ts} attempt {a}: {o} {d}" for ts, a, o, d in reversed(runs)],
+                   "replica_log_tail": _tail(s.out / "replica.log")})
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def stop_replica(answers_path: str = "", out_dir: str = "") -> str:
+    """Stop the running replica (and its container, if the answers file has a cleanup command)."""
+    def run():
+        s = _session(answers_path, out_dir)
+        if not s.replica:
+            return "no replica running"
+        s.replica.stop()
+        s.replica = None
+        return "replica stopped"
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def replay_load(label: str = "before", duration_s: int = 60, scale: float = 1.0, answers_path: str = "", out_dir: str = "") -> str:
+    """Send production-shaped traffic to the running replica for duration_s seconds.
+
+    label: name for this run, e.g. "before" and "after" the fix; compare_with_production shows them side by side.
+    scale: multiple of production's request rate (1.0 = production's rate).
+    Returns requests, errors, latency percentiles, and where the replica's time went during this run."""
+    def run():
+        s = _session(answers_path, out_dir)
+        if not s.replica:
+            raise RuntimeError("no replica running: call start_replica first")
+        t0 = time.time_ns()
+        res = replay(s.replica, s.answers, s.store, s.out, int(duration_s), float(scale))
+        res = {**res, "window_ns": [t0, time.time_ns()]}
+        s.replays[label] = res
+        s.store.finding("replica", f"replay:{label}", res)
+        s.store.finding("replica", "leads", leads(s.store))
+        _write(s)
+        return _j({"label": label, "result": {k: v for k, v in res.items() if k != "window_ns"},
+                   "where_the_time_went": _span_table(s.out / "traces.db", since_ns=t0, limit=10)})
+    return await anyio.to_thread.run_sync(run)
+
+
+def _span_table(db: Path, since_ns: int = 0, limit: int = 12) -> list[dict]:
+    if not db.exists():
+        return []
+    con = sqlite3.connect(db)
+    rows = con.execute("select service, name, count(*), avg(dur_ms), max(dur_ms) from spans where start_ns >= ? "
+                       "group by 1, 2 order by avg(dur_ms) desc limit ?", (since_ns, limit)).fetchall()
+    con.close()
+    return [{"service": a, "span": b, "count": c, "avg_ms": round(d, 1), "max_ms": round(e, 1)} for a, b, c, d, e in rows]
+
+
+@mcp.tool()
+async def replica_traces(limit: int = 5, min_duration_ms: float = 0, name: str = "", out_dir: str = "", answers_path: str = "") -> str:
+    """The replica's slowest traces, with every span laid out in time, so you can see where a request waited.
+
+    For each trace: spans in start order with their offset from the start of the trace (ms), duration (ms), and
+    the gap before the span's first child (time spent waiting in that span before any downstream call), plus
+    attributes. Also lists background (root) spans that overlapped the slowest request.
+    name: only traces whose root span name contains this text. min_duration_ms: only roots at least this slow."""
+    def run():
+        s = _session(answers_path, out_dir)
+        db = s.out / "traces.db"
+        if not db.exists():
+            return "no traces yet: start_replica and replay_load first"
+        con = sqlite3.connect(db)
+        roots = con.execute("select trace_id, name, service, start_ns, end_ns, dur_ms from spans where parent_id is null and dur_ms >= ? "
+                            "and name like ? order by dur_ms desc limit ?", (min_duration_ms, f"%{name}%", limit)).fetchall()
+        out = []
+        for tid, rname, svc, rs, re_, dur in roots:
+            spans = con.execute("select span_id, parent_id, service, name, start_ns, dur_ms, status, attrs from spans where trace_id=? "
+                                "order by start_ns", (tid,)).fetchall()
+            first_child = {}
+            for sid, pid, _svc, _n, st, *_ in spans:
+                if pid and (pid not in first_child or st < first_child[pid]):
+                    first_child[pid] = st
+            rows = []
+            for sid, pid, sv, n, st, d, status, attrs in spans:
+                a = {k: v for k, v in json.loads(attrs or "{}").items() if not k.startswith(("rpc.grpc.status", "net.", "network."))}
+                rows.append({"offset_ms": round((st - rs) / 1e6, 1), "dur_ms": round(d, 1), "service": sv, "span": n,
+                             "wait_before_first_child_ms": round((first_child[sid] - st) / 1e6, 1) if sid in first_child else None,
+                             "error": status == 2, "attrs": dict(list(a.items())[:8])})
+            overlapping = con.execute("select name, service, round(dur_ms,1), attrs from spans where parent_id is null and trace_id != ? "
+                                      "and start_ns < ? and end_ns > ? order by dur_ms desc limit 5", (tid, re_, rs)).fetchall()
+            out.append({"trace_id": tid, "root": f"{svc} {rname}", "dur_ms": round(dur, 1), "spans": rows[:60],
+                        "overlapping_root_spans": [{"span": f"{sv} {n}", "dur_ms": d, "attrs": json.loads(at or "{}")} for n, sv, d, at in overlapping]})
+        con.close()
+        return _j(out)
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def compare_with_production(answers_path: str = "", out_dir: str = "") -> str:
+    """Production vs every labelled replay of the replica (e.g. "before" and "after" the fix):
+    requests, error rate and latency percentiles side by side."""
+    def run():
+        s = _session(answers_path, out_dir)
+        shape = s.store.latest("logs").get("traffic_shape", {})
+        replays = {k.split(":", 1)[1]: v for k, v in s.store.latest("replica").items() if k.startswith("replay:")}
+        prod = {"requests": shape.get("events"), "error_rate": shape.get("error_rate"), "latency_ms": shape.get("latency_ms"),
+                "rate_rps": shape.get("mean_rps")}
+        return _j({"production": prod, **{f"replica:{k}": {"requests": v.get("requests"), "ok": v.get("ok"), "error_rate": v.get("error_rate"),
+                                                         "latency_ms": v.get("latency_ms"), "rate_rps": v.get("target_rps"),
+                                                         "errors": v.get("errors")} for k, v in replays.items()}})
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def read_context(answers_path: str = "", out_dir: str = "") -> str:
+    """CONTEXT.md: the task, production's shape, the replica's traces, replays, the harness log and every approval.
+    Written for a human reviewer and for you."""
+    def run():
+        s = _session(answers_path, out_dir)
+        return _write(s).read_text()
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.prompt()
+def prodproxy_playbook(task: str = "") -> str:
+    """The loop for reproducing and fixing a production problem with prodproxy."""
+    return PLAYBOOK + (f"\n\nTask: {task}" if task else "")
+
+
+def main() -> None:
+    mcp.run("stdio")
+
+
+if __name__ == "__main__":
+    main()

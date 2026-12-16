@@ -1,6 +1,9 @@
 # prodproxy against the OpenTelemetry demo (Astronomy Shop): replicate the checkout service.
 # Run from the prodproxy repo. Assumes the demo is cloned next to it (../opentelemetry-demo) and runs under Podman (network "opentelemetry-demo"), with the UI on :8080.
 # Placeholders like {podman_port:cart:7070} resolve to the host port Podman published, so restarts don't break this file.
+# Optional: the task, like a ticket. An MCP client can also set it with start_task.
+# task: "Checkout is slow and orders go payment pending after a payment outage. Reproduce, root-cause, fix, prove the fix."
+
 service:
   name: checkout
   repo: ../opentelemetry-demo/src/checkout

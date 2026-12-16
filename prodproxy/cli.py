@@ -149,6 +149,24 @@ def load_defaults(answers: dict | None, target: str | None) -> dict:
             "corpus": L.get("corpus", ""), "corpus_field": L.get("corpus_field", "text"), "concurrency": L.get("concurrency", 2)}
 
 
+def replay(rep: Replica, answers: dict, store: Store, out: Path, duration_s: int, scale: float | None = None) -> dict:
+    """Production-shaped load against a running replica; records the result and the replica's trace summary."""
+    rspec, load = answers["replica"], answers["load"]
+    shape = store.latest("logs").get("traffic_shape", {})
+    scale = float(load.get("scale", 1.0)) if scale is None else scale
+    if load.get("script"):
+        res = run_script_load(rep.port, load, shape, scale, duration_s, rspec["cwd"])
+    else:
+        res = run_load(rep.port, load, shape, scale, duration_s)
+    store.finding("replica", "port", rep.port)
+    store.finding("replica", "load_result", res)
+    if rspec.get("tracing"):
+        import time
+        time.sleep(2.5)  # let the agent flush its last batch
+        store.finding("traces", "summary", trace_summary(out / "traces.db"))
+    return res
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="prodproxy")
     ap.add_argument("command", choices=["run", "collect", "context", "traces", "load"])
@@ -189,7 +207,7 @@ def main() -> None:
     if a.command in ("run", "collect"):
         collect(answers, store, gate)
     if a.command == "run":
-        rspec, load = answers["replica"], answers["load"]
+        rspec = answers["replica"]
         server = None
         if rspec.get("tracing"):
             rspec["tracing"].setdefault("store", f"http://127.0.0.1:{a.port}")  # the replica exports to the store we start
@@ -200,17 +218,7 @@ def main() -> None:
         try:
             if rep.up():
                 try:
-                    shape = store.latest("logs").get("traffic_shape", {})
-                    if load.get("script"):
-                        res = run_script_load(rep.port, load, shape, float(load.get("scale", 1.0)), a.duration, rspec["cwd"])
-                    else:
-                        res = run_load(rep.port, load, shape, float(load.get("scale", 1.0)), a.duration)
-                    store.finding("replica", "port", rep.port)
-                    store.finding("replica", "load_result", res)
-                    if rspec.get("tracing"):
-                        import time
-                        time.sleep(2.5)  # let the agent flush its last batch
-                        store.finding("traces", "summary", trace_summary(out / "traces.db"))
+                    replay(rep, answers, store, out, a.duration)
                 finally:
                     rep.stop()
             store.finding("replica", "leads", leads(store))

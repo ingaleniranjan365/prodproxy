@@ -8,7 +8,8 @@ from .store import Store
 
 class Gate:
     def __init__(self, store: Store, policy: str = "ask"):
-        """policy: 'ask' (prompt every time), 'read-only' (pre-approved in the answers file for read-only actions), 'deny'."""
+        """policy: 'ask' (prompt every time), 'read-only' (pre-approved in the answers file for read-only actions), 'deny',
+        'tool-call' (MCP: the developer approved the tool call in their IDE; read-only actions only)."""
         self.store, self.policy = store, policy
 
     def ok(self, kind: str, action: str, target: str, read_only: bool = True) -> bool:
@@ -16,6 +17,8 @@ class Gate:
             decision, how = "denied", "policy"
         elif self.policy == "read-only" and read_only:
             decision, how = "approved", "pre-approved in answers file (read-only)"
+        elif self.policy == "tool-call" and read_only:
+            decision, how = "approved", "approved by the developer's tool call (read-only)"
         elif not sys.stdin.isatty():
             decision, how = "denied", "no terminal to ask"
         else:

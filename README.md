@@ -12,6 +12,17 @@ interview ─▶ approval gate ─▶ logs · metrics · DB · traces ─▶ SQL
                          CONTEXT.md ◀─ harness loop: run locally, retry until healthy, replay prod-shaped load
 ```
 
+## Use it from your coding agent (MCP)
+
+prodproxy runs as an MCP server, so VS Code, Claude Code or Cursor can drive it from a task you type:
+"checkout is slow after a payment outage: reproduce it with prodproxy, fix it, replay to prove the fix".
+
+```json
+{ "servers": { "prodproxy": { "type": "stdio", "command": "uv", "args": ["--directory", "/path/to/prodproxy", "run", "prodproxy-mcp"] } } }
+```
+
+Tools, setup for each IDE and an example task: [docs/MCP.md](docs/MCP.md).
+
 ## Demo: the OpenTelemetry Astronomy Shop
 
 ![prodproxy on the Astronomy Shop](docs/img/prodproxy-otel-demo.svg)
@@ -69,7 +80,6 @@ Output goes to `.prodproxy/`: `context.db` (SQLite), `traces.db`, `CONTEXT.md`, 
 Runs end to end against slm-lab (a FastAPI + LLM service) and the OpenTelemetry demo's checkout (Go, gRPC, containers).
 
 Next:
-- an MCP server, so any coding agent (Claude Code, Cursor, Copilot) can drive prodproxy from a task: discover, replicate, reproduce, fix, replay to prove
 - discovery first: draft the answers file from the repo and the observability endpoints, and interview only for the gaps
 - OpenObserve as an optional trace and log backend
 - an LLM step in the harness loop to diagnose failed starts
