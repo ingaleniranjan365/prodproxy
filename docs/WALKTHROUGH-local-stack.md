@@ -51,7 +51,7 @@ Things worth noticing already:
 ## 6. Use the real model instead of the stub (GCP, time-boxed)
 ```bash
 cd ~/portfolio/slm-lab
-PROJECT=ni-slm-lab ./train/session.sh start 60            # you grant the window; GCP deletes the VM at its end
+PROJECT=<your-project> ./train/session.sh start 60            # you grant the window; GCP deletes the VM at its end
 ./serve/gcp_serve.sh up                                   # spot L4, ~5 min until the model is loaded
 ~/portfolio/prodproxy/stack/apps.sh down slm                        # stop the local stub
 ./serve/gcp_serve.sh tunnel                               # keep open: laptop 127.0.0.1:8095 -> VM (IAP, no public port)

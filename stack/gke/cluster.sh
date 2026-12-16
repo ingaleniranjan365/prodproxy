@@ -29,7 +29,7 @@
 set -euo pipefail
 export PATH="$HOME/google-cloud-sdk/bin:$PATH"
 HERE=$(cd "$(dirname "$0")" && pwd)
-PROJECT=${PROJECT:-ni-slm-lab}; REGION=${REGION:-us-central1}; ZONE=${ZONE:-us-central1-a}; CLUSTER=${CLUSTER:-matchme}
+PROJECT=${PROJECT:?set PROJECT to your GCP project id}; REGION=${REGION:-us-central1}; ZONE=${ZONE:-us-central1-a}; CLUSTER=${CLUSTER:-matchme}
 NET=matchme-vpc; SUBNET=matchme-$REGION; NODE_SA=gke-nodes@$PROJECT.iam.gserviceaccount.com
 LAB=${SLM_LAB_DIR:-$HOME/portfolio/slm-lab}
 G="gcloud --project $PROJECT"

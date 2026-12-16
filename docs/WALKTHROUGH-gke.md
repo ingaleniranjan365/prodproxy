@@ -1,6 +1,6 @@
 # Walkthrough: Match me on GKE
 
-The local stack, moved to a small private GKE cluster (`matchme`, `ni-slm-lab`, us-central1-a). Picture and verification
+The local stack, moved to a small private GKE cluster (`matchme`, `<your-project>`, us-central1-a). Picture and verification
 results: `docs/gke-architecture.html`. Everything below runs from `~/portfolio/prodproxy/stack`.
 
 ## What changed from the local stack

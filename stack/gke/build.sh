@@ -11,7 +11,7 @@
 set -euo pipefail
 export PATH="$HOME/google-cloud-sdk/bin:$PATH"
 HERE=$(cd "$(dirname "$0")" && pwd)
-PROJECT=${PROJECT:-ni-slm-lab}; REGION=${REGION:-us-central1}
+PROJECT=${PROJECT:?set PROJECT to your GCP project id}; REGION=${REGION:-us-central1}
 LAB=${SLM_LAB_DIR:-$HOME/portfolio/slm-lab}; SITE=${SITE_DIR:-$HOME/portfolio/website}; PP=${PRODPROXY_DIR:-$HOME/portfolio/prodproxy}
 REG=$REGION-docker.pkg.dev/$PROJECT/matchme
 TAG=${TAG:-$(date +%Y%m%d-%H%M)}
