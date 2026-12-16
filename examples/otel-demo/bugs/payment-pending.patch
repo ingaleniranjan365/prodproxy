@@ -60,7 +60,7 @@ index 181cb2a..061e28d 100644
  	"\x05email\x18\x01 \x01(\tR\x05email\x12+\n" +
  	"\x05order\x18\x02 \x01(\v2\x15.oteldemo.OrderResultR\x05order\"\xcf\x01\n" +
 diff --git a/src/checkout/main.go b/src/checkout/main.go
-index 2a68ea1..b70419c 100644
+index 2a68ea1..bea4c26 100644
 --- a/src/checkout/main.go
 +++ b/src/checkout/main.go
 @@ -6,6 +6,7 @@ import (
@@ -191,7 +191,7 @@ index 2a68ea1..b70419c 100644
 +	paymentPaid    = "paid"
 +	paymentPending = "pending"
 +	// how long a checkout waits for the payment gateway before accepting the order with payment pending
-+	paymentTimeout = time.Second
++	paymentTimeout = 8 * time.Second
 +	// how many times a pending payment is retried before the order is given up
 +	maxPaymentAttempts = 30
 +	// how long the retry job waits after a batch in which no payment went through
