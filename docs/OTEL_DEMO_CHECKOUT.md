@@ -65,3 +65,7 @@ Next options:
 1. Make a gateway failure slow, as real outages are (connection timeouts of seconds, not a fast DNS failure), so holds stay long.
 2. Make settling cost more per order while the slots are held.
 3. Keep the outage window itself as the incident: checkouts during and just after it are blocked by the retry job.
+
+Chosen (2026-12-16): the retry job now paces its charges, one every 2 s, while still holding every slot.
+A backlog of N holds the slots for about 2N s, so after a 5-minute outage live checkouts keep going pending for
+several minutes. Not yet run on the laptop.

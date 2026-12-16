@@ -60,7 +60,7 @@ index 181cb2a..061e28d 100644
  	"\x05email\x18\x01 \x01(\tR\x05email\x12+\n" +
  	"\x05order\x18\x02 \x01(\v2\x15.oteldemo.OrderResultR\x05order\"\xcf\x01\n" +
 diff --git a/src/checkout/main.go b/src/checkout/main.go
-index 2a68ea1..f829d8d 100644
+index 2a68ea1..b70419c 100644
 --- a/src/checkout/main.go
 +++ b/src/checkout/main.go
 @@ -6,6 +6,7 @@ import (
@@ -183,7 +183,7 @@ index 2a68ea1..f829d8d 100644
  	if err := cs.sendOrderConfirmation(ctx, req.Email, orderResult); err != nil {
  		logger.WarnContext(ctx, "failed to send order confirmation: "+err.Error(),
  			slog.Any("error", err),
-@@ -347,6 +387,142 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
+@@ -347,6 +387,147 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
  	return resp, nil
  }
  
@@ -196,6 +196,8 @@ index 2a68ea1..f829d8d 100644
 +	maxPaymentAttempts = 30
 +	// how long the retry job waits after a batch in which no payment went through
 +	paymentRetryBackoff = 2 * time.Second
++	// the retry job paces its charges so a gateway that is just recovering isn't flooded
++	paymentRetryPace = 2 * time.Second
 +)
 +
 +var errPaymentBusy = errors.New("payment gateway busy")
@@ -266,7 +268,10 @@ index 2a68ea1..f829d8d 100644
 +		}
 +		var retry []*pendingPayment
 +		settled := 0
-+		for _, p := range batch {
++		for i, p := range batch {
++			if i > 0 {
++				time.Sleep(paymentRetryPace)
++			}
 +			p.attempts++
 +			err := cs.settlePendingPayment(ctx, p)
 +			if err == nil {
