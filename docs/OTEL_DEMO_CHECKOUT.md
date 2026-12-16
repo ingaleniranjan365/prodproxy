@@ -69,3 +69,23 @@ Next options:
 Chosen (2026-12-16): the retry job now paces its charges, one every 2 s, while still holding every slot.
 A backlog of N holds the slots for about 2N s, so after a 5-minute outage live checkouts keep going pending for
 several minutes. Not yet run on the laptop.
+
+## Milestone 2 (2026-12-16): the replica reproduces the bug
+
+Bug patch with an 8 s payment wait and paced retries. Production during a `paymentUnreachable` outage (06:36-06:39 IST):
+checkouts stalled 5.3-8.0 s before going "payment pending", and kept going pending after the outage ended.
+
+prodproxy run 1 (06:43): production read correctly (p95 8.2 s, p50 0.3 s, "look for contention"), but the replica image
+took 6 minutes to build and started after the outage ended, so the replica stayed fast (p95 0.6 s). Lesson: don't depend on
+a live outage; replay the recorded dependency failure (in progress: dependency fault replay).
+
+prodproxy run 2 (07:01, image cached, outage on for the first ~2 minutes of the replay):
+
+| span (replica) | count | avg | max |
+|---|---|---|---|
+| processPendingPayments | 14 | 14.7 s | 57.6 s |
+| CheckoutService/PlaceOrder | 72 | 3.4 s | 8.3 s |
+| PaymentService/Charge | 163 | 26 ms | 1.2 s |
+
+Replica PlaceOrder p50 8.0 s, p95 8.1 s: every replayed order waited the full 8 s for a payment slot while the retry job held
+them all for up to 58 s. Charge itself stays fast (26 ms average): the time goes to waiting for a slot, not to the gateway.
