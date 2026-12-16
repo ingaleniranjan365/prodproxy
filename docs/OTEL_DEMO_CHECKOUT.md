@@ -131,3 +131,30 @@ No live outage. prodproxy found the incidents in the recorded traces:
 It replayed the outage through the fault proxy in front of the replica (`PAYMENT_ADDR=host.containers.internal:15051`):
 "down from +20 s for 59 s of load", with the up -> down and down -> up switches in the harness log. The proxy and
 `{podman_port:payment:50051}` worked from the replica container on Podman.
+
+## Milestone 3 (2026-12-16): a coding agent fixes it through prodproxy
+
+Claude Code (headless, Claude Opus 5.5) got only the ticket and prodproxy over MCP (`examples/otel-demo/agent-run.sh`).
+Allowed tools: prodproxy, Read, Grep, Glob, Edit, `git diff`, `git status`. 58 turns, 19 minutes.
+
+What it did on its own:
+1. Collected production signals, started the replica, replayed load ("before"). The first collection had no recorded
+   outage (the demo's Jaeger keeps only ~25,000 traces, about 40 minutes), so it re-collected once a fresh outage was in
+   Jaeger (payment down 02:18:41-02:19:47 UTC, 66 s) and replayed that outage in front of the replica.
+2. Root cause from the replica traces: the pending-payment retry job took all 4 payment-gateway slots for a whole batch,
+   including the 2 s pause between charges; one batch of 10 orders held every slot for 18.7 s while each charge took
+   4-325 ms. New checkouts waited the full 8 s for a slot and went pending without contacting the gateway, feeding the
+   next batch.
+3. Fixed `src/checkout/main.go`: each retried charge takes one slot only for the charge.
+4. Rebuilt the replica and replayed the same outage ("after").
+
+| | p50 | p95 | max |
+|---|---|---|---|
+| replica before | 310 ms | 8034 ms | 8045 ms |
+| replica after | 58 ms | 478 ms | 1102 ms |
+
+Orders pending without ever contacting the gateway: 7 before, 0 after. It also flagged, without changing them: pending orders
+live only in memory (lost on restart), paid pending orders are never published to Kafka, and the `app.payment.*` attribute
+names break the repo's `demo.` prefix rule.
+
+To fix in prodproxy: keep incidents found in production traces in prodproxy's own store, so short trace retention can't lose them.
