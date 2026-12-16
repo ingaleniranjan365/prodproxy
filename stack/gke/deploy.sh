@@ -6,7 +6,7 @@
 set -euo pipefail
 export PATH="$HOME/google-cloud-sdk/bin:$PATH"
 HERE=$(cd "$(dirname "$0")" && pwd)
-export PROJECT=${PROJECT:-ni-slm-lab} REGION=${REGION:-us-central1} ZONE=${ZONE:-us-central1-a} CLUSTER=${CLUSTER:-matchme}
+export PROJECT=${PROJECT:?set PROJECT to your GCP project id} REGION=${REGION:-us-central1} ZONE=${ZONE:-us-central1-a} CLUSTER=${CLUSTER:-matchme}
 export REG=$REGION-docker.pkg.dev/$PROJECT/matchme HUB=$REGION-docker.pkg.dev/$PROJECT/dockerhub
 export TAG_CPU=$(cat "$HERE/.tag.cpu") TAG_GPU=$(cat "$HERE/.tag.gpu" 2>/dev/null || echo none)
 export MY_IP=${MY_IP:-$(curl -s https://api.ipify.org)}

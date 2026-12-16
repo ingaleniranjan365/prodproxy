@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="260" viewBox="0 0 720 260" role="img"><title>Checkout latency in the replica, before and after the agent's fix</title><desc>Same replayed payment outage and load. p95 went from 8034 ms before the fix to 478 ms after; p50 from 310 ms to 58 ms.</desc>
+<style>
+text{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#2C2C2C}
+.t{font-size:15px;font-weight:600}.l{font-size:13px}.v{font-size:13px;font-weight:600}.n{font-size:12px;fill:#5E5E5E}
+</style>
+<rect width="720" height="260" fill="#FFFFFF"/>
+<text class="t" x="20" y="30">Checkout latency in the replica, same replayed outage and load</text>
+<text class="l" x="20" y="78">p95 before</text>
+<rect x="120" y="62" width="520" height="22" rx="3" fill="#D85A30"/>
+<text class="v" x="648" y="78">8,034 ms</text>
+<text class="l" x="20" y="112">p95 after</text>
+<rect x="120" y="96" width="31" height="22" rx="3" fill="#1D9E75"/>
+<text class="v" x="159" y="112">478 ms</text>
+<text class="l" x="20" y="160">p50 before</text>
+<rect x="120" y="144" width="20" height="22" rx="3" fill="#D85A30"/>
+<text class="v" x="148" y="160">310 ms</text>
+<text class="l" x="20" y="194">p50 after</text>
+<rect x="120" y="178" width="4" height="22" rx="2" fill="#1D9E75"/>
+<text class="v" x="132" y="194">58 ms</text>
+<text class="n" x="20" y="236">Orders sent to "payment pending" without ever reaching the gateway: 7 before, 0 after.</text>
+</svg>
