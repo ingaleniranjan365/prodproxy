@@ -57,6 +57,12 @@ uv run prodproxy run --answers examples/otel-demo/checkout.answers.yaml --out .p
 It writes `.prodproxy/checkout/CONTEXT.md`: production's shape, the incidents it found, where the replica's time goes,
 and replica against production.
 
+## Explore the code
+
+**[Open the interactive map →](https://ingaleniranjan365.github.io/prodproxy/map/#architecture)** Every file is a card. Switch between **Files** (how the repository is organised) and **Architecture** (how the running system fits together): the same cards move into place, so you can see which code makes up which part. Tap a card to read what it is for, or play a flow to watch a bug fix travel through the system step by step.
+
+[![prodproxy architecture map: the same file cards grouped into Front door, Questions and consent, Production readers, Memory and report, Replica, Traffic and outages and Replica traces, with arrows for what flows between them](docs/img/architecture-map.png)](https://ingaleniranjan365.github.io/prodproxy/map/#architecture)
+
 ## How it works
 
 ![prodproxy on the Astronomy Shop](docs/img/prodproxy-otel-demo.svg)
