@@ -36,7 +36,7 @@ These are the ideas prodproxy is built on, and where each one lives in the code.
 
 | Idea | What it means here | Where |
 |---|---|---|
-| **Agent harness over MCP** | Works with Claude Code, VS Code, Cursor or any MCP client. It provides 10 tools plus a playbook prompt for the loop. The agent decides what to call next. | [`mcp_server.py`](prodproxy/mcp_server.py) |
+| **Agent harness over MCP** | Works with Claude Code, VS Code, Cursor or any MCP client. It provides 11 tools plus a playbook prompt for the loop, starting with reading a new project and drafting its own config. The agent decides what to call next. | [`mcp_server.py`](prodproxy/mcp_server.py) |
 | **Closed-loop verification** | "Fixed" means the same incident, replayed under the same load, now measures healthy. The agent compares before and after numbers; it doesn't just say it's done. | `compare_with_production` |
 | **Time-shifted incident replay** | An outage found in production traces is replayed through a fault proxy in front of the replica, on the load's clock. It doesn't matter if the outage was last week; prodproxy is not an on-call bot. | [`faultproxy.py`](prodproxy/faultproxy.py), [`jaeger.py`](prodproxy/sources/jaeger.py) |
 | **Production twin** | The service is built from the code being changed and runs next to its real (non-prod) neighbours. It gets production-shaped traffic over HTTP or gRPC. | [`replica.py`](prodproxy/replica.py) |
@@ -71,19 +71,17 @@ Claude Code, with only the ticket and prodproxy:
 
 ## Quick start
 
+No clone needed; [uv](https://docs.astral.sh/uv/) fetches prodproxy from GitHub:
+
 ```bash
-git clone https://github.com/ingaleniranjan365/prodproxy && cd prodproxy && uv sync
-claude mcp add prodproxy -- uv --directory "$PWD" run prodproxy-mcp       # Claude Code
+code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["--from","git+https://github.com/ingaleniranjan365/prodproxy","prodproxy-mcp"]}'   # VS Code
+claude mcp add prodproxy -- uvx --from git+https://github.com/ingaleniranjan365/prodproxy prodproxy-mcp                                                   # Claude Code
 ```
 
-VS Code (`.vscode/mcp.json`); setup for other clients is in [docs/MCP.md](docs/MCP.md):
-
-```json
-{ "servers": { "prodproxy": { "type": "stdio", "command": "uv", "args": ["--directory", "/path/to/prodproxy", "run", "prodproxy-mcp"] } } }
-```
-
-Then give your agent the ticket, for example: *"Checkout hangs after a payment outage. Use prodproxy to reproduce it,
-find the root cause, fix it and replay to prove the fix."*
+Open your project, and give your agent the ticket, for example: *"Checkout hangs after a payment outage. Use prodproxy
+to reproduce it, find the root cause, fix it and replay to prove the fix."* On a new project, prodproxy first reads the
+repository and drafts its own config (`.prodproxy/answers.yaml`), and your agent asks you only what it couldn't find.
+Step by step: [docs/VSCODE.md](docs/VSCODE.md). Other clients: [docs/MCP.md](docs/MCP.md).
 
 prodproxy learns how to reach your signals from an answers file. See
 [`examples/otel-demo/checkout.answers.yaml`](examples/otel-demo/checkout.answers.yaml) for a gRPC service in
@@ -129,10 +127,12 @@ Every read goes through the approval gate and is recorded. Config holds env var 
 
 **Works today:** end to end with Claude Code on the OpenTelemetry demo's checkout (Go, gRPC, containers), and with the CLI on a
 FastAPI + LLM service. Application logs (production through a read-only OpenSearch login, and the replica's own) are new:
-tested against a stand-in OpenSearch, and next up for a full agent run on the demo.
+tested against a stand-in OpenSearch, and next up for a full agent run on the demo. It installs straight from GitHub
+(`uvx`, no clone), and on a new project it drafts its own config from the repository: on the Astronomy Shop the draft for
+checkout matched the hand-written one, apart from what only a person knows.
 
 **Next:**
-- VS Code and IntelliJ agents, and a second, unrelated repository
+- a run in VS Code on a second, unrelated project, then IntelliJ
+- discovery from the observability endpoints too, not only the repository
 - keep incidents in prodproxy's own store, so short trace retention can't lose them
-- discovery first: draft the answers file from the repo and the observability endpoints, and ask only about the gaps
 - record real traffic for replay, alongside the production-shaped traffic it generates now

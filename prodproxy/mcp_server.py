@@ -17,6 +17,7 @@ from pathlib import Path
 
 import anyio
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from . import context, faultproxy
 from .approve import Gate
@@ -28,11 +29,15 @@ from .replica import Replica
 from .store import Store
 
 DEFAULT_ANSWERS = os.getenv("PRODPROXY_ANSWERS", "")
+PROJECT_ANSWERS = ".prodproxy/answers.yaml"  # in the project the IDE opened (the MCP server's working directory)
 DEFAULT_OUT = os.getenv("PRODPROXY_OUT", ".prodproxy/mcp")
 TRACE_PORT = int(os.getenv("PRODPROXY_PORT", "4318"))
 
 PLAYBOOK = """You are fixing a production problem with prodproxy, a production-like sandbox on this machine.
 
+0. No answers file yet (start_task says so)? Call discover_project: it reads this repository and drafts
+   .prodproxy/answers.yaml. Ask the developer its open questions, one at a time, edit the file with their answers
+   (and anything you can work out from the code, such as a load script), then continue.
 1. start_task: record the task (what the customer sees, the objective: reproduce, root-cause, fix) and the answers file.
    The answers file says where production's signals are, how to build and run the service, and how to load it.
 2. collect_production_signals: read production's traffic shape, per-dependency latency and application logs (read-only,
@@ -72,10 +77,10 @@ _sessions: dict[str, Session] = {}
 
 
 def _session(answers_path: str, out_dir: str) -> Session:
-    answers_path = answers_path or DEFAULT_ANSWERS
+    answers_path = answers_path or DEFAULT_ANSWERS or (PROJECT_ANSWERS if Path(PROJECT_ANSWERS).exists() else "")
     if not answers_path:
-        raise ValueError("answers_path is required (or set PRODPROXY_ANSWERS): the YAML that says where production's signals are "
-                         "and how to build, run and load the service. See examples/ in the prodproxy repo.")
+        raise ToolError("No answers file yet. Call discover_project: it reads this repository and drafts .prodproxy/answers.yaml "
+                         "(where production's signals are, how to build, run and load the service), with the questions to ask the developer.")
     out = Path(out_dir or DEFAULT_OUT).resolve()
     key = str(out)
     s = _sessions.get(key)
@@ -100,6 +105,21 @@ def _tail(path: Path, n: int = 2000) -> str:
 
 def _j(x) -> str:
     return json.dumps(x, indent=2, default=str)
+
+
+@mcp.tool()
+async def discover_project(project_dir: str = "", service: str = "") -> str:
+    """Read this repository and draft prodproxy's answers file, so the developer only answers what can't be found.
+
+    Reads files only (nothing from the network): compose files, Dockerfiles, languages, OpenTelemetry in code and config,
+    the observability stack it can see (Jaeger, Prometheus, OpenSearch, a Collector), proto and OpenAPI files.
+    project_dir: the repository (default: the project the IDE opened). service: the compose service to replicate, if known.
+    Writes .prodproxy/answers.yaml (answers.draft.yaml if one exists) and returns what it found and the open questions.
+    Ask the developer those questions, then edit the file before start_task."""
+    def run():
+        from .discover import write_draft
+        return _j(write_draft(Path(project_dir or "."), service))
+    return await anyio.to_thread.run_sync(run)
 
 
 @mcp.tool()
@@ -270,7 +290,7 @@ async def replay_load(label: str = "before", duration_s: int = 60, scale: float 
     def run():
         s = _session(answers_path, out_dir)
         if not s.replica:
-            raise RuntimeError("no replica running: call start_replica first")
+            raise ToolError("no replica running: call start_replica first")
         t0 = time.time_ns()
         res = replay(s.replica, s.answers, s.store, s.out, int(duration_s), float(scale))
         res = {**res, "window_ns": [t0, time.time_ns()]}

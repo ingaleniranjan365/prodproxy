@@ -243,7 +243,9 @@ def replay(rep: Replica, answers: dict, store: Store, out: Path, duration_s: int
 
 def main() -> None:
     ap = argparse.ArgumentParser(prog="prodproxy")
-    ap.add_argument("command", choices=["run", "collect", "context", "traces", "load"])
+    ap.add_argument("command", choices=["run", "collect", "context", "traces", "load", "discover"])
+    ap.add_argument("--project", default=".", help="discover: the repository to read")
+    ap.add_argument("--service", default="", help="discover: the compose service to replicate")
     ap.add_argument("--answers")
     ap.add_argument("--out", default=".prodproxy")
     ap.add_argument("--duration", type=int, default=40, help="seconds of load")
@@ -260,6 +262,13 @@ def main() -> None:
     ap.add_argument("--guard", default="", help="load: pause while this guard file says ok=false (stack/guard.py)")
     a = ap.parse_args()
     out = Path(a.out)
+
+    if a.command == "discover":  # draft .prodproxy/answers.yaml from the repository, and list what only you can answer
+        from .discover import write_draft
+        r = write_draft(Path(a.project), a.service)
+        print(f"wrote {r['answers_file']}\n\nOpen questions:")
+        print("\n".join(f"- {q}" for q in r["questions"]))
+        return
 
     if a.command == "traces":  # the searchable trace store + UI, in the foreground
         answers = load_answers(a.answers) if a.answers else None
