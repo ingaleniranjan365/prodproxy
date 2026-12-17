@@ -157,3 +157,12 @@ assert c.get("/api/logs", params={"level": "error"}).json()[0]["body"] == "faile
 rs = replica_log_summary(db, 0)
 assert rs["by_level"] == {"ERROR": 1, "INFO": 1}, rs
 print("ALL OK")
+
+# 7. incidents a few minutes apart merge into one window; a far one stays separate
+ws = osrc.merge_windows([
+    {"dependency": "pay", "mode": "slow", "start": "2026-12-17T03:37:10+00:00", "end": "2026-12-17T03:38:03+00:00"},
+    {"dependency": "pay", "mode": "slow", "start": "2026-12-17T03:38:37+00:00", "end": "2026-12-17T03:39:03+00:00"},
+    {"dependency": "pay", "mode": "down", "start": "2026-12-17T03:44:22+00:00", "end": "2026-12-17T03:45:07+00:00"},
+    {"dependency": "pay", "mode": "down", "start": "2026-12-17T04:46:53+00:00", "end": "2026-12-17T04:48:01+00:00"}], timedelta(minutes=10))
+assert len(ws) == 2 and ws[0]["mode"] == "down" and ws[0]["end"].startswith("2026-12-17T03:45:07") and len(ws[0]["parts"]) == 3, ws
+print("ALL OK (merge)")
