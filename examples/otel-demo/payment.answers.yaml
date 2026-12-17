@@ -1,0 +1,68 @@
+# prodproxy against the OpenTelemetry demo (Astronomy Shop): replicate the payment service (Node.js, gRPC).
+# Run from the prodproxy repo. Assumes the demo is cloned next to it (../opentelemetry-demo) and runs under Podman
+# (network "opentelemetry-demo"), with the UI on :8080.
+
+service:
+  name: payment
+  repo: ../opentelemetry-demo/src/payment
+  start: "Node.js gRPC service; the replica runs it as a container on the demo's network (see replica.start)"
+  health: "TCP on :50051"
+  dependencies:
+    - "flagd (feature flags) only; checkout calls it for every order (PaymentService/Charge)"
+
+# Production's traffic shape comes from Jaeger traces of Charge.
+production_traces:
+  mode: jaeger
+  base_url: http://localhost:8080/jaeger/ui
+  service: payment
+  operation: oteldemo.PaymentService/Charge
+  lookback: 1h
+  limit: 200
+  incident_lookback: 6h
+
+logs:
+  mode: opensearch
+  base_url: "https://{podman_port:opensearch:9200}"
+  index: "otel-logs-*"
+  service: payment
+  user: prodproxy
+  password_env: PRODPROXY_LOGS_PASSWORD
+  insecure_tls: true
+  lookback_hours: 6
+
+metrics:
+  mode: prometheus
+  base_url: http://localhost:9090
+  queries:
+    - 'sum(rate(traces_span_metrics_calls_total{service_name="payment"}[5m])) by (span_name)'
+    - 'histogram_quantile(0.95, sum(rate(traces_span_metrics_duration_milliseconds_bucket{service_name="payment"}[5m])) by (le, span_name))'
+
+approval:
+  policy: read-only
+
+replica:
+  cwd: ../opentelemetry-demo
+  # built from the source in this repo, so a fix to src/payment is what the replica runs
+  build: "podman build -t localhost/prodproxy/payment-replica:dev -f src/payment/Dockerfile ."
+  cleanup: "podman rm -f payment-replica"
+  start: >-
+    podman run --rm --name payment-replica --network opentelemetry-demo -p {port}:50051
+    -e PAYMENT_PORT=50051 -e FLAGD_HOST=flagd -e FLAGD_PORT=8013 -e FLAGD_OFREP_PORT=8016
+    -e OTEL_SERVICE_NAME=payment-replica -e OTEL_METRICS_EXPORTER=none -e OTEL_LOGS_EXPORTER=otlp
+    -e OTEL_EXPORTER_OTLP_ENDPOINT=http://host.containers.internal:4318 -e OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+    -e OTEL_RESOURCE_ATTRIBUTES=service.namespace=prodproxy
+    localhost/prodproxy/payment-replica:dev
+  port: 50061
+  health: tcp
+  health_timeout_s: 120
+  tracing:
+    agent: sdk          # payment starts with the OpenTelemetry Node auto-instrumentation; prodproxy only points it at its store
+    bind: 0.0.0.0
+
+load:
+  script: "uv run --with grpcio --with grpcio-tools python $PRODPROXY_ROOT/examples/otel-demo/payment_load.py"
+  env:
+    PROTO: pb/demo.proto
+    PEOPLE: src/load-generator/people.json
+  scale: 1.0
+  concurrency: 8

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Unattended overnight batch: brings the shop back up, gives prodproxy a fresh read-only logs login, then runs
-#   1. the symptoms-only ticket (no service named), 3 trials per arm
-#   2. the named ticket, 2 more trials per arm (adds to the first run's two)
-# Results stay local under .prodproxy/experiments/; nothing is pushed.
+# Unattended batch: brings the shop back up, gives prodproxy a fresh read-only logs login, then runs, with the
+# symptoms-only ticket (no service named) and all three arms (plain, prodproxy, ladder), 2 trials per arm:
+#   1. payment-redos   the regex-backtracking bug (cause in data only production has)
+#   2. checkout-retry  the payment-pending snowball (cause visible in checkout's code)
+# BATCHES="payment-redos:symptoms:2 ..." overrides the list. Results stay local under .prodproxy/experiments/.
 #
 #   bash examples/otel-demo/experiment/overnight.sh            # returns after a 60 s check; the rest runs in the background
 #   tail -f ~/portfolio/prodproxy/.prodproxy/experiments/overnight.log
@@ -58,13 +59,15 @@ case "$out" in *"search -> 200"*"delete -> 403"*) ;; *) log "logs login failed";
 log "letting traffic build up for 10 minutes (the replay copies production's recent traffic shape)"
 sleep 600
 
-batch() {  # $1 ticket, $2 trials
-  local run="$PP/.prodproxy/experiments/$(date +%Y%m%d-%H%M)-$1"
+batch() {  # $1 bug, $2 ticket, $3 trials per arm
+  local run="$PP/.prodproxy/experiments/$(date +%Y%m%d-%H%M)-$1-$2"
   mkdir -p "$run" && ln -sfn "$run" "$PP/.prodproxy/experiments/latest"
-  log "batch: ticket=$1 trials=$2 -> $run"
-  RUN="$run" TICKET="$1" TRIALS="$2" bash "$PP/examples/otel-demo/experiment/run.sh" --foreground > "$run/run.log" 2>&1
+  log "batch: bug=$1 ticket=$2 trials=$3 -> $run"
+  RUN="$run" BUG="$1" TICKET="$2" TRIALS="$3" bash "$PP/examples/otel-demo/experiment/run.sh" --foreground > "$run/run.log" 2>&1
   log "batch done: $(grep -c graded "$run/run.log") graded. $(tail -1 "$run/run.log")"
 }
-batch symptoms 3
-batch named 2
+for b in ${BATCHES:-payment-redos:symptoms:2 checkout-retry:symptoms:2}; do
+  IFS=: read -r bug ticket trials <<< "$b"
+  batch "$bug" "$ticket" "$trials"
+done
 log "all done"
