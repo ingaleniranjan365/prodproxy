@@ -110,7 +110,8 @@ def spikes(baseline: list[dict], during: list[dict], after: list[dict], baseline
         cnt = len(g.get(key, []))
         share, base = cnt / n, len(b.get(key, [])) / nb
         rare_new_problem = key[0] in ("ERROR", "FATAL", "WARN") and base == 0 and cnt >= 1
-        return rare_new_problem or (cnt >= 3 and share >= 2 * base + 0.02)
+        new_line = base == 0 and cnt >= 3   # a line the service never wrote before, now written again and again
+        return rare_new_problem or new_line or (cnt >= 3 and share >= 2 * base + 0.02)
     out = []
     for key in set(d) | set(a):
         up_during, up_after = grew(key, d, nd), grew(key, a, na)
