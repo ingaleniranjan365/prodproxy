@@ -9,40 +9,55 @@ Your IDE starts it; you don't run it by hand.
 
 ## Set up
 
-Requirements: [uv](https://docs.astral.sh/uv/), a clone of prodproxy, and an answers file for your service
-(for example `examples/otel-demo/checkout.answers.yaml`).
+Requirements: [uv](https://docs.astral.sh/uv/). No clone: `uvx` fetches prodproxy from GitHub the first time and caches it.
+The server starts in the project your IDE opened, so prodproxy's files go in that project's `.prodproxy/` folder. If the
+project has no answers file yet, the agent calls `discover_project`, which drafts one from the repository and lists the
+questions to ask you. Trying it on your own project: [VSCODE.md](VSCODE.md).
 
 ### VS Code
 
-Add `.vscode/mcp.json` to the repo you work in (or to your user settings):
+One command (adds it to your VS Code profile, for every project):
+
+```bash
+code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["--from","git+https://github.com/ingaleniranjan365/prodproxy","prodproxy-mcp"]}'
+```
+
+Or per project, in `.vscode/mcp.json`:
 
 ```json
 {
   "servers": {
     "prodproxy": {
       "type": "stdio",
-      "command": "uv",
-      "args": ["--directory", "/absolute/path/to/prodproxy", "run", "prodproxy-mcp"]
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/ingaleniranjan365/prodproxy", "prodproxy-mcp"],
+      "envFile": "${workspaceFolder}/.prodproxy/.env"
     }
   }
 }
 ```
 
-Then open Copilot Chat in agent mode; the prodproxy tools show up in the tools list.
+`envFile` is where read-only passwords go (for example `PRODPROXY_LOGS_PASSWORD=...`): VS Code started from the Dock
+doesn't see your shell's variables, and `.prodproxy/.gitignore` keeps the file out of git. Then open Copilot Chat in
+agent mode; the prodproxy tools show up in the tools list.
 
 ### Claude Code
 
 ```bash
-claude mcp add prodproxy -- uv --directory /absolute/path/to/prodproxy run prodproxy-mcp
+claude mcp add prodproxy -- uvx --from git+https://github.com/ingaleniranjan365/prodproxy prodproxy-mcp
 ```
 
-Optional environment variables: `PRODPROXY_ANSWERS` (default answers file), `PRODPROXY_OUT` (default `.prodproxy/mcp`),
-`PRODPROXY_PORT` (trace store port, default 4318). Relative paths are relative to the prodproxy directory.
+To pick up a newer prodproxy, add `--refresh` after `uvx` once. Working on prodproxy itself? Use a clone instead:
+`uv --directory /path/to/prodproxy run prodproxy-mcp` (relative paths are then relative to the clone, as in the demo).
+
+Optional environment variables: `PRODPROXY_ANSWERS` (answers file; default `.prodproxy/answers.yaml` in the project),
+`PRODPROXY_OUT` (default `.prodproxy/mcp`), `PRODPROXY_PORT` (trace store port, default 4318).
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
+| `discover_project` | Reads the repository (compose files, Dockerfiles, languages, OpenTelemetry, the observability stack, proto and OpenAPI files) and drafts `.prodproxy/answers.yaml`, with the questions only you can answer. Never reads the network or copies secrets |
 | `start_task` | Records the task (what users see, the objective) and the answers file; the task goes at the top of CONTEXT.md |
 | `collect_production_signals` | Reads production's traffic shape and per-dependency latency (Jaeger), application logs (OpenSearch), metrics and DB shape. Read-only; every read is recorded. Logs come back as templates: errors first, and the lines that spiked around each recorded incident |
 | `production_logs` | Follow-up search of production's logs by text, level and time window, through the read-only login (proven before each search). Returns masked templates, counts and trace ids |
