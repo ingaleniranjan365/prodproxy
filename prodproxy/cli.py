@@ -170,8 +170,8 @@ def leads(store: Store) -> list[str]:
     for w in app.get("around_incidents", []):
         for t in w.get("spiking_templates", [])[:3]:
             if t.get("still_elevated_after"):
-                out.append(f"Log line still elevated after the incident ended ({w['incident']}): [{t['level']}] {t['template']} "
-                           f"({t['per_min']['before']}/min before, {t['per_min']['after']}/min after). The service may not be recovering on its own.")
+                out.append(f"Log line still over-represented after the incident ended ({w['incident']}): [{t['level']}] {t['template']} "
+                           f"({t['share_pct']['before']}% of lines before, {t['share_pct']['after']}% after). The service may not be recovering on its own.")
     for t in (app.get("errors_and_warnings") or {}).get("templates", [])[:2]:
         out.append(f"Most frequent {t['level'].lower()} in production logs: {t['template']} ({t['count']}x)")
     if not t.get("tracing_found"):

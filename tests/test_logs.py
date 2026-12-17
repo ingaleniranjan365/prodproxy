@@ -101,6 +101,13 @@ pending = [t for t in spk if "payment pending" in t["template"]][0]
 assert pending["still_elevated_after"] and pending["numbers"]["n1"]["max"] >= 8000, pending
 err = [t for t in spk if t["level"] == "ERROR"][0]
 assert not err["still_elevated_after"] and err["per_min"]["during"] > 0
+assert not [t for t in spk if t["template"] == "placing order"], "a line that only moves with traffic is not a spike"
+# traffic rising 30x with every line in the same proportion: no spikes at all (what the real shop showed)
+mk = lambda n, body: [{"ts": 0, "level": "INFO", "body": body, "trace_id": None}] * n
+assert lt.spikes(mk(5, "placing order") + mk(5, "Payment charged: transaction 1 in 59 ms"),
+                 mk(150, "placing order") + mk(150, "Payment charged: transaction 1 in 900 ms"),
+                 mk(40, "placing order") + mk(40, "Payment charged: transaction 1 in 70 ms"), 600, 60, 600) == []
+assert lt.spikes([], mk(3, "x"), [], 600, 60, 600) == [], "no baseline, no claim"
 assert all("9f1c2a4e" not in json.dumps(t) for t in s["templates"]), "ids must be masked"
 print("summary ok:", json.dumps(spk[:2], indent=1)[:600])
 
@@ -124,9 +131,9 @@ answers = {"service": {"name": "checkout", "repo": str(d)}, "logs": {**CFG, "loo
 collect(answers, store, Gate(store, "read-only"))
 app = store.latest("logs")["app_logs"]
 assert app["around_incidents"] and not app.get("refused"), app
-assert any("still elevated after the incident" in x for x in leads(store)), leads(store)
+assert any("still over-represented after the incident" in x for x in leads(store)), leads(store)
 md = context.write(store, answers, d / "CONTEXT.md").read_text()
-assert "## Application logs in production" in md and "still elevated after the incident ended" in md and "PP_PASS" not in md
+assert "## Application logs in production" in md and "still over-represented after the incident ended" in md and "PP_PASS" not in md
 assert "pp-pass" not in (d / "c.db").read_bytes().decode(errors="ignore"), "secrets must never be stored"
 store2 = Store(d / "c2.db")
 collect({**answers, "logs": {**answers["logs"], "_transport": fake(security=False)}}, store2, Gate(store2, "read-only"))

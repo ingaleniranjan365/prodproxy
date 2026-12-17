@@ -90,28 +90,43 @@ def summarise(records: list[dict], top: int = 20, trace_samples: int = 3) -> dic
 
 def spikes(baseline: list[dict], during: list[dict], after: list[dict], baseline_s: float, during_s: float, after_s: float,
            top: int = 12) -> list[dict]:
-    """Templates whose rate during an incident, or after it ended, is well above the baseline before it.
+    """Templates whose share of the service's log lines grew during an incident, or stayed grown after it ended.
 
-    The 'after' rate is the interesting one for bugs that outlive their trigger: a template still elevated after the
-    dependency recovered points at the service's own behaviour, not the outage."""
-    def rates(recs, secs):
+    Shares, not rates: when traffic rises, every routine line rises with it, and that says nothing. A line that goes
+    from 2% of the logs to 30% does. The 'after' window is the interesting one for bugs that outlive their trigger: a
+    line still over-represented after the dependency recovered points at the service's own behaviour, not the outage.
+    New errors and warnings count even when rare."""
+    def group(recs):
         c: dict[tuple, list] = defaultdict(list)
         for r in recs:
             c[(level(r.get("level")), template(r.get("body", ""))[0])].append(r)
-        return {k: (len(v), len(v) / max(secs, 1) * 60, v) for k, v in c.items()}
-    b, d, a = rates(baseline, baseline_s), rates(during, during_s), rates(after, after_s)
+        return c
+    if not baseline:  # nothing to compare with: no claim about what changed
+        return []
+    b, d, a = group(baseline), group(during), group(after)
+    nb, nd, na = len(baseline), max(len(during), 1), max(len(after), 1)
+
+    def grew(key, g, n):
+        cnt = len(g.get(key, []))
+        share, base = cnt / n, len(b.get(key, [])) / nb
+        rare_new_problem = key[0] in ("ERROR", "FATAL", "WARN") and base == 0 and cnt >= 1
+        return rare_new_problem or (cnt >= 3 and share >= 2 * base + 0.02)
     out = []
     for key in set(d) | set(a):
-        base = b.get(key, (0, 0.0, []))[1]
-        dur, aft = d.get(key, (0, 0.0, [])), a.get(key, (0, 0.0, []))
-        if max(dur[1], aft[1]) >= 3 * base + 0.5:
-            sample = (dur[2] or aft[2])
-            tids = [r["trace_id"] for r in sample if r.get("trace_id")][:3]
-            nums = [template(r.get("body", ""))[1] for r in sample]
-            slot = {f"n{i + 1}": {"p50": _pct([n[i] for n in nums if len(n) > i], .5), "max": _pct([n[i] for n in nums if len(n) > i], 1.0)}
-                    for i in range(min(4, max((len(n) for n in nums), default=0)))} or None
-            out.append({"level": key[0], "template": key[1], "per_min": {"before": round(base, 2), "during": round(dur[1], 2), "after": round(aft[1], 2)},
-                        "count": {"during": dur[0], "after": aft[0]}, "numbers": slot, "trace_ids": tids,
-                        "still_elevated_after": aft[1] >= 3 * base + 0.5})
+        up_during, up_after = grew(key, d, nd), grew(key, a, na)
+        if not (up_during or up_after):
+            continue
+        sample = d.get(key) or a.get(key)
+        tids = [r["trace_id"] for r in sample if r.get("trace_id")][:3]
+        nums = [template(r.get("body", ""))[1] for r in sample]
+        slot = {f"n{i + 1}": {"p50": _pct([n[i] for n in nums if len(n) > i], .5), "max": _pct([n[i] for n in nums if len(n) > i], 1.0)}
+                for i in range(min(4, max((len(n) for n in nums), default=0)))} or None
+        cb, cd, ca = len(b.get(key, [])), len(d.get(key, [])), len(a.get(key, []))
+        out.append({"level": key[0], "template": key[1],
+                    "share_pct": {"before": round(100 * cb / nb, 1), "during": round(100 * cd / nd, 1), "after": round(100 * ca / na, 1)},
+                    "per_min": {"before": round(cb / max(baseline_s, 1) * 60, 2), "during": round(cd / max(during_s, 1) * 60, 2),
+                                "after": round(ca / max(after_s, 1) * 60, 2)},
+                    "count": {"during": cd, "after": ca}, "numbers": slot, "trace_ids": tids, "still_elevated_after": up_after})
     rank = {"FATAL": 0, "ERROR": 1, "WARN": 2}
-    return sorted(out, key=lambda x: (not x["still_elevated_after"], rank.get(x["level"], 3), -max(x["per_min"]["during"], x["per_min"]["after"])))[:top]
+    return sorted(out, key=lambda x: (not x["still_elevated_after"], rank.get(x["level"], 3),
+                                      -max(x["share_pct"]["during"], x["share_pct"]["after"])))[:top]
