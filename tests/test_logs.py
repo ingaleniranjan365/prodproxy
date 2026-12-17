@@ -108,6 +108,11 @@ assert lt.spikes(mk(5, "placing order") + mk(5, "Payment charged: transaction 1 
                  mk(150, "placing order") + mk(150, "Payment charged: transaction 1 in 900 ms"),
                  mk(40, "placing order") + mk(40, "Payment charged: transaction 1 in 70 ms"), 600, 60, 600) == []
 assert lt.spikes([], mk(3, "x"), [], 600, 60, 600) == [], "no baseline, no claim"
+# what the real shop showed after an outage: 3 'payment pending' lines in 239, none before -> still there after
+after = mk(236, "placing order") + mk(3, "Payment gateway busy after 2689 ms: order 1 accepted with payment pending")
+sp = lt.spikes(mk(368, "placing order"), mk(24, "placing order") + mk(12, "Payment gateway busy after 8001 ms: order 1 accepted with payment pending"),
+               after, 600, 78, 600)
+assert sp and sp[0]["still_elevated_after"] and "payment pending" in sp[0]["template"], sp
 assert all("9f1c2a4e" not in json.dumps(t) for t in s["templates"]), "ids must be masked"
 print("summary ok:", json.dumps(spk[:2], indent=1)[:600])
 
