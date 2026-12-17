@@ -126,8 +126,9 @@ Every read goes through the approval gate and is recorded. Config holds env var 
 ## Status and roadmap
 
 **Works today:** end to end with Claude Code on the OpenTelemetry demo's checkout (Go, gRPC, containers), and with the CLI on a
-FastAPI + LLM service. Application logs (production through a read-only OpenSearch login, and the replica's own) are new:
-tested against a stand-in OpenSearch, and next up for a full agent run on the demo. It installs straight from GitHub
+FastAPI + LLM service. Application logs work on the real shop: prodproxy reads them through a read-only OpenSearch
+login it proves can't write, and around a real payment outage it picks out checkout's "payment pending" line (0% of
+lines before, a third during, still there after payment recovered). Next up: a full agent run with logs. It installs straight from GitHub
 (`uvx`, no clone), and on a new project it drafts its own config from the repository: on the Astronomy Shop the draft for
 checkout matched the hand-written one, apart from what only a person knows.
 
