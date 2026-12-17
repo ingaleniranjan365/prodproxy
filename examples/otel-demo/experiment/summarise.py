@@ -28,7 +28,10 @@ def main() -> None:
     run = Path(sys.argv[1])
     rows = []
     for t in sorted(p for p in run.iterdir() if p.is_dir()):
-        g = json.loads((t / "grade.json").read_text()) if (t / "grade.json").exists() else {}
+        try:
+            g = json.loads((t / "grade.json").read_text())
+        except (OSError, json.JSONDecodeError):
+            g = {}  # not graded (yet): the run stopped during or before grading
         rec = g.get("after_outage", {})
         diff = (t / "fix.diff").read_text() if (t / "fix.diff").exists() else ""
         rows.append({"trial": t.name, "arm": t.name.rsplit("-", 1)[0], **session(t / "session.jsonl"),
