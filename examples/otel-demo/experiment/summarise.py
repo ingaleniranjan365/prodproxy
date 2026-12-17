@@ -29,7 +29,7 @@ def main() -> None:
     rows = []
     for t in sorted(p for p in run.iterdir() if p.is_dir()):
         g = json.loads((t / "grade.json").read_text()) if (t / "grade.json").exists() else {}
-        rec = g.get("recovery", {})
+        rec = g.get("after_outage", {})
         diff = (t / "fix.diff").read_text() if (t / "fix.diff").exists() else ""
         rows.append({"trial": t.name, "arm": t.name.rsplit("-", 1)[0], **session(t / "session.jsonl"),
                      "built": g.get("built"), "pending_after": rec.get("pending_share"), "slow_after": rec.get("slow_share_over_5s"),
@@ -45,8 +45,8 @@ def main() -> None:
         ok = [r for r in rs if r["built"]]
         mean = lambda k, rr: round(statistics.mean(v for v in (r[k] for r in rr) if v is not None), 3) if any(r[k] is not None for r in rr) else ""
         md.append(f"| {arm} | {len(rs)} | {len(ok)} | {mean('pending_after', ok)} | {mean('slow_after', ok)} | {mean('p95_after_ms', ok)} | {mean('minutes', rs)} | {mean('cost_usd', rs)} |")
-    md += ["", "Recovery = orders started 30 s or more after the replayed 60 s payment outage ended.",
-           "pending_after: share of those orders accepted as payment pending. slow_after: share that took over 5 s."]
+    md += ["", "After = orders started once the replayed 90 s payment outage had ended (peak load, 4x today's quiet traffic).",
+           "pending_after: share of those orders still accepted as payment pending. slow_after: share that took over 5 s."]
     (run / "RESULTS.md").write_text("\n".join(md) + "\n")
     print("\n".join(md))
 

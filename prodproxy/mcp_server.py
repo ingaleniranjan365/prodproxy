@@ -279,20 +279,20 @@ async def stop_replica(answers_path: str = "", out_dir: str = "") -> str:
 
 
 @mcp.tool()
-async def replay_load(label: str = "before", duration_s: int = 60, scale: float = 1.0, answers_path: str = "", out_dir: str = "") -> str:
+async def replay_load(label: str = "before", duration_s: int = 60, scale: float = 0, answers_path: str = "", out_dir: str = "") -> str:
     """Send production-shaped traffic to the running replica for duration_s seconds.
 
     label: name for this run, e.g. "before" and "after" the fix; compare_with_production shows them side by side.
     If the answers file lists replica.faults, the dependency incidents recorded in production (e.g. a payment outage)
     are replayed during this load, on the load's clock, so an incident from last week reproduces now.
-    scale: multiple of production's request rate (1.0 = production's rate).
+    scale: multiple of production's request rate (1.0 = production's rate; 0 = the answers file's load.scale, default 1.0).
     Returns requests, errors, latency percentiles, and where the replica's time went during this run."""
     def run():
         s = _session(answers_path, out_dir)
         if not s.replica:
             raise ToolError("no replica running: call start_replica first")
         t0 = time.time_ns()
-        res = replay(s.replica, s.answers, s.store, s.out, int(duration_s), float(scale))
+        res = replay(s.replica, s.answers, s.store, s.out, int(duration_s), float(scale) if scale else None)
         res = {**res, "window_ns": [t0, time.time_ns()]}
         s.replays[label] = res
         s.store.finding("replica", f"replay:{label}", res)
