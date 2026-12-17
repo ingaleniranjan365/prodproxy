@@ -1,8 +1,8 @@
 """prodproxy as an MCP server, so any coding agent (VS Code, Claude Code, Cursor) can drive it from a task.
 
 The agent's own loop does the thinking and edits the code; prodproxy supplies the production-like sandbox:
-production's shape read from approved, read-only signals, a replica built from the agent's working copy,
-production-shaped load, and the replica's traces.
+production's shape read from approved, read-only signals (traces, application logs, metrics), a replica built from the
+agent's working copy, production-shaped load, and the replica's traces and logs.
 
 Run:  uv --directory <path to prodproxy> run prodproxy-mcp   (stdio)
 """
@@ -21,6 +21,8 @@ from mcp.server.mcpserver import MCPServer
 from . import context, faultproxy
 from .approve import Gate
 from .cli import collect, leads, load_defaults, replay, serve_traces
+from .resolve import resolve
+from .sources import opensearch as ossrc
 from .interview import load_answers
 from .replica import Replica
 from .store import Store
@@ -33,17 +35,21 @@ PLAYBOOK = """You are fixing a production problem with prodproxy, a production-l
 
 1. start_task: record the task (what the customer sees, the objective: reproduce, root-cause, fix) and the answers file.
    The answers file says where production's signals are, how to build and run the service, and how to load it.
-2. collect_production_signals: read production's traffic shape and per-dependency latency (read-only, approved, logged).
+2. collect_production_signals: read production's traffic shape, per-dependency latency and application logs (read-only,
+   approved, logged). Logs come back as templates with counts: which lines spiked during a recorded incident, and which
+   stayed elevated after the dependency recovered. production_logs answers follow-up questions about them.
 3. start_replica: build the service from the working copy and run it next to its real dependencies, with tracing.
 4. replay_load (label "before"): send production-shaped traffic; compare with production. Dependency incidents recorded
    in production (an outage, a slowdown) are replayed in front of the replica during the load when the answers file lists
    replica.faults, so the trigger reproduces without anything happening live. If the symptom still doesn't show,
    check "Downstream incidents in production" in CONTEXT.md and the fault schedule in the harness log.
 5. replica_traces: find where the time goes. Look for gaps (time inside a span with no child doing work: waiting
-   on a lock, pool or queue), background spans that overlap the slow requests, and calls inside loops.
+   on a lock, pool or queue), background spans that overlap the slow requests, and calls inside loops. Each trace comes
+   with the log lines it wrote; replica_logs searches the replica's logs (full lines: it is your replica, not production).
 6. Find the root cause in the code and fix it with your own edit tools. Explain the cause in one or two sentences.
 7. start_replica again (it rebuilds from the edited code), then replay_load with label "after" under the same conditions.
-8. compare_with_production: show before vs after. The fix is proven only when the symptom is gone under the same load.
+8. compare_with_production: show before vs after, latency and log lines. The fix is proven only when the symptom is gone
+   under the same load, in the numbers and in the logs.
 9. read_context: CONTEXT.md is the written record to hand to a reviewer.
 Never change production. prodproxy only reads production signals, and every read is recorded."""
 
@@ -124,17 +130,88 @@ async def start_task(task: str, answers_path: str = "", out_dir: str = "") -> st
 @mcp.tool()
 async def collect_production_signals(answers_path: str = "", out_dir: str = "") -> str:
     """Read production's signals named in the answers file: traffic shape and latency (from logs or Jaeger traces),
-    per-dependency latency, metrics, data shape. Read-only; every read is recorded in CONTEXT.md under Approvals.
-    Returns the traffic shape, per-dependency latency and where to look first."""
+    per-dependency latency, application logs, metrics, data shape. Read-only; every read is recorded in CONTEXT.md under Approvals.
+    Returns the traffic shape, per-dependency latency, what the service logged (templates: errors first, and the lines that
+    spiked around each recorded incident) and where to look first."""
     def run():
         s = _session(answers_path, out_dir)
         collect(s.answers, s.store, s.gate)
         s.store.finding("replica", "leads", leads(s.store))
         _write(s)
         shape = s.store.latest("logs").get("traffic_shape", {})
+        app = s.store.latest("logs").get("app_logs")
         return _j({"traffic_shape": {k: v for k, v in shape.items() if k != "downstream_ms"},
                    "downstream_ms": shape.get("downstream_ms"), "metrics": s.store.latest("metrics").get("highlights"),
+                   "application_logs": app and ({"refused": app["refused"]} if app.get("refused") else
+                                                {k: app.get(k) for k in ("total_lines", "by_level", "errors_and_warnings", "around_incidents", "templates")}),
                    "where_to_look_first": s.store.latest("replica").get("leads")})
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def production_logs(text: str = "", level: str = "", start: str = "", end: str = "", limit: int = 15,
+                          answers_path: str = "", out_dir: str = "") -> str:
+    """Search production's application logs (read-only login, proven before each search; recorded under Approvals).
+
+    text: words the message must contain, e.g. "payment pending". level: ERROR, WARN, INFO.
+    start/end: ISO times (default: the answers file's lookback). Returns matching log templates (ids, numbers, emails
+    masked; numbers summarised per slot), counts, first/last seen, and trace ids to look up."""
+    def run():
+        s = _session(answers_path, out_dir)
+        L = s.answers.get("logs", {})
+        if L.get("mode") != "opensearch":
+            return "no application log source in the answers file (logs.mode: opensearch)"
+        cfg = {**L, "base_url": resolve(L["base_url"])}
+        if not s.gate.ok("logs", f"search {cfg.get('index', 'otel-logs-*')} for {cfg['service']}: text={text!r} level={level!r} {start}..{end}",
+                         cfg["base_url"]):
+            return "not approved"
+        try:
+            return _j(ossrc.drill(cfg, text, level, start, end, limit))
+        except (ossrc.NotReadOnly, ossrc.Unsecured) as e:
+            return f"refused: {e}"
+        except KeyError as e:
+            return f"environment variable {e} is not set (the read-only login's credentials)"
+        except Exception as e:
+            return f"could not read logs: {type(e).__name__}: {str(e)[:300]}"
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def replica_logs(trace_id: str = "", text: str = "", level: str = "", label: str = "", limit: int = 50,
+                       answers_path: str = "", out_dir: str = "") -> str:
+    """The replica's own log lines (full text: this is your replica on this machine, not production).
+
+    trace_id: that request's lines in time order. text/level: filter. label: only lines from that replay
+    (e.g. "before" or "after"). Without trace_id, returns templates with counts first, then the newest lines."""
+    def run():
+        s = _session(answers_path, out_dir)
+        db = s.out / "traces.db"
+        if not db.exists():
+            return "no replica logs yet: start_replica and replay_load first"
+        con = sqlite3.connect(db)
+        sql, args = ["select ts_ns, service, level, body, trace_id, span_id from logs where 1=1"], []
+        win = (s.replays.get(label) or {}).get("window_ns") if label else None
+        if win:
+            sql.append(" and ts_ns >= ? and ts_ns < ?"); args += win
+        if trace_id:
+            sql.append(" and trace_id = ?"); args.append(trace_id)
+        if text:
+            sql.append(" and body like ?"); args.append(f"%{text}%")
+        if level:
+            from . import logtemplates as lt
+            sql.append(" and level = ?"); args.append(lt.level(level))
+        sql.append(" order by ts_ns asc" if trace_id else " order by ts_ns desc")
+        try:
+            rows = con.execute("".join(sql), args).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+        con.close()
+        lines = [{"ts_ns": t, "service": sv, "level": lv, "body": b, "trace_id": tr, "span_id": sp} for t, sv, lv, b, tr, sp in rows]
+        if trace_id:
+            return _j(lines[:limit])
+        from . import logtemplates as lt
+        summ = lt.summarise([{"ts": l["ts_ns"] / 1e9, "level": l["level"], "body": l["body"], "trace_id": l["trace_id"]} for l in lines])
+        return _j({**summ, "newest": lines[:limit]})
     return await anyio.to_thread.run_sync(run)
 
 
@@ -246,9 +323,14 @@ async def replica_traces(limit: int = 5, min_duration_ms: float = 0, name: str =
                 rows.append({"offset_ms": round((st - rs) / 1e6, 1), "dur_ms": round(d, 1), "service": sv, "span": n,
                              "wait_before_first_child_ms": round((first_child[sid] - st) / 1e6, 1) if sid in first_child else None,
                              "error": status == 2, "attrs": dict(list(a.items())[:8])})
+            try:
+                logs = con.execute("select ts_ns, level, body, span_id from logs where trace_id = ? order by ts_ns limit 40", (tid,)).fetchall()
+            except sqlite3.OperationalError:
+                logs = []
             overlapping = con.execute("select name, service, round(dur_ms,1), attrs from spans where parent_id is null and trace_id != ? "
                                       "and start_ns < ? and end_ns > ? order by dur_ms desc limit 5", (tid, re_, rs)).fetchall()
             out.append({"trace_id": tid, "root": f"{svc} {rname}", "dur_ms": round(dur, 1), "spans": rows[:60],
+                        "logs": [{"offset_ms": round((t - rs) / 1e6, 1), "level": lv, "body": b, "span_id": sp} for t, lv, b, sp in logs],
                         "overlapping_root_spans": [{"span": f"{sv} {n}", "dur_ms": d, "attrs": json.loads(at or "{}")} for n, sv, d, at in overlapping]})
         con.close()
         return _j(out)
@@ -258,7 +340,7 @@ async def replica_traces(limit: int = 5, min_duration_ms: float = 0, name: str =
 @mcp.tool()
 async def compare_with_production(answers_path: str = "", out_dir: str = "") -> str:
     """Production vs every labelled replay of the replica (e.g. "before" and "after" the fix):
-    requests, error rate and latency percentiles side by side."""
+    requests, error rate, latency percentiles and log lines (counts by level, top templates) side by side."""
     def run():
         s = _session(answers_path, out_dir)
         shape = s.store.latest("logs").get("traffic_shape", {})
@@ -267,7 +349,11 @@ async def compare_with_production(answers_path: str = "", out_dir: str = "") -> 
                 "rate_rps": shape.get("mean_rps")}
         return _j({"production": prod, **{f"replica:{k}": {"requests": v.get("requests"), "ok": v.get("ok"), "error_rate": v.get("error_rate"),
                                                          "latency_ms": v.get("latency_ms"), "rate_rps": v.get("target_rps"),
-                                                         "errors": v.get("errors")} for k, v in replays.items()}})
+                                                         "errors": v.get("errors"),
+                                                         "logs": v.get("logs") and {"by_level": v["logs"].get("by_level"),
+                                                                                    "top_templates": [{"level": t["level"], "template": t["template"], "count": t["count"]}
+                                                                                                      for t in v["logs"].get("templates", [])[:6]]}}
+                                  for k, v in replays.items()}})
     return await anyio.to_thread.run_sync(run)
 
 

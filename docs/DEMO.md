@@ -16,12 +16,14 @@ git clone -b prodproxy-demo https://github.com/ingaleniranjan365/opentelemetry-d
 ```
 
 The `prodproxy-demo` branch of the shop is "production" for this demo. On top of the upstream commit
-`f9caaaf` it has two commits:
+`f9caaaf` it has three commits:
 
 - **Laptop adjustments:** checkout gets 80 MB, since built from source it needs more than the demo's 20 MB, and the
   collector drops its Docker-socket receiver, which rootless Podman can't serve.
 - **Amazon-style "payment pending" orders in checkout**, with a flaw in the retry job. Finding the flaw is the
   agent's job; `examples/otel-demo/bugs/README.md` in prodproxy describes it if you want the answer first.
+- **OpenSearch with its security plugin on**, so logs need a login, as in a real production setup. The collector and
+  Grafana sign in as admin; prodproxy gets its own read-only login in step 4.
 
 <details><summary>Prefer the upstream shop? Apply the same changes yourself</summary>
 
@@ -31,6 +33,7 @@ git checkout f9caaafac03460fa1b046223bfdd4496c0944774
 git apply ../prodproxy/examples/otel-demo/bugs/payment-pending.patch
 sed -i.bak '/^  checkout:/,/^  [a-z]/{s/memory: 20M/memory: 80M/;s/GOMEMLIMIT=16MiB/GOMEMLIMIT=64MiB/;}' compose.yaml
 sed -i.bak 's/receivers: \[docker_stats, /receivers: [/' src/otel-collector/otelcol-config.yml src/otel-collector/otelcol-config-full.yml
+git fetch https://github.com/ingaleniranjan365/opentelemetry-demo prodproxy-demo && git cherry-pick d0a62a7   # OpenSearch security
 ```
 </details>
 
@@ -62,6 +65,8 @@ Start step 4 within about 30 minutes: the demo's Jaeger keeps only the newest 25
 
 ```bash
 cd ../prodproxy && uv sync
+export PRODPROXY_LOGS_PASSWORD="$(openssl rand -base64 24)"   # prodproxy's own login to the shop's logs; keep this shell
+bash examples/otel-demo/opensearch-readonly.sh                    # creates it, then checks: a search works, a delete is refused
 claude    # once: sign in with /login, then /exit
 bash examples/otel-demo/agent-run.sh            # Claude Code, headless, prodproxy over MCP, logged
 tail -f .prodproxy/agent/agent-run.log
@@ -77,9 +82,13 @@ the same ticket, with the answers file `examples/otel-demo/checkout.answers.yaml
 
 - **Reproduced:** the replica's "before" replay stalls at about 8 s (p95), with production's outage replayed in front of
   payment. The harness log shows the outage switching on and off.
+- **Production logs:** CONTEXT.md lists checkout's log lines around the outage. The "Payment gateway busy after ~8000
+  ms … payment pending" line rose during the outage and stayed high after payment came back, and prodproxy flags that
+  as the service not recovering on its own. The login is shown as read-only verified.
 - **Root cause, from the replica's traces:** the pending-payment retry job holds every payment-gateway slot for its whole
   batch, so new checkouts wait the full 8 s for a slot and go pending without reaching the gateway.
-- **Proven fix:** after the agent's change, the same outage and load give p95 under a second.
+- **Proven fix:** after the agent's change, the same outage and load give p95 under a second, and the replica's
+  "payment pending" lines drop away in the "after" replay.
 
 Our run, for comparison, is in [OTEL_DEMO_CHECKOUT.md](OTEL_DEMO_CHECKOUT.md) (milestone 3): p95 8,034 ms before,
 478 ms after.

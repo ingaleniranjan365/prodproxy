@@ -18,6 +18,7 @@ from .sources import db as dbsrc
 from .sources import jaeger as jsrc
 from .sources import logs as logsrc
 from .sources import metrics as msrc
+from .sources import opensearch as ossrc
 from .sources import traces as tsrc
 from .store import Store
 
@@ -26,7 +27,8 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
     for section, values in a.items():
         if isinstance(values, dict):
             for k, v in values.items():
-                store.answer(section, k, v)
+                if not k.startswith("_"):  # private keys (e.g. a test's fake transport) are not answers
+                    store.answer(section, k, v)
 
     # --- logs (most important) ---
     L = a.get("logs", {})
@@ -69,6 +71,28 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
             store.source("traces", "jaeger-dependencies", {"service": P["service"]},
                          f"{len(all_traces)} traces, {sum(len(v['incidents']) for v in prof.values())} dependency incidents")
 
+    # --- application logs (OpenSearch, through a read-only role proven before any read) ---
+    if L.get("mode") == "opensearch":
+        cfg = {**L, "base_url": resolve(L["base_url"])}
+        what = f"search {cfg.get('index', 'otel-logs-*')} for {cfg['service']}'s logs, read-only role (proven before reading)"
+        if gate.ok("logs", what, cfg["base_url"]):
+            incs = incidents(store.latest("traces").get("dependency_incidents") or {})
+            safe_cfg = {k: cfg.get(k) for k in ("base_url", "index", "service", "user_env", "password_env", "api_key_env")}
+            try:
+                summ = ossrc.summary(cfg, incs)
+                store.finding("logs", "app_logs", summ)
+                store.source("logs", "opensearch", safe_cfg,
+                             f"{summ['total_lines']} lines, {len(incs)} incident windows; read-only verified as {summ['signed_in_as'].get('user')}")
+            except (ossrc.NotReadOnly, ossrc.Unsecured) as e:
+                store.finding("logs", "app_logs", {"refused": str(e)})
+                store.source("logs", "opensearch", safe_cfg, f"refused: {e}")
+            except KeyError as e:  # the answers file names an environment variable that isn't set
+                store.finding("logs", "app_logs", {"refused": f"environment variable {e} is not set (the read-only login's credentials)"})
+                store.source("logs", "opensearch", safe_cfg, f"not read: {e} not set")
+            except Exception as e:  # unreachable, bad index, TLS: record it and carry on with the other signals
+                store.finding("logs", "app_logs", {"refused": f"could not read logs: {type(e).__name__}: {str(e)[:200]}"})
+                store.source("logs", "opensearch", safe_cfg, f"error: {type(e).__name__}")
+
     # --- metrics ---
     M = a.get("metrics", {})
     if M.get("mode") == "scrape" and gate.ok("metrics", "scrape /metrics", M["url"]):
@@ -103,6 +127,28 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
         store.source("traces", "detect", {}, "found" if t["tracing_found"] else "none found")
 
 
+def incidents(profile: dict) -> list[dict]:
+    """Dependency incidents from the Jaeger profile, as [{dependency, mode, start, end}], for log windows."""
+    return [{"dependency": op, "mode": i.get("mode"), "start": i["start"], "end": i["end"]}
+            for op, p in (profile or {}).items() for i in p.get("incidents", [])]
+
+
+def replica_log_summary(db: Path, since_ns: int = 0, until_ns: int | None = None, top: int = 10) -> dict:
+    """What the replica logged in a window (a replay), as counts by level and templates."""
+    import sqlite3
+    from . import logtemplates as lt
+    if not db.exists():
+        return {}
+    con = sqlite3.connect(db)
+    try:
+        rows = con.execute("select ts_ns, level, body, trace_id from logs where ts_ns >= ? and ts_ns < ?",
+                           (since_ns, until_ns or 2**62)).fetchall()
+    except sqlite3.OperationalError:  # a store from before logs were kept
+        rows = []
+    con.close()
+    return lt.summarise([{"ts": t / 1e9, "level": lv, "body": b, "trace_id": tr} for t, lv, b, tr in rows], top=top)
+
+
 def leads(store: Store) -> list[str]:
     shape, m, t, rep = store.latest("logs").get("traffic_shape", {}), store.latest("metrics"), store.latest("traces"), store.latest("replica")
     out = []
@@ -113,6 +159,14 @@ def leads(store: Store) -> list[str]:
         out.append(f"{n} degraded responses in production with reason '{reason}'. Reproduce one in the replica first.")
     if shape.get("error_rate"):
         out.append(f"Error rate {shape['error_rate']}. Pull those requests' logs (generate a link, get it approved).")
+    app = store.latest("logs").get("app_logs") or {}
+    for w in app.get("around_incidents", []):
+        for t in w.get("spiking_templates", [])[:3]:
+            if t.get("still_elevated_after"):
+                out.append(f"Log line still elevated after the incident ended ({w['incident']}): [{t['level']}] {t['template']} "
+                           f"({t['per_min']['before']}/min before, {t['per_min']['after']}/min after). The service may not be recovering on its own.")
+    for t in (app.get("errors_and_warnings") or {}).get("templates", [])[:2]:
+        out.append(f"Most frequent {t['level'].lower()} in production logs: {t['template']} ({t['count']}x)")
     if not t.get("tracing_found"):
         out.append("No tracing: you can see that requests are slow, not why. " + (t.get("recommendation") or ""))
     load = rep.get("load_result", {})
@@ -167,6 +221,8 @@ def replay(rep: Replica, answers: dict, store: Store, out: Path, duration_s: int
     rspec, load = answers["replica"], answers["load"]
     shape = store.latest("logs").get("traffic_shape", {})
     scale = float(load.get("scale", 1.0)) if scale is None else scale
+    import time
+    t0 = time.time_ns()
     faultproxy.begin_all(answers, store, duration_s)  # recorded dependency incidents replay on the load's clock
     if load.get("script"):
         res = run_script_load(rep.port, load, shape, scale, duration_s, rspec["cwd"])
@@ -176,9 +232,12 @@ def replay(rep: Replica, answers: dict, store: Store, out: Path, duration_s: int
     store.finding("replica", "port", rep.port)
     store.finding("replica", "load_result", res)
     if rspec.get("tracing"):
-        import time
         time.sleep(2.5)  # let the agent flush its last batch
         store.finding("traces", "summary", trace_summary(out / "traces.db"))
+        logs = replica_log_summary(out / "traces.db", t0)
+        if logs.get("lines"):
+            res["logs"] = logs
+            store.finding("replica", "load_result", res)
     return res
 
 

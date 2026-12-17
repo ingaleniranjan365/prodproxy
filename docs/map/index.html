@@ -54,6 +54,7 @@ h1{font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0 0 10px;font-weight:7
   <button class="flow" data-flow="agent" aria-pressed="false">Play: an agent fixes a bug</button>
   <button class="flow" data-flow="cli" aria-pressed="false">Play: prodproxy run</button>
   <button class="flow" data-flow="incident" aria-pressed="false">Play: replaying an outage</button>
+  <button class="flow" data-flow="logs" aria-pressed="false">Play: reading logs</button>
   <input id="q" type="search" placeholder="Find a file or function" aria-label="Find a file or function">
  </div>
  <div class="player" id="player">
@@ -164,12 +165,12 @@ const N=[
   what:'The command a person types. It runs every step in order: ask or load the answers, read production with approval, start the replica, replay load, and write CONTEXT.md.',
   when:'Used directly from a terminal, and reused by the MCP server, which calls its collect and replay functions.',
   fns:['main','collect','replay','serve_traces','leads','trace_summary','load_defaults'],
-  uses:['interview','approve','store','replica','resolve','logs','metrics','db','traces','jaeger','tracestore','context']},
+  uses:['interview','approve','store','replica','resolve','logs','opensearch','metrics','db','traces','jaeger','tracestore','context']},
  {id:'mcp',lane:'entry',t:'MCP server',p:'prodproxy/mcp_server.py',n:'the same steps as tools a coding agent can call',
-  what:'Turns prodproxy into tools for Claude Code, VS Code or Cursor: start_task, collect_production_signals, start_replica, replay_load, replica_traces, compare_with_production, read_context. It also ships a playbook prompt for the loop from ticket to proven fix.',
+  what:'Turns prodproxy into tools for Claude Code, VS Code or Cursor: start_task, collect_production_signals, production_logs, start_replica, replay_load, replica_traces, replica_logs, compare_with_production, read_context. It also ships a playbook prompt for the loop from ticket to proven fix.',
   when:'Started by the IDE over stdio (uv run prodproxy-mcp). It keeps one replica alive across tool calls, so the agent can edit code, rebuild and replay again.',
-  fns:['start_task','collect_production_signals','start_replica','replay_load','replica_traces','compare_with_production','read_context'],
-  uses:['cli','approve','interview','replica','store','context','faultproxy']},
+  fns:['start_task','collect_production_signals','production_logs','start_replica','replay_load','replica_traces','replica_logs','compare_with_production','read_context'],
+  uses:['cli','approve','interview','replica','store','context','faultproxy','opensearch']},
  {id:'agentrun',lane:'demo',t:'Agent runner',p:'examples/otel-demo/agent-run.sh',n:'hands a ticket to Claude Code with prodproxy attached',
   what:'Starts Claude Code headless with the prodproxy MCP server and only the ticket text. It limits the agent to prodproxy, reading and editing the shop’s code, and logs the whole session.',
   when:'Used for the demo run where Claude Code reproduced, fixed and proved the payment bug on its own.',
@@ -184,7 +185,7 @@ const N=[
   what:'Keeps findings, sources, approvals and harness events in one SQLite file, so later steps and later runs build on earlier ones.',
   when:'Written by almost every step; read when CONTEXT.md is written.',fns:['Store.finding','Store.latest','Store.run','Store.approval'],uses:[]},
  {id:'context',lane:'core',t:'The report',p:'prodproxy/context.py',n:'CONTEXT.md, for a person and for an agent',
-  what:'Writes CONTEXT.md: the task, production’s traffic shape, incidents found in production, where the replica’s time goes, replica against production, each replay, the harness log and the approvals.',
+  what:'Writes CONTEXT.md: the task, production’s traffic shape, incidents found in production, what the service logged around them, where the replica’s time goes, replica against production, each replay with its log lines, the harness log and the approvals.',
   when:'At the end of a run, and after every MCP step.',fns:['write','task_text'],uses:['store','jaeger']},
  {id:'resolve',lane:'core',t:'Placeholders',p:'prodproxy/resolve.py',n:'finds ports that change on every restart',
   what:'Turns {podman_port:cart:7070} in the answers file into the real host port, so the config survives container restarts.',
@@ -192,6 +193,12 @@ const N=[
  {id:'logs',lane:'read',t:'Logs',p:'prodproxy/sources/logs.py',n:'request logs and OpenObserve links',
   what:'Reads request logs to learn the shape of traffic: rate, latency, payload sizes, status codes. For OpenObserve it can learn the link pattern from a few examples and generate its own links for approval.',
   when:'When the answers file points at logs.',fns:['traffic_shape','read_jsonl','learn_openobserve','openobserve_link'],uses:[]},
+ {id:'opensearch',lane:'read',t:'Application logs',p:'prodproxy/sources/opensearch.py',n:'a read-only login, proven before every read',
+  what:'Reads the service’s logs from OpenSearch as a user whose role can only read the log indexes. Before reading, it proves the login can’t write: a delete aimed at a document that doesn’t exist must be refused. Then it returns counts and templates: errors and warnings, and which lines spiked during each recorded incident or stayed high after it.',
+  when:'When the answers file has logs with mode opensearch; also behind the production_logs tool for follow-up questions.',fns:['summary','drill','prove_read_only','whoami','search'],uses:['logtemplates']},
+ {id:'logtemplates',lane:'read',t:'Log templates',p:'prodproxy/logtemplates.py',n:'masks ids, counts lines, finds what spiked',
+  what:'Turns log lines into templates: ids, emails, addresses and numbers are masked, and each number slot is summarised (p50, max). Ranks errors first, and compares rates before, during and after an incident.',
+  when:'For production logs, and for the replica’s own logs after every replay.',fns:['template','summarise','spikes','level'],uses:[]},
  {id:'metrics',lane:'read',t:'Metrics',p:'prodproxy/sources/metrics.py',n:'Prometheus queries or a /metrics scrape',
   what:'Runs PromQL against Prometheus, or scrapes the service’s /metrics page, and summarises histograms into percentiles.',
   when:'When the answers file lists metrics.',fns:['promql','scrape','summarise_histogram'],uses:[]},
@@ -213,9 +220,9 @@ const N=[
  {id:'loadgen',lane:'rep',t:'Load generator',p:'prodproxy/loadgen.py',n:'steady, ramp, spike or production-shaped',
   what:'Sends HTTP traffic with a chosen profile and rate, from the command line or the trace UI’s panel.',
   when:'For load tests outside a full run.',fns:['run','rate_at','run_in_background'],uses:[]},
- {id:'tracestore',lane:'rep',t:'Trace store',p:'prodproxy/tracestore.py',n:'receives the replica’s spans',
-  what:'A small OTLP endpoint and SQLite store for the replica’s traces, with search and a web UI.',
-  when:'Runs during a replay; the replica’s spans land here.',fns:['create_app'],uses:['loadgen','ui']},
+ {id:'tracestore',lane:'rep',t:'Trace store',p:'prodproxy/tracestore.py',n:'receives the replica’s spans and logs',
+  what:'A small OTLP endpoint and SQLite store for the replica’s traces and log lines, each line linked to its trace and span, with search and a web UI.',
+  when:'Runs during a replay; the replica’s spans and logs land here.',fns:['create_app','store_logs','/api/logs'],uses:['loadgen','ui','logtemplates']},
  {id:'ui',lane:'rep',t:'Trace UI',p:'prodproxy/ui.html',n:'search, histograms and waterfalls',
   what:'The page behind prodproxy traces: search by service, operation, duration or errors, p50/p95 with a histogram, and per-trace waterfalls.',
   when:'Open http://127.0.0.1:4318 during or after a run.',fns:[],uses:[]},
@@ -231,9 +238,9 @@ const N=[
  {id:'slm',lane:'demo',t:'Match me answers',p:'examples/slm-lab.answers.yaml',n:'the first service prodproxy ran against',
   what:'Answers for a FastAPI and LLM service: logs file, metrics scrape, SQLite shape and an HTTP replica.',
   when:'prodproxy run --answers examples/slm-lab.answers.yaml',fns:[],uses:['cli']},
- {id:'tests',lane:'side',t:'Tests',p:'tests/test_otel_demo.py',n:'placeholders, health checks, load, Jaeger',
-  what:'Checks the pieces added for gRPC services in containers: placeholders, health modes, build and cleanup, script load and the Jaeger source.',
-  when:'uv run python tests/test_otel_demo.py',fns:[],uses:['resolve','replica','jaeger']},
+ {id:'tests',lane:'side',t:'Tests',p:'tests/',n:'containers, Jaeger, logs',
+  what:'Checks the pieces for gRPC services in containers (placeholders, health modes, script load, the Jaeger source) and the logs: a stand-in OpenSearch with a read-only user, an admin and an unsecured cluster, plus the replica’s log store.',
+  when:'uv run python tests/test_otel_demo.py; uv run python tests/test_logs.py',fns:['test_otel_demo.py','test_logs.py'],uses:['resolve','replica','jaeger','opensearch','tracestore']},
  {id:'docs',lane:'side',t:'Docs',p:'docs/',n:'walkthroughs, MCP setup, results',
   what:'The Astronomy Shop walkthrough with every result, the MCP setup for each IDE, and the diagrams.',
   when:'Start with docs/OTEL_DEMO_CHECKOUT.md.',fns:['OTEL_DEMO_CHECKOUT.md','MCP.md'],uses:[]},
@@ -245,16 +252,16 @@ const ARCH=[
  {id:'agent',ext:1,t:'Coding agent',k:'#8a8f98',d:'Claude Code, VS Code or Cursor. It reads and edits the service’s code, and calls prodproxy’s tools for evidence.'},
  {id:'entry',t:'Front door',k:'#3b6fd8',d:'One pipeline, two ways in: a command for people, MCP tools for agents.',cards:['mcp','cli','agentrun']},
  {id:'consent',t:'Questions and consent',k:'#8a5cf0',d:'What signals exist, how to reach them, and a logged yes before any read.',cards:['interview','answers','approve','resolve','slm']},
- {id:'read',t:'Production readers',k:'#0f9a83',d:'Read-only adapters. Shapes, summaries and incidents come back, never row values.',cards:['jaeger','logs','metrics','db','traces']},
- {id:'prod',ext:1,t:'Production',k:'#8a8f98',d:'Jaeger, Prometheus, request logs, a read-only database login. Only ever read, and the outage may be days old.'},
+ {id:'read',t:'Production readers',k:'#0f9a83',d:'Read-only adapters. Shapes, summaries and incidents come back, never row values.',cards:['jaeger','opensearch','logtemplates','logs','metrics','db','traces']},
+ {id:'prod',ext:1,t:'Production',k:'#8a8f98',d:'Jaeger, OpenSearch logs, Prometheus, a read-only database login. Only ever read, through read-only logins, and the outage may be days old.'},
  {id:'evidence',t:'Memory and report',k:'#64748b',d:'Everything learned, in one SQLite file and one CONTEXT.md the agent reads.',cards:['store','context']},
  {id:'replica',t:'Replica',k:'#3f9a3a',d:'A copy of the service on the laptop, built from the code being changed, next to its real neighbours.',cards:['replica']},
  {id:'traffic',t:'Traffic and outages',k:'#d0467f',d:'Production-shaped load, and production’s recorded outage replayed in front of a dependency.',cards:['loadscript','faultproxy','loadgen']},
- {id:'observe',t:'Replica traces',k:'#a0782c',d:'Receives the replica’s spans, so a replay can be measured and compared with production.',cards:['tracestore','ui']},
+ {id:'observe',t:'Replica traces and logs',k:'#a0782c',d:'Receives the replica’s spans and log lines, so a replay can be measured and compared with production.',cards:['tracestore','ui']},
  {id:'runtime',ext:1,t:'Service under test',k:'#8a8f98',d:'Its source code, Podman or Docker, and its real neighbours (the shop’s cart, payment…). In the demo it carries the planted bug.',cards:['bug']},
  {id:'side',side:1,t:'Around the code',k:'#8a8f98',d:'Tests, docs and the first example stack. Not part of the running system.',cards:['tests','docs','stack']}
 ];
-const AE=[['agent','entry','MCP tool calls'],['entry','consent','may I read?'],['consent','read','approved reads'],['read','prod','read-only queries'],['read','evidence','findings'],['evidence','entry','CONTEXT.md'],['entry','replica','build · start · rebuild'],['traffic','replica','orders + outages'],['replica','observe','spans (OTLP)'],['observe','evidence','replica traces'],['replica','runtime','runs in Podman']];
+const AE=[['agent','entry','MCP tool calls'],['entry','consent','may I read?'],['consent','read','approved reads'],['read','prod','read-only queries'],['read','evidence','findings'],['evidence','entry','CONTEXT.md'],['entry','replica','build · start · rebuild'],['traffic','replica','orders + outages'],['replica','observe','spans + logs (OTLP)'],['observe','evidence','replica traces'],['replica','runtime','runs in Podman']];
 const aById=Object.fromEntries(ARCH.map(a=>[a.id,a]));
 const compOf={};ARCH.forEach(a=>(a.cards||[]).forEach(c=>compOf[c]=a.id));
 const byId=Object.fromEntries(N.map(x=>[x.id,x]));
@@ -286,6 +293,15 @@ const FLOWS={
   ['replica','Replica up','Build, start, health check, retry with fixes.'],
   ['loadscript','Load','Production-shaped traffic, at the production rate scaled to the laptop.'],
   ['context','CONTEXT.md','Everything learned, replica against production, and where to look first.']],
+ logs:[
+  ['answers','Where the logs are','The answers file names the OpenSearch address, the log indexes, the service, and the environment variable holding the read-only password.'],
+  ['approve','A yes first','The read is approved (here, by the agent’s tool call) and logged.'],
+  ['opensearch','Prove it can’t write','A delete aimed at a document that doesn’t exist must be refused. If it isn’t, prodproxy refuses the login.'],
+  ['jaeger','Find the incident windows','The outage found in production traces sets the windows: before, during and after.'],
+  ['logtemplates','Lines become templates','Ids and numbers are masked. The “payment pending” line rose during the outage and stayed high after payment came back.'],
+  ['context','Into CONTEXT.md','Errors first, then the lines that spiked, with trace ids to look up. A lead says the service isn’t recovering on its own.'],
+  ['tracestore','The replica’s own logs','During each replay the replica’s lines land next to its spans, so a slow trace comes with what it wrote.'],
+  ['mcp','Proof in the logs too','compare_with_production shows each replay’s log lines: the “payment pending” line before the fix, and after it.']],
  incident:[
   ['jaeger','Find the incident','dependency_profile buckets each downstream call into 30 s windows and finds where it failed or slowed.'],
   ['store','Keep it','The incident profile is stored with the run’s findings.'],

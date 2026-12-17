@@ -36,13 +36,14 @@ These are the ideas prodproxy is built on, and where each one lives in the code.
 
 | Idea | What it means here | Where |
 |---|---|---|
-| **Agent harness over MCP** | Works with Claude Code, VS Code, Cursor or any MCP client. It provides 8 tools plus a playbook prompt for the loop. The agent decides what to call next. | [`mcp_server.py`](prodproxy/mcp_server.py) |
+| **Agent harness over MCP** | Works with Claude Code, VS Code, Cursor or any MCP client. It provides 10 tools plus a playbook prompt for the loop. The agent decides what to call next. | [`mcp_server.py`](prodproxy/mcp_server.py) |
 | **Closed-loop verification** | "Fixed" means the same incident, replayed under the same load, now measures healthy. The agent compares before and after numbers; it doesn't just say it's done. | `compare_with_production` |
 | **Time-shifted incident replay** | An outage found in production traces is replayed through a fault proxy in front of the replica, on the load's clock. It doesn't matter if the outage was last week; prodproxy is not an on-call bot. | [`faultproxy.py`](prodproxy/faultproxy.py), [`jaeger.py`](prodproxy/sources/jaeger.py) |
 | **Production twin** | The service is built from the code being changed and runs next to its real (non-prod) neighbours. It gets production-shaped traffic over HTTP or gRPC. | [`replica.py`](prodproxy/replica.py) |
 | **Context engineering** | The agent gets one compact `CONTEXT.md`, not raw telemetry. It holds the traffic shape, incidents, where time goes, and replica against production. | [`context.py`](prodproxy/context.py) |
-| **Telemetry as the agent's senses** | The replica's OpenTelemetry spans land in prodproxy's own trace store, so the agent can ask for the slowest traces and see where the time went. | [`tracestore.py`](prodproxy/tracestore.py) |
-| **Guardrails and consent** | Every production read goes through an approval gate and is logged. Database access is proven read-only before use. Secrets are never stored. The agent gets a tool allowlist. | [`approve.py`](prodproxy/approve.py), [`db.py`](prodproxy/sources/db.py) |
+| **Telemetry as the agent's senses** | The replica's OpenTelemetry spans and log lines land in prodproxy's own store, linked by trace, so the agent can ask for the slowest traces and read what each one logged. | [`tracestore.py`](prodproxy/tracestore.py) |
+| **Logs as evidence, not dumps** | Production logs come back as templates with counts: ids and numbers masked, errors first, and the lines that spiked during an incident or stayed high after it. The agent can ask follow-up questions without seeing raw production data. | [`opensearch.py`](prodproxy/sources/opensearch.py), [`logtemplates.py`](prodproxy/logtemplates.py) |
+| **Guardrails and consent** | Every production read goes through an approval gate and is logged. Database and log logins are proven read-only before use (a write must be refused). Secrets are never stored. The agent gets a tool allowlist. | [`approve.py`](prodproxy/approve.py), [`db.py`](prodproxy/sources/db.py) |
 | **Stateful tools** | One replica stays alive across tool calls, so the agent can edit, rebuild and replay without starting over. | [`mcp_server.py`](prodproxy/mcp_server.py) |
 
 ## Go as deep as you like
@@ -100,7 +101,7 @@ uv run prodproxy run --answers examples/otel-demo/checkout.answers.yaml --out .p
 | Signal | Programmatic | Manual |
 |---|---|---|
 | **Traces** | production traces from Jaeger (internal or v3 API): traffic shape and per-dependency incidents. It also detects existing tracing (code, `OTEL_*` env, OTLP/Jaeger ports) and recommends the cheapest way to get more | n/a |
-| **Logs** | a log file, or the OpenObserve search API (token via env var name) | share a few OpenObserve links. prodproxy learns the pattern and generates its own links for you to approve and open |
+| **Logs** | application logs from OpenSearch through a read-only, index-scoped login, proven read-only before every read; request logs from a file or the OpenObserve search API (token via env var name) | share a few OpenObserve links. prodproxy learns the pattern and generates its own links for you to approve and open |
 | **Metrics** | `/metrics` scrape, or Prometheus/Promxy PromQL | prodproxy lists the PromQL it needs; you approve, run and paste the results |
 | **Database** | non-prod read-only login, **proven** read-only (a write must fail); profiles the data shape with stats only, never row values | n/a |
 
@@ -127,7 +128,8 @@ Every read goes through the approval gate and is recorded. Config holds env var 
 ## Status and roadmap
 
 **Works today:** end to end with Claude Code on the OpenTelemetry demo's checkout (Go, gRPC, containers), and with the CLI on a
-FastAPI + LLM service.
+FastAPI + LLM service. Application logs (production through a read-only OpenSearch login, and the replica's own) are new:
+tested against a stand-in OpenSearch, and next up for a full agent run on the demo.
 
 **Next:**
 - VS Code and IntelliJ agents, and a second, unrelated repository
