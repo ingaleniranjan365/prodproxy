@@ -75,6 +75,20 @@ def otlp_to_legacy(results: list[dict]) -> list[dict]:
 
 
 def fetch(base_url: str, service: str, operation: str | None, lookback: str = "1h", limit: int = 200) -> list[dict]:
+    """Like _fetch_once, but a Jaeger that errors or times out on a big query (its in-memory store under load does)
+    gets asked again for fewer traces, then for a shorter window, before giving up."""
+    tries = [(lookback, limit), (lookback, max(limit // 4, 50)), (f"{max(_lookback_s(lookback) // 3, 600)}s", max(limit // 4, 50))]
+    for i, (lb, lim) in enumerate(tries):
+        try:
+            return _fetch_once(base_url, service, operation, lb, lim)
+        except (httpx.HTTPStatusError, httpx.TimeoutException) as e:
+            server_side = isinstance(e, httpx.TimeoutException) or e.response.status_code >= 500
+            if not server_side or i == len(tries) - 1:
+                raise
+    return []
+
+
+def _fetch_once(base_url: str, service: str, operation: str | None, lookback: str = "1h", limit: int = 200) -> list[dict]:
     """Jaeger's internal API (/api/traces) if it has one, else the stable v3 API (/api/v3/traces, Jaeger 2.x)."""
     base = base_url.rstrip("/")
     params = {"service": service, "lookback": lookback, "limit": limit, **({"operation": operation} if operation else {})}

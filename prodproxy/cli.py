@@ -60,12 +60,19 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
         # every client call the service made in the window, whatever the root (background jobs too): how each dependency behaved
         if P.get("incidents", True) and gate.ok("traces", f"query Jaeger for all of {P['service']}'s downstream calls", P["base_url"]):
             lb, lim = P.get("incident_lookback", P.get("lookback", "1h")), int(P.get("incident_limit", 1000))
-            all_traces = jsrc.fetch(resolve(P["base_url"]), P["service"], None, lb, lim)
+            all_traces = []
+            try:
+                all_traces = jsrc.fetch(resolve(P["base_url"]), P["service"], None, lb, lim)
+            except Exception as e:  # a struggling Jaeger must not stop the other signals; the fault queries below may still work
+                store.source("traces", "jaeger-all-calls", {"service": P["service"]}, f"error: {type(e).__name__}: {str(e)[:160]}")
             # the dependencies the replica will replay faults for: query their client operation directly, so an incident
             # further back than the newest `incident_limit` traces is still found
             for f in a.get("replica", {}).get("faults", []) or []:
                 if f.get("client_operation"):
-                    all_traces += jsrc.fetch(resolve(P["base_url"]), P["service"], f["client_operation"], lb, lim)
+                    try:
+                        all_traces += jsrc.fetch(resolve(P["base_url"]), P["service"], f["client_operation"], lb, lim)
+                    except Exception as e:
+                        store.source("traces", f"jaeger-{f['client_operation']}", {"service": P["service"]}, f"error: {type(e).__name__}")
             prof = jsrc.dependency_profile(all_traces, P["service"], int(P.get("bucket_s", 30)))
             store.finding("traces", "dependency_incidents", prof)
             store.source("traces", "jaeger-dependencies", {"service": P["service"]},

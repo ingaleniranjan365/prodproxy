@@ -55,3 +55,19 @@ for n in range(3):
 s = jaeger.traffic_shape(traces, "checkout", "oteldemo.CheckoutService/PlaceOrder")
 print(json.dumps(s, indent=1)); assert s["events"] == 3 and s["latency_ms"]["p50"] == 7000 and list(s["downstream_ms"])[0] == "POST"
 print("ALL OK")
+
+# 6. a Jaeger that errors on a big query is asked again for less (fewer traces, then a shorter window)
+import httpx
+calls = []
+real_get = httpx.get
+def flaky(url, params=None, timeout=None):
+    calls.append(dict(params))
+    if "/api/traces" in url and "/v3/" not in url:
+        return httpx.Response(404, request=httpx.Request("GET", url))
+    big = params.get("query.search_depth", 0) > 300
+    return httpx.Response(500 if big else 200, text="" if big else '{"result":{"resourceSpans":[]}}', request=httpx.Request("GET", url))
+httpx.get = flaky
+assert jaeger.fetch("http://j", "checkout", None, "6h", 1000) == []
+assert [c.get("query.search_depth") for c in calls if "query.service_name" in c] == [1000, 250], calls
+httpx.get = real_get
+print("ALL OK (retry)")
