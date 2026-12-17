@@ -24,7 +24,11 @@ if [ "${1:-}" != "--foreground" ]; then
   mkdir -p "$RUN"
   ln -sfn "$RUN" "$PP/.prodproxy/experiments/latest"
   RUN="$RUN" nohup caffeinate -i bash "$0" --foreground > "$RUN/run.log" 2>&1 &
-  echo "started (pid $!). Progress: tail -f $PP/.prodproxy/experiments/latest/run.log"
+  pid=$!
+  sleep 15  # the checks before the first trial fail fast; show them now rather than minutes later
+  tail -3 "$RUN/run.log"
+  kill -0 "$pid" 2>/dev/null || { echo "the run stopped (see above)"; exit 1; }
+  echo "running (pid $pid). Progress: tail -f $PP/.prodproxy/experiments/latest/run.log"
   exit 0
 fi
 
