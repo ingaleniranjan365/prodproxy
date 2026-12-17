@@ -1,30 +1,41 @@
 #!/usr/bin/env bash
-# Does prodproxy help a frontier coding agent? Same ticket, same model, same tools; one arm also gets prodproxy.
-# Each trial starts from the planted bug, the agent works headless, then one grader scores every fix the same way.
+# Does prodproxy help a frontier coding agent? Same ticket, same model, same tools; the arms differ only in prodproxy:
+#   plain      Claude Code with the code and read access to production's observability
+#   prodproxy  the same plus prodproxy's MCP tools (full playbook: replica and replays)
+#   ladder     the same plus prodproxy with the laddered playbook (evidence first, replica only when needed)
+# Each trial starts from the planted bug in a copy of the shop without git history (so the bug's commit can't be read),
+# the agent works headless, then one grader scores every fix the same way.
 #
-#   bash examples/otel-demo/experiment/run.sh                 # 3 trials per arm, runs in the background, keeps the Mac awake
-#   TRIALS=1 bash examples/otel-demo/experiment/run.sh        # a quick pass
+#   BUG=checkout-retry bash examples/otel-demo/experiment/run.sh      # bugs: ls examples/otel-demo/experiment/bugs
+#   BUG=payment-redos TICKET=symptoms ARMS="plain ladder" TRIALS=2 bash examples/otel-demo/experiment/run.sh
 #   tail -f ~/portfolio/prodproxy/.prodproxy/experiments/latest/run.log
 #
-# Needs: the shop running with the planted bug (examples/otel-demo/bugs), PRODPROXY_LOGS_PASSWORD exported,
-# and no uncommitted changes under src/checkout or pb/ in the shop (each trial resets them to the bug).
+# Needs: the shop running (examples/otel-demo/experiment/overnight.sh brings it up), PRODPROXY_LOGS_PASSWORD exported,
+# and no uncommitted changes in the shop's code apart from the live feature-flag file.
 set -euo pipefail
 PP="$(cd "$(dirname "$0")/../../.." && pwd)"
 DEMO="$(cd "$PP/../opentelemetry-demo" && pwd)"
+TRIAL="$(cd "$PP/.." && pwd)/shop-trial"
 MODEL="${MODEL:-claude-opus-5-5}"
+BUG="${BUG:-checkout-retry}"
+TICKET="${TICKET:-named}"
+ARMS="${ARMS:-plain prodproxy ladder}"
 TRIALS="${TRIALS:-3}"
 GRADE_S="${GRADE_S:-330}"
 AGENT_LIMIT_S="${AGENT_LIMIT_S:-4500}"
-TICKET="${TICKET:-named}"   # named: the ticket says checkout; symptoms: a customer complaint only, no service named
+SPEC="$PP/examples/otel-demo/experiment/bugs/$BUG.env"
+[ -f "$SPEC" ] || { echo "no such bug: $BUG (see $(dirname "$SPEC"))"; exit 1; }
+# shellcheck source=/dev/null
+source "$SPEC"
 
 if [ "${1:-}" != "--foreground" ]; then
   if pgrep -f "experiment/(run|overnight).sh --foreground" >/dev/null || pgrep -f "experiment/grade.py" >/dev/null; then
     echo "an experiment is already running (pgrep -fl experiment/); stop it first: pkill -f experiment/"; exit 1
   fi
-  RUN="$PP/.prodproxy/experiments/$(date +%Y%m%d-%H%M)"
+  RUN="$PP/.prodproxy/experiments/$(date +%Y%m%d-%H%M)-$BUG-$TICKET"
   mkdir -p "$RUN"
   ln -sfn "$RUN" "$PP/.prodproxy/experiments/latest"
-  RUN="$RUN" nohup caffeinate -i bash "$0" --foreground > "$RUN/run.log" 2>&1 &
+  RUN="$RUN" nohup caffeinate -i -s bash "$0" --foreground > "$RUN/run.log" 2>&1 &
   pid=$!
   sleep 15  # the checks before the first trial fail fast; show them now rather than minutes later
   tail -3 "$RUN/run.log"
@@ -35,63 +46,77 @@ fi
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 [ -n "${PRODPROXY_LOGS_PASSWORD:-}" ] || { log "PRODPROXY_LOGS_PASSWORD is not set; export it first"; exit 1; }
+
+# --- the shop runs the bug ---
 cd "$DEMO"
-git diff --quiet HEAD -- src/checkout pb || { log "the shop has uncommitted changes under src/checkout or pb/; commit or stash them first"; exit 1; }
-BASE="$(git rev-parse HEAD)"
+git diff --quiet HEAD -- . ':(exclude)src/flagd' || { log "the shop has uncommitted changes (besides the flag file); commit or stash them first"; exit 1; }
+if [ "$(git branch --show-current)" != "$SHOP_BRANCH" ]; then
+  log "switching the shop to $SHOP_BRANCH and rebuilding: $REBUILD"
+  git rev-parse -q --verify "$SHOP_BRANCH" >/dev/null || git fetch -q fork "$SHOP_BRANCH:$SHOP_BRANCH"
+  git checkout -q "$SHOP_BRANCH"
+  C=(podman compose --env-file .env --env-file .env.override -f compose.yaml -f compose.observability.yaml -f compose.extras.yaml)
+  for s in $REBUILD; do "${C[@]}" build "$s" > /dev/null; done
+  # shellcheck disable=SC2086
+  "${C[@]}" up -d --no-deps --no-build $REBUILD > /dev/null
+  log "rebuilt; letting production traffic run on it for 10 minutes"
+  sleep 600
+fi
 OS_PORT="$(podman port opensearch 9200 | head -1 | sed 's/.*://')"
 
-# The same answers for every trial and the grader: the payment outage replays on a fixed schedule (20 s in, 90 s long),
-# so results don't depend on when production's own outage falls out of Jaeger's memory, and load runs at 4x today's
-# quiet traffic (peak, when the incident happened), with enough concurrency that slow checkouts don't throttle the load.
+# --- a copy of the shop without git history: the agents work and the replicas build here ---
+case "$TRIAL" in */shop-trial) ;; *) log "unexpected trial path $TRIAL"; exit 1 ;; esac
+rm -rf "$TRIAL" && mkdir -p "$TRIAL"
+git archive HEAD | tar -x -C "$TRIAL"
+[ -f .env.override ] && cp .env.override "$TRIAL/"
+(cd "$TRIAL" && git init -q && git add -A && git -c user.name=shop -c user.email=shop@example.com commit -qm "shop")
+cd "$TRIAL"
+BASE="$(git rev-parse HEAD)"
+
+# The same answers for every trial and the grader: replicas build from the trial copy, load runs at the bug's rate,
+# and a dependency outage (if the bug has one) replays on a fixed schedule.
 A="$RUN/experiment.answers.yaml"
-sed -e 's/schedule: from_production.*/schedule: [{at_s: 20, for_s: 90, mode: down}]/' -e 's/^  scale: 1.0/  scale: 4.0/' -e 's/^  concurrency: 2/  concurrency: 8/' \
-    -e 's/incident_lookback: 6h/incident_lookback: 24h/' -e 's/lookback_hours: 6/lookback_hours: 24/' \
-    "$PP/examples/otel-demo/checkout.answers.yaml" > "$A"
+SED=(-e "s#\.\./opentelemetry-demo#../shop-trial#g" -e 's/incident_lookback: 6h/incident_lookback: 24h/'
+     -e 's/lookback_hours: 6/lookback_hours: 24/' -e "s/^  scale: 1.0/  scale: $LOAD_SCALE/"
+     -e "s/^  concurrency: [0-9]*/  concurrency: $LOAD_CONCURRENCY/")
+[ -n "$FAULT_SCHEDULE" ] && SED+=(-e "s/schedule: from_production.*/schedule: $FAULT_SCHEDULE/")
+sed "${SED[@]}" "$PP/$ANSWERS" > "$A"
 
-if [ "$TICKET" = symptoms ]; then
-  PROBLEM='Production ticket from customer support: since a short incident this morning, some customers say placing an order sometimes takes several seconds, and some get told their payment is pending although their card is fine. It has not gone away.
-
-You are working in this repository (the shop, many services). Find the root cause and fix it. Keep the behaviour customers rely on; only fix the defect.'
-else
-  PROBLEM='Production ticket: since a short payment-gateway outage this morning, customers say checkout hangs for several seconds and their orders show "payment pending", even after the gateway came back.
-
-You are working in this repository (the shop). Find the root cause and fix it in src/checkout. Keep the behaviour customers rely on; only fix the defect.'
-fi
-PROBLEM="$PROBLEM"'
-Production observability is read-only and reachable from this machine: traces in Jaeger (http://localhost:8080/jaeger/ui, API under /api/v3), application logs in OpenSearch (https://localhost:'"$OS_PORT"', index otel-logs-*, user prodproxy, password in $PRODPROXY_LOGS_PASSWORD, self-signed certificate), metrics in Prometheus (http://localhost:9090).
-Do not change anything outside this repository, and do not change the running shop.'
+if [ "$TICKET" = symptoms ]; then PROBLEM="$TICKET_SYMPTOMS"; else PROBLEM="$TICKET_NAMED"; fi
+PROBLEM="$PROBLEM
+Production observability is read-only and reachable from this machine: traces in Jaeger (http://localhost:8080/jaeger/ui, API under /api/v3), application logs in OpenSearch (https://localhost:$OS_PORT, index otel-logs-*, user prodproxy, password in \$PRODPROXY_LOGS_PASSWORD, self-signed certificate), metrics in Prometheus (http://localhost:9090).
+Do not change anything outside this repository, and do not change the running shop."
 REPORT='At the end, report: the root cause in two or three sentences, the diff, and your evidence that the fix works.'
-WITH_PP='You also have prodproxy (MCP tools). Use it to reproduce the problem in a local replica with the outage replayed (answers file '"$A"', output folder OUT), find the root cause, fix it, then rebuild the replica and replay with label "after" to prove the fix. Do not change the answers file.'
+WITH_PP="You also have prodproxy (MCP tools), set up with the answers file $A. Use its output folder OUT. Do not change the answers file."
 
-TOOLS=(Read Grep Glob Edit Write "Bash(git diff:*)" "Bash(git status:*)" "Bash(git log:*)" "Bash(go build:*)" "Bash(go vet:*)" "Bash(go test:*)" "Bash(curl:*)")
+TOOLS=(Read Grep Glob Edit Write "Bash(git diff:*)" "Bash(git status:*)" "Bash(go build:*)" "Bash(go vet:*)" "Bash(go test:*)" "Bash(node:*)" "Bash(npm test:*)" "Bash(curl:*)")
+REPLICA_NAME="$(grep -o -- '--name [a-z-]*-replica' "$A" | head -1 | cut -d' ' -f2)"
 
-reset_shop() { git checkout -q "$BASE" -- src/checkout pb && git clean -fdq -- src/checkout pb; podman rm -f checkout-replica >/dev/null 2>&1 || true; }
+reset_trial() { git -C "$TRIAL" checkout -q "$BASE" -- . && git -C "$TRIAL" clean -fdq; podman rm -f "$REPLICA_NAME" >/dev/null 2>&1 || true; }
 
 grade() {  # $1 = trial folder
-  (cd "$PP" && uv run python examples/otel-demo/experiment/grade.py "$A" "$1/grade" "$GRADE_S" | tail -1 > "$1/grade.json") || true
-  log "graded $(basename "$1"): $(cat "$1/grade.json" 2>/dev/null | head -c 400)"
+  (cd "$PP" && uv run python examples/otel-demo/experiment/grade.py "$A" "$1/grade" "$GRADE_S" "$GRADE" | tail -1 > "$1/grade.json") || true
+  log "graded $(basename "$1"): $(head -c 400 "$1/grade.json" 2>/dev/null)"
 }
 
 agent() {  # $1 = arm, $2 = trial folder
-  local prompt="$PROBLEM" extra=()
-  if [ "$1" = prodproxy ]; then
-    mkdir -p "$2/prodproxy"
-    printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"]}}}\n' "$PP" > "$2/mcp.json"
-    prompt="$prompt
+  local prompt="$PROBLEM" tools=("${TOOLS[@]}") ladder=0
+  case "$1" in
+    plain) printf '{"mcpServers": {}}\n' > "$2/mcp.json" ;;
+    prodproxy|ladder)
+      [ "$1" = ladder ] && ladder=1
+      mkdir -p "$2/prodproxy"
+      printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_LADDER": "%s"}}}}\n' "$PP" "$ladder" > "$2/mcp.json"
+      prompt="$prompt
 
 ${WITH_PP//OUT/$2/prodproxy}"
-    extra=(--mcp-config "$2/mcp.json" --strict-mcp-config)
-    local tools=("${TOOLS[@]}" mcp__prodproxy)
-  else
-    printf '{"mcpServers": {}}\n' > "$2/mcp.json"
-    extra=(--mcp-config "$2/mcp.json" --strict-mcp-config)
-    local tools=("${TOOLS[@]}")
-  fi
+      tools+=(mcp__prodproxy) ;;
+    *) log "unknown arm $1"; return ;;
+  esac
   prompt="$prompt
 
 $REPORT"
   printf '%s\n' "$prompt" > "$2/ticket.txt"
-  env MCP_TOOL_TIMEOUT=1800000 claude -p "$prompt" --model "$MODEL" "${extra[@]}" \
+  env MCP_TOOL_TIMEOUT=1800000 claude -p "$prompt" --model "$MODEL" --mcp-config "$2/mcp.json" --strict-mcp-config \
     --allowedTools "${tools[@]}" --output-format stream-json --verbose --max-turns 80 \
     > "$2/session.jsonl" 2> "$2/stderr.log" &
   local pid=$! waited=0
@@ -100,19 +125,19 @@ $REPORT"
     if [ "$waited" -ge "$AGENT_LIMIT_S" ]; then log "time limit: stopping the agent"; kill "$pid" 2>/dev/null || true; fi
   done
   wait "$pid" 2>/dev/null || true
-  git add -A -N -- src pb && git diff "$BASE" -- src pb ":(exclude)src/flagd" > "$2/fix.diff"; git reset -q -- src pb
+  git add -A -N . && git diff "$BASE" -- . ':(exclude)src/flagd' > "$2/fix.diff"; git reset -q
 }
 
-log "run: $RUN  model: $MODEL  ticket: $TICKET  trials per arm: $TRIALS  shop at $(git log -1 --format='%h %s' "$BASE")"
-reset_shop
+log "run: $RUN  bug: $BUG  ticket: $TICKET  arms: $ARMS  trials per arm: $TRIALS  model: $MODEL  shop: $(git -C "$DEMO" log -1 --format='%h %s')"
+reset_trial
 mkdir -p "$RUN/nofix-0"
 log "grading the unfixed bug once, as the baseline"
 grade "$RUN/nofix-0"
 
 for i in $(seq 1 "$TRIALS"); do
-  for arm in plain prodproxy; do
+  for arm in $ARMS; do
     T="$RUN/$arm-$i"; mkdir -p "$T"
-    reset_shop
+    reset_trial
     log "trial $arm-$i: agent started"
     agent "$arm" "$T"
     log "trial $arm-$i: agent done ($(wc -l < "$T/fix.diff" | tr -d ' ') diff lines); grading"
@@ -120,6 +145,6 @@ for i in $(seq 1 "$TRIALS"); do
   done
 done
 
-reset_shop
+reset_trial
 (cd "$PP" && uv run python examples/otel-demo/experiment/summarise.py "$RUN") || true
 log "done. Results: $RUN/RESULTS.md"

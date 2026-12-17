@@ -35,6 +35,9 @@ The Mac lost power after two trials per arm; the third plain trial's grade was n
 - prodproxy-2 was the only fix with nothing pending right after the outage. With two trials per arm, that is not
   evidence.
 - The fixes still need reading by hand. A fix can pass the grader and still drop behaviour customers rely on.
+- **A flaw in the setup:** the agents worked in the shop's own clone, with the bug's commit in its history, and both
+  arms were allowed `git log`. An agent could read the diff that planted the bug. The transcripts will show whether
+  any did. From run 2 on, agents work in a copy of the shop with no history.
 
 **What it doesn't say.** This bug is a code-visible version of a common production failure: a background job
 starving a shared pool. In real systems the starvation usually isn't in one file. Work fans out across threads and
@@ -43,20 +46,17 @@ didn't test it.
 
 ## Next
 
-1. **Bugs from real outages.** Study public postmortems of software outages (not hardware). Pick the ones that can
-   be rebuilt in the forked Astronomy Shop, adding or changing services where needed, and plant each as its own bug
-   with a symptoms-only ticket that doesn't name the service. Good candidates are bugs that reading the code doesn't
-   reveal:
-   - the limit or timeout that causes it lives in deployment config, not the code;
-   - it only happens with data or traffic mix that production has;
-   - the obvious fix (raise a timeout, add a retry) looks right and makes it worse under load.
-   First a set of bugs that reproduce reliably, then the with/without runs.
-2. **A laddered harness.** prodproxy must not slow down an agent that can solve the problem on its own:
+1. **Bugs from real outages.** [OUTAGES.md](OUTAGES.md) maps public postmortems of software outages to bugs the
+   forked shop can host.
+   - Built so far: `payment-redos`, after Cloudflare's 2019 and Stack Overflow's 2016 regex outages. The trigger is a
+     customer record only production has, and the symptom shows in checkout while the cause is in payment.
+   - The rest are planned.
+2. **A laddered harness, built as the `ladder` arm** (`PRODPROXY_LADDER=1`). prodproxy must not slow down an agent
+   that can solve the problem on its own:
    - **Rung 1:** the code plus cheap production evidence: the incident digest, the log templates and the slow spans,
      in seconds.
    - **Rung 2:** a replica and a replay, only when the evidence and the code don't explain the incident, or to prove
-     a fix that touches concurrency, timeouts or capacity before handing it over.
-   - **Rung 3:** wider replays (more load, more dependencies), only when rung 2 doesn't reproduce the incident.
-
-   It gets measured as a third arm, next to plain Claude Code and full prodproxy.
-3. More trials per arm, and fixes reviewed by hand.
+     a fix that touches concurrency, timeouts, retries or capacity.
+   - **Rung 3:** wider replays, only when rung 2 doesn't reproduce the incident.
+3. **Run 2**, with three arms (plain, full prodproxy, ladder), symptoms-only tickets, a history-free copy of the
+   shop, and fixes reviewed by hand. Start it with `examples/otel-demo/experiment/overnight.sh`.

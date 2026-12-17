@@ -58,6 +58,29 @@ PLAYBOOK = """You are fixing a production problem with prodproxy, a production-l
 9. read_context: CONTEXT.md is the written record to hand to a reviewer.
 Never change production. prodproxy only reads production signals, and every read is recorded."""
 
+# The laddered playbook (PRODPROXY_LADDER=1): climb only as far as the problem needs, so a bug the code and the
+# production evidence already explain costs seconds, not a replica build and replays.
+LADDER_PLAYBOOK = """You are fixing a production problem with prodproxy. Climb only as far as you need; each rung costs more time.
+
+0. No answers file yet (start_task says so)? Call discover_project and fill in .prodproxy/answers.yaml with the developer.
+Rung 1, evidence (seconds): start_task, then collect_production_signals: production's traffic shape, per-dependency
+   latency, slow spans and log templates (which lines spiked during an incident and which stayed elevated after it).
+   Read the code those signals point at. If the code and the evidence together explain every symptom in the ticket, fix
+   it with your own edit tools and say how the evidence supports the cause. Stop here unless step 2 applies.
+Rung 2, replica (minutes): go on to start_replica, replay_load "before", replica_traces, your fix, start_replica again,
+   replay_load "after" and compare_with_production when any of these is true:
+   - the evidence does not explain a symptom, or two causes fit it;
+   - the fix changes concurrency, pools, locks, timeouts, retries, queues or capacity, where a wrong fix looks right
+     in the code and only fails under production-shaped load;
+   - you cannot show the cause in production's numbers or logs.
+Rung 3, wider replay: only when rung 2 does not reproduce the symptom: more load (replay_load scale), a longer replay,
+   or the dependency incidents listed under "Downstream incidents in production" in CONTEXT.md.
+At the end, read_context: CONTEXT.md is the record for a reviewer. Say which rung you stopped at and why.
+Never change production. prodproxy only reads production signals, and every read is recorded."""
+
+if os.environ.get("PRODPROXY_LADDER", "").strip().lower() in ("1", "true", "yes"):
+    PLAYBOOK = LADDER_PLAYBOOK
+
 mcp = MCPServer("prodproxy", instructions=PLAYBOOK)
 
 
