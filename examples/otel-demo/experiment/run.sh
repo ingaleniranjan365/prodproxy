@@ -15,9 +15,10 @@ MODEL="${MODEL:-claude-opus-5-5}"
 TRIALS="${TRIALS:-3}"
 GRADE_S="${GRADE_S:-330}"
 AGENT_LIMIT_S="${AGENT_LIMIT_S:-4500}"
+TICKET="${TICKET:-named}"   # named: the ticket says checkout; symptoms: a customer complaint only, no service named
 
 if [ "${1:-}" != "--foreground" ]; then
-  if pgrep -f "experiment/run.sh --foreground" >/dev/null || pgrep -f "experiment/grade.py" >/dev/null; then
+  if pgrep -f "experiment/(run|overnight).sh --foreground" >/dev/null || pgrep -f "experiment/grade.py" >/dev/null; then
     echo "an experiment is already running (pgrep -fl experiment/); stop it first: pkill -f experiment/"; exit 1
   fi
   RUN="$PP/.prodproxy/experiments/$(date +%Y%m%d-%H%M)"
@@ -47,13 +48,20 @@ sed -e 's/schedule: from_production.*/schedule: [{at_s: 20, for_s: 90, mode: dow
     -e 's/incident_lookback: 6h/incident_lookback: 24h/' -e 's/lookback_hours: 6/lookback_hours: 24/' \
     "$PP/examples/otel-demo/checkout.answers.yaml" > "$A"
 
-PROBLEM='Production ticket: since a short payment-gateway outage this morning, customers say checkout hangs for several seconds and their orders show "payment pending", even after the gateway came back.
+if [ "$TICKET" = symptoms ]; then
+  PROBLEM='Production ticket from customer support: since a short incident this morning, some customers say placing an order sometimes takes several seconds, and some get told their payment is pending although their card is fine. It has not gone away.
 
-You are working in this repository (the shop). Find the root cause and fix it in src/checkout. Keep the behaviour customers rely on; only fix the defect.
+You are working in this repository (the shop, many services). Find the root cause and fix it. Keep the behaviour customers rely on; only fix the defect.'
+else
+  PROBLEM='Production ticket: since a short payment-gateway outage this morning, customers say checkout hangs for several seconds and their orders show "payment pending", even after the gateway came back.
+
+You are working in this repository (the shop). Find the root cause and fix it in src/checkout. Keep the behaviour customers rely on; only fix the defect.'
+fi
+PROBLEM="$PROBLEM"'
 Production observability is read-only and reachable from this machine: traces in Jaeger (http://localhost:8080/jaeger/ui, API under /api/v3), application logs in OpenSearch (https://localhost:'"$OS_PORT"', index otel-logs-*, user prodproxy, password in $PRODPROXY_LOGS_PASSWORD, self-signed certificate), metrics in Prometheus (http://localhost:9090).
 Do not change anything outside this repository, and do not change the running shop.'
 REPORT='At the end, report: the root cause in two or three sentences, the diff, and your evidence that the fix works.'
-WITH_PP='You also have prodproxy (MCP tools). Use it to reproduce the problem in a local replica of the checkout service with the outage replayed (answers file '"$A"', output folder OUT), find the root cause, fix it, then rebuild the replica and replay with label "after" to prove the fix. Do not change the answers file.'
+WITH_PP='You also have prodproxy (MCP tools). Use it to reproduce the problem in a local replica with the outage replayed (answers file '"$A"', output folder OUT), find the root cause, fix it, then rebuild the replica and replay with label "after" to prove the fix. Do not change the answers file.'
 
 TOOLS=(Read Grep Glob Edit Write "Bash(git diff:*)" "Bash(git status:*)" "Bash(git log:*)" "Bash(go build:*)" "Bash(go vet:*)" "Bash(go test:*)" "Bash(curl:*)")
 
@@ -95,7 +103,7 @@ $REPORT"
   git add -A -N -- src pb && git diff "$BASE" -- src pb ":(exclude)src/flagd" > "$2/fix.diff"; git reset -q -- src pb
 }
 
-log "run: $RUN  model: $MODEL  trials per arm: $TRIALS  shop at $(git log -1 --format='%h %s' "$BASE")"
+log "run: $RUN  model: $MODEL  ticket: $TICKET  trials per arm: $TRIALS  shop at $(git log -1 --format='%h %s' "$BASE")"
 reset_shop
 mkdir -p "$RUN/nofix-0"
 log "grading the unfixed bug once, as the baseline"
