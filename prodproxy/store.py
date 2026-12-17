@@ -22,7 +22,8 @@ def now() -> str:
 class Store:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path)
+        # MCP tool calls run on worker threads, one at a time per session, so the connection is shared across threads
+        self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.executescript(SCHEMA)
 
     def answer(self, section: str, key: str, value) -> None:

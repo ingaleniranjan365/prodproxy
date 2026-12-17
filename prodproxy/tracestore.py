@@ -1,7 +1,8 @@
 """A small, searchable trace store.
 
-Receives OpenTelemetry traces over OTLP/HTTP (protobuf or JSON) on /v1/traces, keeps spans in SQLite, and serves
-a UI to search traces, see the latency distribution, open a waterfall, and start configurable load.
+Receives OpenTelemetry traces and logs over OTLP/HTTP (protobuf or JSON) on /v1/traces and /v1/logs, keeps spans and
+log records in SQLite (log records linked to their trace and span), and serves a UI to search traces, see the latency
+distribution, open a waterfall, and start configurable load.
 
     prodproxy traces --db .prodproxy/traces.db --port 4318 --answers examples/slm-lab.answers.yaml
 
@@ -21,7 +22,10 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from google.protobuf.json_format import Parse
+from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+
+from . import logtemplates as lt
 
 from .loadgen import LoadSpec, LoadStatus, run_in_background
 
@@ -33,6 +37,10 @@ create table if not exists spans (
 create index if not exists spans_trace on spans(trace_id);
 create index if not exists spans_root on spans(parent_id, start_ns);
 create index if not exists spans_name on spans(service, name);
+create table if not exists logs (
+  ts_ns integer, service text, level text, body text, trace_id text, span_id text, attrs text);
+create index if not exists logs_ts on logs(ts_ns);
+create index if not exists logs_trace on logs(trace_id);
 """
 CONTEXT_PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>prodproxy · context</title><style>
@@ -105,23 +113,46 @@ def create_app(db_path: Path, load_defaults: dict | None = None) -> FastAPI:
             con.commit()
         return len(rows)
 
-    @app.post("/v1/traces")
-    async def ingest(request: Request):
+    def store_logs(req: ExportLogsServiceRequest) -> int:
+        rows = []
+        for rl in req.resource_logs:
+            res = {kv.key: _val(kv.value) for kv in rl.resource.attributes}
+            service = res.get("service.name", "unknown")
+            for sl in rl.scope_logs:
+                for lr in sl.log_records:
+                    body = _val(lr.body)
+                    attrs = {kv.key: _val(kv.value) for kv in lr.attributes}
+                    rows.append((lr.time_unix_nano or lr.observed_time_unix_nano, service,
+                                 lt.level(lr.severity_text or lr.severity_number), body if isinstance(body, str) else json.dumps(body, default=str),
+                                 lr.trace_id.hex() or None, lr.span_id.hex() or None, json.dumps(attrs, default=str)))
+        with lock:
+            con.executemany("insert into logs values (?,?,?,?,?,?,?)", rows)
+            con.commit()
+        return len(rows)
+
+    async def _decode(request: Request, req):
         body = await request.body()
         if request.headers.get("content-encoding", "") == "gzip":
             body = gzip.decompress(body)
-        req = ExportTraceServiceRequest()
         if "json" in request.headers.get("content-type", ""):
             Parse(body.decode(), req)
         else:
             req.ParseFromString(body)
-        store(req)
+        return req
+
+    @app.post("/v1/traces")
+    async def ingest(request: Request):
+        store(await _decode(request, ExportTraceServiceRequest()))
+        return {}
+
+    @app.post("/v1/logs")
+    async def ingest_logs(request: Request):
+        store_logs(await _decode(request, ExportLogsServiceRequest()))
         return {}
 
     @app.post("/v1/metrics")
-    @app.post("/v1/logs")
     async def drop():
-        """SDKs that export everything to one endpoint (e.g. Go with otelc) also send metrics and logs here.
+        """SDKs that export everything to one endpoint (e.g. Go with otelc) also send metrics here.
         Accept and drop them, so the service doesn't log export errors that look like its own failures."""
         return {}
 
@@ -159,6 +190,24 @@ def create_app(db_path: Path, load_defaults: dict | None = None) -> FastAPI:
         return {"traces": [{"trace_id": t, "service": s, "name": n, "start_ns": st, "dur_ms": round(d, 1), "spans": c, "error": w == 2}
                            for t, s, n, st, d, _, c, w in rows],
                 "root_durations_ms": durs}
+
+    @app.get("/api/logs")
+    def logs(trace_id: str = "", level: str = "", q: str = "", service: str = "", since_ns: int = 0, limit: int = 200):
+        """The replica's log records, newest first; with trace_id, that trace's lines in time order."""
+        sql, args = ["select ts_ns, service, level, body, trace_id, span_id, attrs from logs where ts_ns >= ?"], [since_ns]
+        if trace_id:
+            sql.append(" and trace_id = ?"); args.append(trace_id)
+        if level:
+            sql.append(" and level = ?"); args.append(lt.level(level))
+        if q:
+            sql.append(" and body like ?"); args.append(f"%{q}%")
+        if service:
+            sql.append(" and service = ?"); args.append(service)
+        sql.append(" order by ts_ns asc limit ?" if trace_id else " order by ts_ns desc limit ?"); args.append(min(limit, 2000))
+        with lock:
+            rows = con.execute("".join(sql), args).fetchall()
+        return [{"ts_ns": t, "service": s, "level": lv, "body": b, "trace_id": tr, "span_id": sp, "attrs": json.loads(a or "{}")}
+                for t, s, lv, b, tr, sp, a in rows]
 
     @app.get("/api/traces/{trace_id}")
     def trace(trace_id: str):

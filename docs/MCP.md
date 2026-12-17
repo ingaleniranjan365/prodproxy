@@ -44,17 +44,23 @@ Optional environment variables: `PRODPROXY_ANSWERS` (default answers file), `PRO
 | Tool | What it does |
 |---|---|
 | `start_task` | Records the task (what users see, the objective) and the answers file; the task goes at the top of CONTEXT.md |
-| `collect_production_signals` | Reads production's traffic shape and per-dependency latency (Jaeger, logs, metrics, DB shape). Read-only; every read is recorded |
+| `collect_production_signals` | Reads production's traffic shape and per-dependency latency (Jaeger), application logs (OpenSearch), metrics and DB shape. Read-only; every read is recorded. Logs come back as templates: errors first, and the lines that spiked around each recorded incident |
+| `production_logs` | Follow-up search of production's logs by text, level and time window, through the read-only login (proven before each search). Returns masked templates, counts and trace ids |
 | `start_replica` | Builds the service from the working copy and runs it next to its real dependencies, with tracing. Call again after editing code: it rebuilds |
 | `stop_replica` | Stops the replica and removes its container |
 | `replay_load` | Production-shaped load against the replica for a while, under a label such as `before` or `after` |
-| `replica_traces` | The slowest traces, spans laid out in time, waits before the first downstream call, and background spans that overlapped |
-| `compare_with_production` | Production vs every labelled replay, side by side |
+| `replica_traces` | The slowest traces, spans laid out in time, waits before the first downstream call, background spans that overlapped, and the log lines each trace wrote |
+| `replica_logs` | The replica's own log lines (full text: it is your replica): by trace, text, level, or replay label |
+| `compare_with_production` | Production vs every labelled replay, side by side, including each replay's log lines by level and top templates |
 | `read_context` | CONTEXT.md: task, production shape, replica traces, replays, harness log, approvals |
 
 Prompt: `prodproxy_playbook` (the loop: task, collect, replica, replay, traces, fix, rebuild, replay, compare).
 
 Approvals: a tool call you approve in your IDE counts as approval for prodproxy's read-only reads, and is recorded as such.
+
+Logs: give prodproxy its own login whose role can only read the log indexes, and put its password in an environment
+variable the answers file names (`password_env`); the MCP server reads it from the environment it starts in. For the
+demo, `examples/otel-demo/opensearch-readonly.sh` creates the login and checks that a search works and a delete is refused.
 prodproxy never writes to production.
 
 ## Example task: the OpenTelemetry demo's checkout

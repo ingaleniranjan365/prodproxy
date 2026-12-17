@@ -23,6 +23,18 @@ production_traces:
   limit: 200
   incident_lookback: 6h      # how far back to look for dependency incidents (Jaeger's in-memory store forgets on restart)
 
+# Application logs: checkout's logs in the shop's OpenSearch, read through a read-only role that can only read the log
+# indexes (examples/otel-demo/opensearch-readonly.sh creates it). prodproxy proves the login can't write before reading.
+logs:
+  mode: opensearch
+  base_url: "https://{podman_port:opensearch:9200}"
+  index: "otel-logs-*"
+  service: checkout
+  user: prodproxy
+  password_env: PRODPROXY_LOGS_PASSWORD
+  insecure_tls: true          # the demo's OpenSearch uses its own self-signed certificates
+  lookback_hours: 6
+
 metrics:
   mode: prometheus
   base_url: http://localhost:9090
@@ -44,7 +56,7 @@ replica:
     -e CHECKOUT_PORT=5050 -e CART_ADDR=cart:7070 -e CURRENCY_ADDR=currency:7001 -e EMAIL_ADDR=http://email:6060
     -e PAYMENT_ADDR=host.containers.internal:15051 -e PRODUCT_CATALOG_ADDR=product-catalog:3550 -e SHIPPING_ADDR=http://shipping:50050
     -e FLAGD_HOST=flagd -e FLAGD_PORT=8013 -e FLAGD_OFREP_PORT=8016
-    -e OTEL_SERVICE_NAME=checkout-replica -e OTEL_METRICS_EXPORTER=none -e OTEL_LOGS_EXPORTER=none -e OTEL_EXPORTER_OTLP_ENDPOINT=http://host.containers.internal:4318
+    -e OTEL_SERVICE_NAME=checkout-replica -e OTEL_METRICS_EXPORTER=none -e OTEL_LOGS_EXPORTER=otlp -e OTEL_EXPORTER_OTLP_ENDPOINT=http://host.containers.internal:4318
     -e OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf -e OTEL_RESOURCE_ATTRIBUTES=service.namespace=prodproxy
     localhost/prodproxy/checkout-replica:dev
   port: 5051

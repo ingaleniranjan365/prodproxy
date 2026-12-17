@@ -20,6 +20,37 @@ def task_text(answers: dict) -> str:
     return str(t or "")
 
 
+def _tpl(t: dict) -> str:
+    nums = ", ".join(f"{k} p50 {v['p50']} max {v['max']}" for k, v in (t.get("numbers") or {}).items())
+    return f"[{t['level']}] `{t['template']}`" + (f" ({nums})" if nums else "")
+
+
+def app_logs_lines(app: dict) -> list[str]:
+    """CONTEXT.md section for production application logs."""
+    if not app:
+        return []
+    if app.get("refused"):
+        return ["## Application logs in production", f"- Not read: {app['refused']}", ""]
+    who = app.get("signed_in_as") or {}
+    out = ["## Application logs in production",
+           f"- {app.get('total_lines')} lines from `{app.get('index')}` for {app.get('service')}, {app['window'][0]} to {app['window'][1]}"
+           f" ({app.get('sampled_lines')} newest read); levels {app.get('by_level')}",
+           f"- Read as `{who.get('user')}` (roles {who.get('roles')}); read-only verified: {app.get('how')}. Messages are templates: ids, "
+           "numbers, emails and quoted values are masked.", ""]
+    ew = app.get("errors_and_warnings") or {}
+    if ew.get("templates"):
+        out += [f"Errors and warnings ({ew.get('total')}):", *[f"- {_tpl(t)} x{t['count']}, e.g. trace {', '.join(t['trace_ids'][:2]) or 'n/a'}"
+                                                              for t in ew["templates"]], ""]
+    for w in app.get("around_incidents", []):
+        out.append(f"Around {w['incident']} (lines before/during/after: {w['lines']['before']}/{w['lines']['during']}/{w['lines']['after']}):")
+        out += [f"- {_tpl(t)}: {t['per_min']['before']}/min before, {t['per_min']['during']}/min during, {t['per_min']['after']}/min after"
+                + (" **still elevated after the incident ended**" if t.get("still_elevated_after") else "")
+                for t in w["spiking_templates"]] or ["- No log template changed rate."]
+        out.append("")
+    out += ["Most frequent templates overall:", *[f"- {_tpl(t)} x{t['count']}" for t in app.get("templates", [])[:8]], ""]
+    return out
+
+
 def write(store: Store, answers: dict, out: Path) -> Path:
     svc = answers["service"]
     logs, metrics, db, traces, replica = (store.latest(k) for k in ("logs", "metrics", "db", "traces", "replica"))
@@ -56,6 +87,7 @@ def write(store: Store, answers: dict, out: Path) -> Path:
            *([f"- {x}" for x in inc_lines] or ["- None recorded: every dependency stayed healthy in the window."]),
            *(["- Replayed in front of the replica during load (see Harness log for when each phase started and ended)."]
              if answers.get("replica", {}).get("faults") else []), ""] if traces.get("dependency_incidents") is not None else []),
+        *app_logs_lines(logs.get("app_logs") or {}),
         "## Metrics snapshot",
         _j(metrics.get("highlights", {})),
         "",
@@ -83,7 +115,10 @@ def write(store: Store, answers: dict, out: Path) -> Path:
         "",
         *(["## Replays", "| label | requests | ok | error rate | p50 ms | p95 ms | max ms |", "|---|---|---|---|---|---|---|",
            *[f"| {lb} | {r.get('requests')} | {r.get('ok')} | {r.get('error_rate')} | {r.get('latency_ms', {}).get('p50')} | "
-             f"{r.get('latency_ms', {}).get('p95')} | {r.get('latency_ms', {}).get('max')} |" for lb, r in replays], ""] if replays else []),
+             f"{r.get('latency_ms', {}).get('p95')} | {r.get('latency_ms', {}).get('max')} |" for lb, r in replays], "",
+           *(["Replica logs per replay (templates; full lines via `replica_logs`):",
+              *[f"- {lb}: levels {r['logs'].get('by_level')}; top: " + "; ".join(_tpl(t) + f" x{t['count']}" for t in r["logs"]["templates"][:3])
+                for lb, r in replays if r.get("logs")], ""] if any(r.get("logs") for _, r in replays) else [])] if replays else []),
         "## Where to look first",
         *[f"- {x}" for x in replica.get("leads", [])],
         "",
