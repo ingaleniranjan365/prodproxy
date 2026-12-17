@@ -41,11 +41,19 @@ def app_logs_lines(app: dict) -> list[str]:
     if ew.get("templates"):
         out += [f"Errors and warnings ({ew.get('total')}):", *[f"- {_tpl(t)} x{t['count']}, e.g. trace {', '.join(t['trace_ids'][:2]) or 'n/a'}"
                                                               for t in ew["templates"]], ""]
-    for w in app.get("around_incidents", []):
+    wins = app.get("around_incidents", [])
+    empty = [w for w in wins if not any(w["lines"].values())]
+    if empty:
+        out += [f"- {len(empty)} incident window(s) have no log lines kept (older than the log store's retention, or the service "
+                "logged nothing then).", ""]
+    for w in [w for w in wins if any(w["lines"].values())][-6:]:
         out.append(f"Around {w['incident']} (lines before/during/after: {w['lines']['before']}/{w['lines']['during']}/{w['lines']['after']}):")
-        out += [f"- {_tpl(t)}: {t['per_min']['before']}/min before, {t['per_min']['during']}/min during, {t['per_min']['after']}/min after"
-                + (" **still elevated after the incident ended**" if t.get("still_elevated_after") else "")
-                for t in w["spiking_templates"]] or ["- No log template changed rate."]
+        if not w["lines"]["before"]:
+            out += ["- No lines before it to compare with.", ""]
+            continue
+        out += [f"- {_tpl(t)}: {t['share_pct']['before']}% of lines before, {t['share_pct']['during']}% during, {t['share_pct']['after']}% after"
+                + (" **still over-represented after the incident ended**" if t.get("still_elevated_after") else "")
+                for t in w["spiking_templates"]] or ["- No log line changed its share of the logs: volume moved with traffic only."]
         out.append("")
     out += ["Most frequent templates overall:", *[f"- {_tpl(t)} x{t['count']}" for t in app.get("templates", [])[:8]], ""]
     return out
