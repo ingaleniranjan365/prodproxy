@@ -7,7 +7,7 @@
 #   tail -f ~/portfolio/prodproxy/.prodproxy/experiments/latest/run.log
 #
 # Needs: the shop running with the planted bug (examples/otel-demo/bugs), PRODPROXY_LOGS_PASSWORD exported,
-# and no uncommitted changes under src/ or pb/ in the shop (each trial resets them to the bug).
+# and no uncommitted changes under src/checkout or pb/ in the shop (each trial resets them to the bug).
 set -euo pipefail
 PP="$(cd "$(dirname "$0")/../../.." && pwd)"
 DEMO="$(cd "$PP/../opentelemetry-demo" && pwd)"
@@ -28,7 +28,7 @@ fi
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 [ -n "${PRODPROXY_LOGS_PASSWORD:-}" ] || { log "PRODPROXY_LOGS_PASSWORD is not set; export it first"; exit 1; }
 cd "$DEMO"
-git diff --quiet HEAD -- src pb || { log "the shop has uncommitted changes under src/ or pb/; commit or stash them first"; exit 1; }
+git diff --quiet HEAD -- src/checkout pb || { log "the shop has uncommitted changes under src/checkout or pb/; commit or stash them first"; exit 1; }
 BASE="$(git rev-parse HEAD)"
 OS_PORT="$(podman port opensearch 9200 | head -1 | sed 's/.*://')"
 
@@ -49,7 +49,7 @@ WITH_PP='You also have prodproxy (MCP tools). Use it to reproduce the problem in
 
 TOOLS=(Read Grep Glob Edit Write "Bash(git diff:*)" "Bash(git status:*)" "Bash(git log:*)" "Bash(go build:*)" "Bash(go vet:*)" "Bash(go test:*)" "Bash(curl:*)")
 
-reset_shop() { git checkout -q "$BASE" -- src pb && git clean -fdq -- src pb; podman rm -f checkout-replica >/dev/null 2>&1 || true; }
+reset_shop() { git checkout -q "$BASE" -- src/checkout pb && git clean -fdq -- src/checkout pb; podman rm -f checkout-replica >/dev/null 2>&1 || true; }
 
 grade() {  # $1 = trial folder
   (cd "$PP" && uv run python examples/otel-demo/experiment/grade.py "$A" "$1/grade" "$GRADE_S" | tail -1 > "$1/grade.json") || true
@@ -84,7 +84,7 @@ $REPORT"
     if [ "$waited" -ge "$AGENT_LIMIT_S" ]; then log "time limit: stopping the agent"; kill "$pid" 2>/dev/null || true; fi
   done
   wait "$pid" 2>/dev/null || true
-  git add -A -N -- src pb && git diff "$BASE" -- src pb > "$2/fix.diff"; git reset -q -- src pb
+  git add -A -N -- src pb && git diff "$BASE" -- src pb ":(exclude)src/flagd" > "$2/fix.diff"; git reset -q -- src pb
 }
 
 log "run: $RUN  model: $MODEL  trials per arm: $TRIALS  shop at $(git log -1 --format='%h %s' "$BASE")"
