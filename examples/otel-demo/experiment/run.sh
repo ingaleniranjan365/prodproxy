@@ -13,7 +13,7 @@ PP="$(cd "$(dirname "$0")/../../.." && pwd)"
 DEMO="$(cd "$PP/../opentelemetry-demo" && pwd)"
 MODEL="${MODEL:-claude-opus-5-5}"
 TRIALS="${TRIALS:-3}"
-GRADE_S="${GRADE_S:-240}"
+GRADE_S="${GRADE_S:-330}"
 AGENT_LIMIT_S="${AGENT_LIMIT_S:-4500}"
 
 if [ "${1:-}" != "--foreground" ]; then
@@ -35,10 +35,11 @@ git diff --quiet HEAD -- src/checkout pb || { log "the shop has uncommitted chan
 BASE="$(git rev-parse HEAD)"
 OS_PORT="$(podman port opensearch 9200 | head -1 | sed 's/.*://')"
 
-# The same answers for every trial and the grader: the payment outage replays on a fixed schedule (20 s in, 60 s long),
-# so results don't depend on when production's own outage falls out of Jaeger's memory.
+# The same answers for every trial and the grader: the payment outage replays on a fixed schedule (20 s in, 90 s long),
+# so results don't depend on when production's own outage falls out of Jaeger's memory, and load runs at 4x today's
+# quiet traffic (peak, when the incident happened), with enough concurrency that slow checkouts don't throttle the load.
 A="$RUN/experiment.answers.yaml"
-sed -e 's/schedule: from_production.*/schedule: [{at_s: 20, for_s: 60, mode: down}]/' \
+sed -e 's/schedule: from_production.*/schedule: [{at_s: 20, for_s: 90, mode: down}]/' -e 's/^  scale: 1.0/  scale: 4.0/' -e 's/^  concurrency: 2/  concurrency: 8/' \
     -e 's/incident_lookback: 6h/incident_lookback: 24h/' -e 's/lookback_hours: 6/lookback_hours: 24/' \
     "$PP/examples/otel-demo/checkout.answers.yaml" > "$A"
 

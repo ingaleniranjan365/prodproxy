@@ -1,10 +1,11 @@
 """Grades one fix the same way for every arm: build the checkout replica from the shop's working copy, replay
-production-shaped orders with the same payment outage (20 s in, 60 s long), and measure how checkout behaves
-once the gateway is back.
+production-shaped orders at peak rate with the same payment outage (20 s in, 90 s long), and measure how checkout
+behaves once the gateway is back. Orders accepted as pending during the outage are the feature working; orders that
+go pending or wait 8 s after the gateway is back are the bug.
 
     uv run python examples/otel-demo/experiment/grade.py ANSWERS OUT_DIR DURATION_S
 
-Prints one JSON line. "recovery" covers orders started 30 s or more after the outage ended."""
+Prints one JSON line. "after_outage" covers orders started once the gateway was back; "late" those from 60 s after that."""
 from __future__ import annotations
 
 import json
@@ -17,7 +18,7 @@ import anyio
 
 from prodproxy import mcp_server as m
 
-OUTAGE_START_S, OUTAGE_FOR_S, SETTLE_S = 20, 60, 30
+OUTAGE_START_S, OUTAGE_FOR_S, LATE_S = 20, 90, 60
 
 
 def pct(xs: list[float], p: float) -> float | None:
@@ -51,9 +52,11 @@ def main() -> None:
             anyio.run(partial(m.collect_production_signals, answers_path=answers, out_dir=out))
             replay = json.loads(anyio.run(partial(m.replay_load, label="grade", duration_s=duration, answers_path=answers, out_dir=out)))
             orders = [json.loads(ln) for ln in log.read_text().splitlines()] if log.exists() else []
-            back = OUTAGE_START_S + OUTAGE_FOR_S + SETTLE_S
-            result = {"built": True, "all": stats(orders), "recovery": stats([o for o in orders if o["t_s"] >= back]),
-                      "replay": replay.get("result")}
+            back = OUTAGE_START_S + OUTAGE_FOR_S
+            result = {"built": True, "after_outage": stats([o for o in orders if o["t_s"] >= back]),
+                      "late": stats([o for o in orders if o["t_s"] >= back + LATE_S]),
+                      "during_outage": stats([o for o in orders if OUTAGE_START_S <= o["t_s"] < back]),
+                      "replay": {k: v for k, v in (replay.get("result") or {}).items() if k != "logs"}}
     except Exception as e:  # a fix that breaks the build or the service is a result, not a crash
         result = {"built": False, "error": f"{type(e).__name__}: {str(e)[:800]}"}
     finally:
