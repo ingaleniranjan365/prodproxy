@@ -33,7 +33,7 @@ git checkout f9caaafac03460fa1b046223bfdd4496c0944774
 git apply ../prodproxy/examples/otel-demo/bugs/payment-pending.patch
 sed -i.bak '/^  checkout:/,/^  [a-z]/{s/memory: 20M/memory: 80M/;s/GOMEMLIMIT=16MiB/GOMEMLIMIT=64MiB/;}' compose.yaml
 sed -i.bak 's/receivers: \[docker_stats, /receivers: [/' src/otel-collector/otelcol-config.yml src/otel-collector/otelcol-config-full.yml
-git fetch https://github.com/ingaleniranjan365/opentelemetry-demo prodproxy-demo && git cherry-pick d0a62a7   # OpenSearch security
+git fetch https://github.com/ingaleniranjan365/opentelemetry-demo prodproxy-demo && git cherry-pick d0a62a7 31226ec   # OpenSearch security
 ```
 </details>
 
