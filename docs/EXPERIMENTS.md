@@ -43,12 +43,20 @@ didn't test it.
 
 ## Next
 
-1. **Harder bugs**, where reading the code is not enough:
+1. **Bugs from real outages.** Study public postmortems of software outages (not hardware). Pick the ones that can
+   be rebuilt in the forked Astronomy Shop, adding or changing services where needed, and plant each as its own bug
+   with a symptoms-only ticket that doesn't name the service. Good candidates are bugs that reading the code doesn't
+   reveal:
    - the limit or timeout that causes it lives in deployment config, not the code;
    - it only happens with data or traffic mix that production has;
-   - the obvious fix (raise a timeout, add a retry) looks right and makes it worse under load;
-   - a ticket that describes symptoms only.
-2. **A light first layer in prodproxy.** The agent starts with cheap production evidence: the incident digest, the
-   log templates and the slow spans. It moves to the replica and replay only when it can't confirm a root cause from
-   that evidence, or to prove a fix before handing it over.
+   - the obvious fix (raise a timeout, add a retry) looks right and makes it worse under load.
+   First a set of bugs that reproduce reliably, then the with/without runs.
+2. **A laddered harness.** prodproxy must not slow down an agent that can solve the problem on its own:
+   - **Rung 1:** the code plus cheap production evidence: the incident digest, the log templates and the slow spans,
+     in seconds.
+   - **Rung 2:** a replica and a replay, only when the evidence and the code don't explain the incident, or to prove
+     a fix that touches concurrency, timeouts or capacity before handing it over.
+   - **Rung 3:** wider replays (more load, more dependencies), only when rung 2 doesn't reproduce the incident.
+
+   It gets measured as a third arm, next to plain Claude Code and full prodproxy.
 3. More trials per arm, and fixes reviewed by hand.
