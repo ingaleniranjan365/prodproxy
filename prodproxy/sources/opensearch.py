@@ -134,6 +134,26 @@ def _parse(t: str) -> datetime:
     return datetime.fromisoformat(t.replace("Z", "+00:00"))
 
 
+def merge_windows(incidents: list[dict], gap: timedelta) -> list[dict]:
+    """Incidents closer together than `gap` become one window, so the lines after one blip aren't counted as the
+    'after' of the next, and a run of short slowdowns reads as the one episode it was."""
+    merged: list[dict] = []
+    for inc in sorted(incidents, key=lambda i: i["start"]):
+        s, e = _parse(inc["start"]), _parse(inc["end"])
+        if merged and s - _parse(merged[-1]["end"]) < gap:
+            m = merged[-1]
+            m["end"] = max(_parse(m["end"]), e).isoformat()
+            m["parts"].append(f"{inc.get('mode', '')} {inc['start'][11:19]}".strip())
+            if inc.get("mode") == "down":
+                m["mode"] = "down"
+            if inc.get("dependency") not in m["dependency"].split(", "):
+                m["dependency"] += f", {inc.get('dependency')}"
+        else:
+            merged.append({**inc, "start": s.isoformat(), "end": e.isoformat(), "dependency": inc.get("dependency") or "",
+                           "parts": [f"{inc.get('mode', '')} {inc['start'][11:19]}".strip()]})
+    return merged
+
+
 def summary(cfg: dict, incidents: list[dict] | None = None, now: datetime | None = None) -> dict:
     """What the service logged in production: the whole lookback window, and around each recorded incident.
     incidents: [{dependency, mode, start, end}] from the Jaeger dependency profile (ISO times)."""
@@ -151,14 +171,18 @@ def summary(cfg: dict, incidents: list[dict] | None = None, now: datetime | None
         bad, bad_total = search(c, cfg, now - lookback, now, levels=lt.WARN_LEVELS + lt.ERROR_LEVELS, size=2000)
         out["errors_and_warnings"] = {"total": bad_total, **{k: v for k, v in lt.summarise(bad, top=10).items() if k != "lines"}}
         around = []
-        for inc in incidents or []:
+        post_gap = timedelta(minutes=float(cfg.get("after_incident_minutes", 10)))
+        for inc in merge_windows(incidents or [], post_gap)[-int(cfg.get("max_incident_windows", 6)):]:
             s, e = _parse(inc["start"]), _parse(inc["end"])
             pre = max(timedelta(minutes=10), e - s)
             post = timedelta(minutes=float(cfg.get("after_incident_minutes", 10)))
             before, _ = search(c, cfg, s - pre, s)
             during, _ = search(c, cfg, s, e + timedelta(seconds=1))
             after, _ = search(c, cfg, e + timedelta(seconds=1), min(e + post, now))
-            around.append({"incident": f"{inc.get('dependency')} {inc.get('mode', '')} {inc['start']} to {inc['end']}".strip(),
+            label = f"{inc.get('dependency')} {inc.get('mode', '')} {inc['start'][:19]} to {inc['end'][:19]}"
+            if len(inc.get("parts", [])) > 1:
+                label += f" ({len(inc['parts'])} incidents merged: {', '.join(inc['parts'])})"
+            around.append({"incident": label,
                            "lines": {"before": len(before), "during": len(during), "after": len(after)},
                            "spiking_templates": lt.spikes(before, during, after, pre.total_seconds(), max((e - s).total_seconds(), 1),
                                                           max(min(post, now - e).total_seconds(), 1))})
