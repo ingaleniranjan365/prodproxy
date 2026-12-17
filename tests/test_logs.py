@@ -164,5 +164,10 @@ ws = osrc.merge_windows([
     {"dependency": "pay", "mode": "slow", "start": "2026-12-17T03:38:37+00:00", "end": "2026-12-17T03:39:03+00:00"},
     {"dependency": "pay", "mode": "down", "start": "2026-12-17T03:44:22+00:00", "end": "2026-12-17T03:45:07+00:00"},
     {"dependency": "pay", "mode": "down", "start": "2026-12-17T04:46:53+00:00", "end": "2026-12-17T04:48:01+00:00"}], timedelta(minutes=10))
+# and in a summary: with an outage present, slow blips around it get no windows of their own and don't swallow it
+s2 = osrc.summary(CFG, INCIDENTS + [{"dependency": "pay", "mode": "slow", "start": (INC_S - timedelta(minutes=5)).isoformat(),
+                                     "end": (INC_S - timedelta(minutes=4)).isoformat()}], now=NOW)
+assert len(s2["around_incidents"]) == 1 and "down" in s2["around_incidents"][0]["incident"], s2["around_incidents"]
+assert any(t["still_elevated_after"] for t in s2["around_incidents"][0]["spiking_templates"])
 assert len(ws) == 2 and ws[0]["mode"] == "down" and ws[0]["end"].startswith("2026-12-17T03:45:07") and len(ws[0]["parts"]) == 3, ws
 print("ALL OK (merge)")
