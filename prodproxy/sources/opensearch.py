@@ -171,8 +171,12 @@ def summary(cfg: dict, incidents: list[dict] | None = None, now: datetime | None
         bad, bad_total = search(c, cfg, now - lookback, now, levels=lt.WARN_LEVELS + lt.ERROR_LEVELS, size=2000)
         out["errors_and_warnings"] = {"total": bad_total, **{k: v for k, v in lt.summarise(bad, top=10).items() if k != "lines"}}
         around = []
-        post_gap = timedelta(minutes=float(cfg.get("after_incident_minutes", 10)))
-        for inc in merge_windows(incidents or [], post_gap)[-int(cfg.get("max_incident_windows", 6)):]:
+        # outages ("down") are what a log window should centre on; brief slowdowns are background noise on a busy
+        # laptop, so they get windows only when there was no outage at all
+        downs = [i for i in incidents or [] if i.get("mode") == "down"]
+        chosen = downs or (incidents or [])
+        gap = timedelta(minutes=float(cfg.get("merge_incidents_within_minutes", 2)))
+        for inc in merge_windows(chosen, gap)[-int(cfg.get("max_incident_windows", 6)):]:
             s, e = _parse(inc["start"]), _parse(inc["end"])
             pre = max(timedelta(minutes=10), e - s)
             post = timedelta(minutes=float(cfg.get("after_incident_minutes", 10)))
