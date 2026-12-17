@@ -83,6 +83,9 @@ in `.vscode/mcp.json` (see [MCP.md](MCP.md)). The file is ignored by git.
 
 ## If something's off
 
+- **The first start fails or times out:** the first time, `uvx` downloads and builds prodproxy, which can take a minute. Run
+  `uvx --from git+https://github.com/ingaleniranjan365/prodproxy prodproxy-mcp` once in a terminal (stop it with Ctrl+C), then restart
+  the server in VS Code.
 - **No prodproxy tools in the list:** run **MCP: List Servers** from the Command Palette, pick prodproxy and **Show Output**.
 - **`uvx` not found:** VS Code started from the Dock may not have your shell's PATH. Use the full path from `which uvx` as
   the command.
