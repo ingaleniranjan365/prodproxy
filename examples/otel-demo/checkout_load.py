@@ -4,6 +4,7 @@ Each order does what a real shopper does: add 1-3 products to a fresh cart (the 
 PlaceOrder on the replica with a real person from the demo's people.json (address, currency, card).
 prodproxy runs it with REPLICA_ADDR, RPS, DURATION_S and CONCURRENCY set; CART_ADDR, CATALOG_ADDR, PROTO and PEOPLE
 come from the answers file. Prints one JSON summary line last.
+With ORDERS_LOG set (the experiment grader sets it), also writes one JSON line per order: start time, latency, payment status.
 
 Stubs are generated from the demo's own demo.proto at start-up, so nothing is vendored here."""
 from __future__ import annotations
@@ -47,6 +48,12 @@ def main() -> None:
         sys.exit("the live product catalog returned no products")
 
     lat, errors, lock = [], {}, threading.Lock()
+    t_start, log = time.time(), open(os.environ["ORDERS_LOG"], "a") if os.environ.get("ORDERS_LOG") else None
+
+    def record(t: float, ms: float | None, status: str) -> None:
+        if log:
+            log.write(json.dumps({"t_s": round(t - t_start, 3), "ms": ms and round(ms), "status": status}) + "\n")
+            log.flush()
 
     def order() -> None:
         user, who = str(uuid.uuid4()), random.choice(people)
@@ -60,14 +67,16 @@ def main() -> None:
                 credit_card=pb.CreditCardInfo(credit_card_number=c["creditCardNumber"], credit_card_cvv=int(c["creditCardCvv"]),
                                               credit_card_expiration_year=int(c["creditCardExpirationYear"]),
                                               credit_card_expiration_month=int(c["creditCardExpirationMonth"])))
-            t = time.perf_counter()
-            checkout.PlaceOrder(req, timeout=60)
+            t, t_wall = time.perf_counter(), time.time()
+            res = checkout.PlaceOrder(req, timeout=60)
             with lock:
                 lat.append((time.perf_counter() - t) * 1000)
+                record(t_wall, lat[-1], getattr(res.order, "payment_status", "") or "paid")
         except grpc.RpcError as e:
             with lock:
                 key = f"{e.code().name}: {(e.details() or '')[:120]}"
                 errors[key] = errors.get(key, 0) + 1
+                record(time.time(), None, "error")
 
     n = max(1, int(rps * duration))
     with ThreadPoolExecutor(max_workers=conc) as pool:
