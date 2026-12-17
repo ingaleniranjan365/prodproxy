@@ -17,6 +17,9 @@ GRADE_S="${GRADE_S:-240}"
 AGENT_LIMIT_S="${AGENT_LIMIT_S:-4500}"
 
 if [ "${1:-}" != "--foreground" ]; then
+  if pgrep -f "experiment/run.sh --foreground" >/dev/null || pgrep -f "experiment/grade.py" >/dev/null; then
+    echo "an experiment is already running (pgrep -fl experiment/); stop it first: pkill -f experiment/"; exit 1
+  fi
   RUN="$PP/.prodproxy/experiments/$(date +%Y%m%d-%H%M)"
   mkdir -p "$RUN"
   ln -sfn "$RUN" "$PP/.prodproxy/experiments/latest"
