@@ -49,12 +49,13 @@ log "frontend: ${fe:-none}, opensearch: ${os:-none}"
 log "prodproxy logs login (fresh password, kept in this process only)"
 export PRODPROXY_LOGS_PASSWORD="$(openssl rand -base64 24)"
 for i in $(seq 1 30); do
-  out=$(bash "$PP/examples/otel-demo/opensearch-readonly.sh" 2>&1 | tail -1)
-  case "$out" in *"search -> 200"*"delete -> 403"*) break ;; esac
+  out=$(bash "$PP/examples/otel-demo/opensearch-readonly.sh" 2>&1 | grep -E "search ->|OK:" | tr '\n' ' ')
+  log "logs login attempt $i: ${out:-no answer yet}"
+  case "$out" in *"OK: prodproxy can read"*) break ;; esac
   sleep 20
 done
 log "$out"
-case "$out" in *"search -> 200"*"delete -> 403"*) ;; *) log "logs login failed"; exit 1 ;; esac
+case "$out" in *"OK: prodproxy can read"*) ;; *) log "logs login failed"; exit 1 ;; esac
 
 log "letting traffic build up for 10 minutes (the replay copies production's recent traffic shape)"
 sleep 600

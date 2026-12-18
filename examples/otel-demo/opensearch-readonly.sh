@@ -14,7 +14,7 @@ ADMIN_PW="$(grep '^OPENSEARCH_ADMIN_PASSWORD=' "$DEMO/.env" | cut -d= -f2-)"
 HOST="127.0.0.1:$("$RUNTIME" port opensearch 9200 | head -1 | sed 's/.*://')"
 
 admin() {  # $1 method, $2 path, $3 body
-  curl -sk -u "admin:$ADMIN_PW" -H 'Content-Type: application/json' -X "$1" "https://$HOST/$2" ${3:+-d "$3"}; echo
+  curl -sk --max-time 30 -u "admin:$ADMIN_PW" -H 'Content-Type: application/json' -X "$1" "https://$HOST/$2" ${3:+-d "$3"}; echo
 }
 # The role: read the log indexes, plus the read-only cluster actions a search needs. No write, delete or admin actions.
 admin PUT _plugins/_security/api/roles/prodproxy_logs_reader \
@@ -24,7 +24,7 @@ admin PUT _plugins/_security/api/internalusers/prodproxy \
 admin PUT _plugins/_security/api/rolesmapping/prodproxy_logs_reader '{"users":["prodproxy"]}'
 
 # Check it the way prodproxy will: a search works, a write is refused.
-as_pp() { curl -sk -o /dev/null -w '%{http_code}' -u "prodproxy:$PRODPROXY_LOGS_PASSWORD" -H 'Content-Type: application/json' -X POST "https://$HOST/$1" -d "$2"; }
+as_pp() { curl -sk --max-time 30 -o /dev/null -w '%{http_code}' -u "prodproxy:$PRODPROXY_LOGS_PASSWORD" -H 'Content-Type: application/json' -X POST "https://$HOST/$1" -d "$2"; }
 search=$(as_pp 'otel-logs-*/_search' '{"size":0}')
 write=$(as_pp 'otel-logs-*/_delete_by_query' '{"query":{"ids":{"values":["prodproxy-read-only-probe"]}}}')
 echo "prodproxy login: search -> $search (want 200), delete -> $write (want 403)"
