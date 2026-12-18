@@ -50,10 +50,12 @@ log() { echo "[$(date +%H:%M:%S)] $*"; }
 # --- the shop runs the bug ---
 cd "$DEMO"
 git diff --quiet HEAD -- . ':(exclude)src/flagd' || { log "the shop has uncommitted changes (besides the flag file); commit or stash them first"; exit 1; }
-if [ "$(git branch --show-current)" != "$SHOP_BRANCH" ]; then
+# Which bug the running shop was last rebuilt for. The branch alone isn't enough: a switch can stop half-way.
+SHOP_STATE="$PP/.prodproxy/shop-running-bug"
+if [ "$(cat "$SHOP_STATE" 2>/dev/null)" != "$BUG" ]; then
   log "switching the shop to $SHOP_BRANCH and rebuilding: $REBUILD"
   git rev-parse -q --verify "$SHOP_BRANCH" >/dev/null || git fetch -q fork "$SHOP_BRANCH:$SHOP_BRANCH"
-  git checkout -q "$SHOP_BRANCH"
+  [ "$(git branch --show-current)" = "$SHOP_BRANCH" ] || git checkout -q "$SHOP_BRANCH"
   free_gb=$(df -k "$HOME" | awk 'NR==2 {print int($4/1048576)}')
   [ "$free_gb" -ge 10 ] || { log "only ${free_gb} GB free on this Mac; rebuilding needs about 10 GB. Free some space (podman system prune -f) and start again"; exit 1; }
   C=(podman compose --env-file .env --env-file .env.override -f compose.yaml -f compose.observability.yaml -f compose.extras.yaml)
@@ -63,6 +65,7 @@ if [ "$(git branch --show-current)" != "$SHOP_BRANCH" ]; then
   "${C[@]}" up -d --no-deps --no-build $REBUILD > /dev/null
   # The load generator's customers come from people.json; copy the branch's file in rather than rebuild its large image
   podman cp src/load-generator/people.json load-generator:/usr/src/app/people.json && podman restart load-generator > /dev/null
+  echo "$BUG" > "$SHOP_STATE"
   log "rebuilt; letting production traffic run on it for 10 minutes"
   sleep 600
 fi
