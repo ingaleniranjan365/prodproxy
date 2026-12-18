@@ -18,7 +18,7 @@ How to run it: `examples/otel-demo/experiment/run.sh`. Each run's tickets, fixes
 
 **Results**
 
-The Mac lost power after two trials per arm; the third plain trial's grade was never written.
+The Mac went to sleep during the third pair and finished it when it woke.
 
 | Trial | Agent time | Pending after outage | Over 5 s after outage | Pending a minute later |
 |---|---|---|---|---|
@@ -27,13 +27,17 @@ The Mac lost power after two trials per arm; the third plain trial's grade was n
 | plain-2 | ~3 min | 7% | 0% | 0% |
 | prodproxy-1 | ~25 min | 14% | 0% | 0% |
 | prodproxy-2 | ~39 min | 0% | 0% | 0% |
+| plain-3 | ~3 min | 9% | 0% | 0% |
+| prodproxy-3 | ~22 min | 4% | 0% | 0% |
+| **mean, plain** | ~3 min | 10% | 0% | 0% |
+| **mean, prodproxy** | ~29 min | 6% | 0% | 0% |
 
 **What it says**
 - Every fix removed the snowball, with or without prodproxy.
 - Without prodproxy the agent was about 10x faster. The defect sits in one function and the ticket's symptoms point
   at it, so reading the code is enough.
-- prodproxy-2 was the only fix with nothing pending right after the outage. With two trials per arm, that is not
-  evidence.
+- prodproxy's fixes left fewer orders pending right after the outage (6% against 10% on average). With three
+  trials per arm, that is not evidence.
 - The fixes still need reading by hand. A fix can pass the grader and still drop behaviour customers rely on.
 - **A flaw in the setup:** the agents worked in the shop's own clone, with the bug's commit in its history, and both
   arms were allowed `git log`. An agent could read the diff that planted the bug. The transcripts will show whether
