@@ -54,10 +54,15 @@ if [ "$(git branch --show-current)" != "$SHOP_BRANCH" ]; then
   log "switching the shop to $SHOP_BRANCH and rebuilding: $REBUILD"
   git rev-parse -q --verify "$SHOP_BRANCH" >/dev/null || git fetch -q fork "$SHOP_BRANCH:$SHOP_BRANCH"
   git checkout -q "$SHOP_BRANCH"
+  free_gb=$(df -k "$HOME" | awk 'NR==2 {print int($4/1048576)}')
+  [ "$free_gb" -ge 10 ] || { log "only ${free_gb} GB free on this Mac; rebuilding needs about 10 GB. Free some space (podman system prune -f) and start again"; exit 1; }
   C=(podman compose --env-file .env --env-file .env.override -f compose.yaml -f compose.observability.yaml -f compose.extras.yaml)
   for s in $REBUILD; do "${C[@]}" build "$s" > /dev/null; done
+  podman image prune -f > /dev/null  # the images these builds replaced
   # shellcheck disable=SC2086
   "${C[@]}" up -d --no-deps --no-build $REBUILD > /dev/null
+  # The load generator's customers come from people.json; copy the branch's file in rather than rebuild its large image
+  podman cp src/load-generator/people.json load-generator:/usr/src/app/people.json && podman restart load-generator > /dev/null
   log "rebuilt; letting production traffic run on it for 10 minutes"
   sleep 600
 fi
