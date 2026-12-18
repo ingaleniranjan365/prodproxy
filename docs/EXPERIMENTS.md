@@ -44,6 +44,25 @@ starving a shared pool. In real systems the starvation usually isn't in one file
 instances, and the pool limit is set in deployment config. That is the kind of bug prodproxy is for, and this run
 didn't test it.
 
+## Keeping trials blind
+
+A trial must not know anything an earlier trial learned, and must not be able to read how the bug was planted. These
+are the rules every run follows (`examples/otel-demo/experiment/run.sh` enforces them):
+
+- **No git history.** Agents work in `shop-trial`, a copy of the shop exported with `git archive` and committed fresh
+  as one commit, so no earlier commit can show the planted bug.
+- **No memory between sessions.** Claude Code carries knowledge across sessions through CLAUDE.md files and auto
+  memory, its own notes in `~/.claude/projects/<project>/memory/`. Auto memory is keyed by the repository, so every
+  trial in `shop-trial` would share it.
+  - Trials run with auto memory off (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `autoMemoryEnabled: false`).
+  - They don't load user settings or the user's `~/.claude/CLAUDE.md` (`--setting-sources project,local`).
+  - They don't save their transcript (`--no-session-persistence`); the run keeps its own copy.
+  - They can't read outside the trial copy (`blockReadsOutsideWorkingDirectories`).
+  - Before and after each trial, Claude Code's folder for `shop-trial` is wiped.
+- **Nothing else is touched.** These switches apply only to the trial sessions. The developer's own Claude Code
+  settings, memory and CLAUDE.md files stay as they are.
+- **Same tools in every arm.** The arms differ only in the prodproxy MCP server and its playbook.
+
 ## Next
 
 1. **Bugs from real outages.** [OUTAGES.md](OUTAGES.md) maps public postmortems of software outages to bugs the

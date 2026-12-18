@@ -93,6 +93,20 @@ REPLICA_NAME="$(grep -o -- '--name [a-z-]*-replica' "$A" | head -1 | cut -d' ' -
 
 reset_trial() { git -C "$TRIAL" checkout -q "$BASE" -- . && git -C "$TRIAL" clean -fdq; podman rm -f "$REPLICA_NAME" >/dev/null 2>&1 || true; }
 
+# Keep every trial blind to earlier trials. Claude Code carries knowledge across sessions in two ways: CLAUDE.md files
+# and auto memory (~/.claude/projects/<project>/memory/, keyed by the repository, so every trial in shop-trial would
+# share it). Trials run with auto memory off, without user settings or the user's CLAUDE.md, without saving their
+# transcript, and unable to read outside the trial copy. Anything a trial left in shop-trial's project folder is wiped.
+BLIND_SETTINGS='{"autoMemoryEnabled": false, "permissions": {"blockReadsOutsideWorkingDirectories": true}}'
+blind() {
+  local d
+  for d in "$HOME"/.claude/projects/*shop-trial*; do
+    case "$d" in "$HOME"/.claude/projects/*shop-trial*) [ -d "$d" ] && rm -rf "$d" && log "wiped Claude Code's folder for the trial copy: $(basename "$d")" ;; esac
+  done
+  [ -s "$HOME/.claude/CLAUDE.md" ] && log "note: ~/.claude/CLAUDE.md exists; trials don't load it (--setting-sources project,local)"
+  return 0
+}
+
 grade() {  # $1 = trial folder
   (cd "$PP" && uv run python examples/otel-demo/experiment/grade.py "$A" "$1/grade" "$GRADE_S" "$GRADE" | tail -1 > "$1/grade.json") || true
   log "graded $(basename "$1"): $(head -c 400 "$1/grade.json" 2>/dev/null)"
@@ -116,8 +130,10 @@ ${WITH_PP//OUT/$2/prodproxy}"
 
 $REPORT"
   printf '%s\n' "$prompt" > "$2/ticket.txt"
-  env MCP_TOOL_TIMEOUT=1800000 claude -p "$prompt" --model "$MODEL" --mcp-config "$2/mcp.json" --strict-mcp-config \
-    --allowedTools "${tools[@]}" --output-format stream-json --verbose --max-turns 80 \
+  blind
+  env MCP_TOOL_TIMEOUT=1800000 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 claude -p "$prompt" --model "$MODEL" \
+    --mcp-config "$2/mcp.json" --strict-mcp-config --setting-sources project,local --settings "$BLIND_SETTINGS" \
+    --no-session-persistence --allowedTools "${tools[@]}" --output-format stream-json --verbose --max-turns 80 \
     > "$2/session.jsonl" 2> "$2/stderr.log" &
   local pid=$! waited=0
   while kill -0 "$pid" 2>/dev/null; do
@@ -125,6 +141,7 @@ $REPORT"
     if [ "$waited" -ge "$AGENT_LIMIT_S" ]; then log "time limit: stopping the agent"; kill "$pid" 2>/dev/null || true; fi
   done
   wait "$pid" 2>/dev/null || true
+  blind
   git add -A -N . && git diff "$BASE" -- . ':(exclude)src/flagd' > "$2/fix.diff"; git reset -q
 }
 
