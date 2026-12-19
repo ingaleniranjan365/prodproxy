@@ -58,6 +58,8 @@ tail -f .prodproxy/lsmdb-experiments/latest/run.log
    The client is Python, so the requests-per-second figure is partly limited by the client. It's the same client
    for every version.
 
+Published runs: [results/20261219-run1](results/20261219-run1/README.md).
+
 Results go in `.prodproxy/lsmdb-experiments/<run>/RESULTS.md`, with each arm's report, diff and session, and
 prodproxy's CONTEXT.md. A dry run with a stand-in agent checked the whole pipeline. The real numbers come from a run
 on a Mac with Claude Code.

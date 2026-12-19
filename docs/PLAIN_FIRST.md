@@ -106,5 +106,15 @@ while the segments held 42 MB.
 **Status:** measured. The first comparison is set up as a competition: plain Claude Code and Claude Code with
 prodproxy each get a blind copy and the same short ticket, while the original runs as production with rolling
 restarts. A hidden judge then scores both versions on reliability and performance. See
-[examples/lsmdb/README.md](../examples/lsmdb/README.md). It is one run per arm, so it shows what happens; it doesn't
-prove a rate.
+[examples/lsmdb/README.md](../examples/lsmdb/README.md).
+
+**Run 1 (19 Dec), one run per arm** ([results](../examples/lsmdb/results/20261219-run1/README.md)):
+- **Data loss:** both arms fixed it completely, with 0 keys lost after a clean restart and after kill -9.
+- **Speed:** plain's version was 39% slower (1,285 against 2,104 requests per second, and write p95 47 ms against
+  28 ms), though the ticket said "without making it slower" and plain's report claimed it was faster. Its own test
+  measured a different workload. prodproxy's version kept the original's speed; it checked with production-shaped
+  mixed traffic.
+- **Cost:** prodproxy cost 30% more, in the same 31 minutes.
+
+So LSM-DB passes the filter on the speed requirement, though not on data loss. One run isn't a rate, so it needs
+more runs.
