@@ -18,10 +18,10 @@ def load(flag: str | None):
 
 def main() -> None:
     full = load(None)
-    assert full.PLAYBOOK.startswith("You are fixing a production problem with prodproxy, a production-like"), full.PLAYBOOK[:80]
+    assert "You are fixing a production problem with prodproxy, a production-like" in full.PLAYBOOK, full.PLAYBOOK[:80]
     assert "Rung 1" not in full.PLAYBOOK
     ladder = load("1")
-    assert ladder.PLAYBOOK == ladder.LADDER_PLAYBOOK
+    assert ladder.PLAYBOOK.endswith(ladder.LADDER_PLAYBOOK)
     for needle in ("Rung 1", "Rung 2", "Rung 3", "collect_production_signals", "start_replica", "timeouts, retries"):
         assert needle in ladder.PLAYBOOK, needle
     assert load("0").PLAYBOOK == full.PLAYBOOK

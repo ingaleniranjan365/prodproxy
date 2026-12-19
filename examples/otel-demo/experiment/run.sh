@@ -127,7 +127,7 @@ agent() {  # $1 = arm, $2 = trial folder
     prodproxy|ladder)
       [ "$1" = ladder ] && ladder=1
       mkdir -p "$2/prodproxy"
-      printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_LADDER": "%s"}}}}\n' "$PP" "$ladder" > "$2/mcp.json"
+      printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_LADDER": "%s", "PRODPROXY_PLAIN_FIRST": "off"}}}}\n' "$PP" "$ladder" > "$2/mcp.json"
       prompt="$prompt
 
 ${WITH_PP//OUT/$2/prodproxy}"

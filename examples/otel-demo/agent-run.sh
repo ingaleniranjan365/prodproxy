@@ -11,7 +11,7 @@ OUT="$PP/.prodproxy/agent"
 mkdir -p "$OUT"
 
 cat > "$OUT/mcp.json" <<EOF
-{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "$PP", "run", "prodproxy-mcp"]}}}
+{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "$PP", "run", "prodproxy-mcp"], "env": {"PRODPROXY_PLAIN_FIRST": "advise"}}}}
 EOF
 
 TICKET='Production ticket: since a short payment-gateway outage this morning, customers say checkout hangs for several seconds and their orders show "payment pending", even after the gateway came back.

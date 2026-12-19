@@ -74,9 +74,12 @@ tail -f .prodproxy/agent/agent-run.log
 
 The agent gets only the ticket ("checkout hangs and orders show payment pending after a payment outage") and these tools:
 prodproxy's MCP tools, reading and editing the shop's code, `git diff` and `git status`. Expect about 20 minutes.
+The demo goes straight to prodproxy (`PRODPROXY_PLAIN_FIRST=advise`). On your own bugs, prodproxy first asks for
+evidence that a fix without it failed: see [PLAIN_FIRST.md](PLAIN_FIRST.md).
 
 To drive it yourself instead, connect prodproxy to your agent ([MCP.md](MCP.md)), open `opentelemetry-demo` and give it
-the same ticket, with the answers file `examples/otel-demo/checkout.answers.yaml`.
+the same ticket, with the answers file `examples/otel-demo/checkout.answers.yaml`. Set `PRODPROXY_PLAIN_FIRST=advise`
+in the server's environment, or prodproxy will first ask the agent to try a fix without it.
 
 ## 5. What you should see
 

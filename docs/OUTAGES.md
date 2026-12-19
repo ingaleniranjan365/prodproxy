@@ -10,6 +10,11 @@ What makes a bug a good test:
 - A plausible wrong fix exists (raise a timeout, add a retry).
 - The failure reproduces under production-shaped load.
 
+A spec here is a candidate, not yet a test. Each one goes through the plain-first filter in
+[PLAIN_FIRST.md](PLAIN_FIRST.md): plain Claude Code (Opus 5.5) runs on it several times, blind, and every fix is
+graded under production-shaped load. Only bugs where plain fixes fail go into prodproxy's test set. The others become
+control cases, which show that prodproxy doesn't slow down an agent that can fix the bug alone.
+
 ## Summary
 
 | Outage | What failed | Bug in the shop | Status |
