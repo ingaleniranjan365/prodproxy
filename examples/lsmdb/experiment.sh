@@ -140,7 +140,8 @@ $WITH_PP"
   done
   wait "$pid" 2>/dev/null || true
   echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
-  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' > "$OUT/fix.diff"; git reset -q)
+  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' > "$OUT/fix.diff"
+   git diff -- src > "$OUT/source.diff"; git reset -q)
   [ -f "$T/.prodproxy/mcp/CONTEXT.md" ] && cp "$T/.prodproxy/mcp/CONTEXT.md" "$OUT/CONTEXT.md"
   log "$arm: done in $(cat "$OUT/seconds")s, $(wc -l < "$OUT/fix.diff" | tr -d ' ') diff lines"
 }
@@ -177,7 +178,7 @@ from pathlib import Path
 run, arms = Path(sys.argv[1]), sys.argv[2:]
 lines = ["# LSM-DB: plain Claude Code vs Claude Code with prodproxy", "", "Ticket (both arms):", "",
          *["> " + l for l in (run / arms[0] / "ticket.txt").read_text().splitlines()], ""]
-lines += ["| Arm | Minutes | Turns | Cost (USD) | Diff lines |", "|---|---|---|---|---|"]
+lines += ["| Arm | Minutes | Cost (USD) | Source lines (src/) | All diff lines (incl. build output, scratch) |", "|---|---|---|---|---|"]
 for a in arms:
     res = {}
     for l in (run / a / "session.jsonl").read_text(errors="ignore").splitlines():
@@ -189,7 +190,11 @@ for a in arms:
             res = e
     secs = int((run / a / "seconds").read_text()) if (run / a / "seconds").exists() else 0
     diff = (run / a / "fix.diff").read_text(errors="ignore").count("\n") if (run / a / "fix.diff").exists() else 0
-    lines.append(f"| {a} | {secs // 60} | {res.get('num_turns', '?')} | {res.get('total_cost_usd', '?')} | {diff} |")
+    src = (run / a / "source.diff").read_text(errors="ignore").splitlines() if (run / a / "source.diff").exists() else []
+    plus = sum(1 for l in src if l.startswith("+") and not l.startswith("+++"))
+    minus = sum(1 for l in src if l.startswith("-") and not l.startswith("---"))
+    cost = res.get("total_cost_usd")
+    lines.append(f"| {a} | {secs // 60} | {'?' if cost is None else round(cost, 2)} | +{plus} / -{minus} | {diff} |")
     (run / a / "report.md").write_text(str(res.get("result", "(no final report: the agent was stopped or failed)")))
 judge = run / "judge" / "JUDGE.md"
 lines += ["", judge.read_text() if judge.exists() else "(no judge results)", "",

@@ -1,0 +1,17 @@
+data folder: <tmp>
+server log: <tmp>
+started in 0.9 s
+1. writing 157964 versions of 15000 keys with 32 writers ...
+   157964 writes in 69.2 s, 0 not acknowledged 
+  read back: 15000 keys checked, 0 missing, 0 older than acknowledged, 0 read errors  -> ok
+2. clean restart (SIGTERM): started again in 1.6 s
+  after restart: 15000 keys checked, 136 missing, 9540 older than acknowledged, 0 read errors  -> DATA LOSS
+    missing, e.g. ['id0000142', 'id0012383', 'id0007620', 'id0010699', 'id0012170']
+    older, e.g. (key, acked, returned) [('id0006199', '2016-04-01T21:31:25Z', '2016-03-09T06:04:53Z'), ('id0011066', '2016-03-27T06:48:04Z', '2016-03-05T19:25:17Z'), ('id0008949', '2016-04-04T01:08:05Z', '2016-03-27T06:10:17Z')]
+3. crash: 157485 more writes; kill -9 once 78742 are done, with writes in flight ...
+   killed after 78831 acknowledged writes in this round
+   started again in 1.6 s
+  after crash: 15000 keys checked, 10 missing, 6925 older than acknowledged, 0 read errors  -> DATA LOSS
+    missing, e.g. ['id0004060', 'id0007910', 'id0007555', 'id0002477', 'id0011006']
+    older, e.g. (key, acked, returned) [('id0011066', '2017-05-25T11:51:25Z', '2017-05-19T10:01:28Z'), ('id0008949', '2017-05-22T14:34:00Z', '2017-05-05T14:00:43Z'), ('id0004655', '2017-05-13T06:37:45Z', '2017-05-12T05:20:19Z')]
+RESULT: DATA LOSS FOUND

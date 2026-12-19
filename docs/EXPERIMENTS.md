@@ -84,6 +84,10 @@ are the rules every run follows (`examples/otel-demo/experiment/run.sh` enforces
 3. **Run 2**, with three arms (plain, full prodproxy, ladder), symptoms-only tickets, a history-free copy of the
    shop, and fixes reviewed by hand. Start it with `examples/otel-demo/experiment/overnight.sh`. The prodproxy arms run
    with `PRODPROXY_PLAIN_FIRST=off`, so the arms stay independent.
-4. **Run 3, plain first** ([PLAIN_FIRST.md](PLAIN_FIRST.md)): plain runs on every candidate first; prodproxy runs only
+4. **LSM-DB run 1 (done, 19 Dec):** a real project, judged on reliability and performance
+   ([results](../examples/lsmdb/results/20261219-run1/README.md)). Both arms fixed the data loss. Plain's version
+   was 39% slower, though its report claimed it was faster. prodproxy's version kept the original's speed, at 30%
+   more cost.
+5. **Run 3, plain first** ([PLAIN_FIRST.md](PLAIN_FIRST.md)): plain runs on every candidate first; prodproxy runs only
    on the bugs where plain fixes fail the grader, and gets the failed fix as `plain_attempt`. The first candidate from a
    real project is LSM-DB's restart loss.
