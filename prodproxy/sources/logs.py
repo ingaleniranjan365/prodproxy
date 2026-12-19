@@ -92,7 +92,9 @@ def openobserve_search(base_url: str, org: str, sql: str, start: datetime, end: 
 
 
 def read_jsonl(path: Path, limit: int = 50_000) -> list[dict]:
-    out = []
+    """The newest `limit` JSON lines of a request log."""
+    from collections import deque
+    out: deque = deque(maxlen=limit)
     with path.open() as f:
         for line in f:
             line = line.strip()
@@ -101,9 +103,7 @@ def read_jsonl(path: Path, limit: int = 50_000) -> list[dict]:
                     out.append(json.loads(line))
                 except json.JSONDecodeError:
                     continue
-            if len(out) >= limit:
-                break
-    return out
+    return list(out)
 
 
 def _pct(xs: list[float], p: float) -> float | None:

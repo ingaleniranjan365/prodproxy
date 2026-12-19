@@ -16,6 +16,7 @@ _MASKS = [
     (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>"),                                                  # email addresses
     (re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b"), "<ip>"),                                          # IPv4, optional port
     (re.compile(r"\b(?=[0-9a-fA-F]*\d)(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{12,}\b"), "<id>"),                # long hex ids (mixed digits and letters)
+    (re.compile(r"\b[A-Za-z_]+\d{4,}\b"), "<id>"),                                                           # word-plus-number ids (frame001488, order12345)
     (re.compile(r"\"[^\"]{0,200}\"|'[^']{0,200}'"), "<str>"),                                               # quoted strings
 ]
 _NUM = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?![\w.])")  # a standalone number, not part of a word or a dotted name

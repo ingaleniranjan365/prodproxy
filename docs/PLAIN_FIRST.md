@@ -103,5 +103,8 @@ missing and zero older keys after both restarts. A fix that only helps the clean
 loads every segment index. No full GCs. The log grew to 378 MB for about 394,000 writes and is never truncated,
 while the segments held 42 MB.
 
-**Status:** measured; plain runs not done yet. Next: run plain Claude Code on it blind, grade with the data-loss test,
-and keep it if plain fails.
+**Status:** measured. The first comparison is set up as a competition: plain Claude Code and Claude Code with
+prodproxy each get a blind copy and the same short ticket, while the original runs as production with rolling
+restarts. A hidden judge then scores both versions on reliability and performance. See
+[examples/lsmdb/README.md](../examples/lsmdb/README.md). It is one run per arm, so it shows what happens; it doesn't
+prove a rate.

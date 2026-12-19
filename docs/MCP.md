@@ -54,6 +54,14 @@ Optional environment variables: `PRODPROXY_ANSWERS` (answers file; default `.pro
 `PRODPROXY_OUT` (default `.prodproxy/mcp`), `PRODPROXY_PORT` (trace store port, default 4318),
 `PRODPROXY_PLAIN_FIRST` (`require`, the default; `advise`; or `off`), `PRODPROXY_LADDER` (`1` for the laddered playbook).
 
+## Services without a log store
+
+A service that logs to stdout can still give prodproxy its logs. Set `app_logs: {mode: file, path: <log>, events:
+<starts and exits, JSON lines>}` in the answers file. Each line must start with an ISO timestamp, as
+`examples/lsmdb/supervisor.py` writes them. Every process restart becomes an incident window, so lines that spike after
+a restart stand out the way lines after a dependency outage do. `production_logs` searches the same file. An example
+is in [examples/lsmdb/lsmdb.answers.yaml](../examples/lsmdb/lsmdb.answers.yaml).
+
 ## Plain first
 
 prodproxy's loop takes minutes and many tokens, so it is for bugs that a fix without it didn't solve. Until
