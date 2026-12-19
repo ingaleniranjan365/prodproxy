@@ -82,4 +82,8 @@ are the rules every run follows (`examples/otel-demo/experiment/run.sh` enforces
      a fix that touches concurrency, timeouts, retries or capacity.
    - **Rung 3:** wider replays, only when rung 2 doesn't reproduce the incident.
 3. **Run 2**, with three arms (plain, full prodproxy, ladder), symptoms-only tickets, a history-free copy of the
-   shop, and fixes reviewed by hand. Start it with `examples/otel-demo/experiment/overnight.sh`.
+   shop, and fixes reviewed by hand. Start it with `examples/otel-demo/experiment/overnight.sh`. The prodproxy arms run
+   with `PRODPROXY_PLAIN_FIRST=off`, so the arms stay independent.
+4. **Run 3, plain first** ([PLAIN_FIRST.md](PLAIN_FIRST.md)): plain runs on every candidate first; prodproxy runs only
+   on the bugs where plain fixes fail the grader, and gets the failed fix as `plain_attempt`. The first candidate from a
+   real project is LSM-DB's restart loss.

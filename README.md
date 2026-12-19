@@ -46,6 +46,12 @@ These are the ideas prodproxy is built on, and where each one lives in the code.
 | **Guardrails and consent** | Every production read goes through an approval gate and is logged. Database and log logins are proven read-only before use (a write must be refused). Secrets are never stored. The agent gets a tool allowlist. | [`approve.py`](prodproxy/approve.py), [`db.py`](prodproxy/sources/db.py) |
 | **Stateful tools** | One replica stays alive across tool calls, so the agent can edit, rebuild and replay without starting over. | [`mcp_server.py`](prodproxy/mcp_server.py) |
 
+## Try without it first
+
+prodproxy is for the bugs your agent can't fix by reading the code. Its loop (production signals, a replica, replays)
+costs far more time and tokens than a plain fix, so it asks for evidence that a plain fix failed before it starts.
+See [docs/PLAIN_FIRST.md](docs/PLAIN_FIRST.md).
+
 ## Go as deep as you like
 
 | You have | Do this |

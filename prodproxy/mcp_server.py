@@ -81,6 +81,23 @@ Never change production. prodproxy only reads production signals, and every read
 if os.environ.get("PRODPROXY_LADDER", "").strip().lower() in ("1", "true", "yes"):
     PLAYBOOK = LADDER_PLAYBOOK
 
+# Plain first: prodproxy's loop costs minutes and many tokens, so it is for bugs a plain fix did not solve.
+# require (default): production reads, the replica and replays wait for start_task(plain_attempt=...).
+# advise: say so, but don't block. off: no check (the with/without experiments, where the arms must be independent).
+PLAIN_FIRST = os.environ.get("PRODPROXY_PLAIN_FIRST", "require").strip().lower()
+if PLAIN_FIRST not in ("require", "advise", "off"):
+    PLAIN_FIRST = "require"
+PLAIN_FIRST_MESSAGE = (
+    "Try this without prodproxy first. Read the code, make your fix and run the checks you have (tests, a local run, "
+    "a load script). Most bugs end there, and prodproxy's loop (production signals, a replica, production-shaped replays) "
+    "costs far more time and tokens. Use prodproxy when that fix did not work: the tests pass but the problem is still "
+    "there, it comes back under real traffic, or two causes fit the evidence. Then call start_task again with "
+    "plain_attempt: what you changed and the output that shows it failed.")
+PLAIN_ATTEMPT_MIN_CHARS = 40
+
+if PLAIN_FIRST != "off":
+    PLAYBOOK = ("Before you start: " + PLAIN_FIRST_MESSAGE + "\n\n" + PLAYBOOK)
+
 mcp = MCPServer("prodproxy", instructions=PLAYBOOK)
 
 
@@ -94,6 +111,7 @@ class Session:
     replica: Replica | None = None
     trace_server: object | None = None
     replays: dict = field(default_factory=dict)
+    plain_attempt: str = ""
 
 
 _sessions: dict[str, Session] = {}
@@ -111,11 +129,17 @@ def _session(answers_path: str, out_dir: str) -> Session:
     if s is None or s.answers_path != ap:
         answers = load_answers(str(ap))
         store = Store(out / "context.db")
-        s = Session(ap, out, answers, store, Gate(store, "tool-call"))
+        s = Session(ap, out, answers, store, Gate(store, "tool-call"), plain_attempt=store.latest("task").get("plain_attempt", ""))
         _sessions[key] = s
     else:
         s.answers = load_answers(str(ap))  # pick up edits to the answers file
     return s
+
+
+def _require_plain(s: Session) -> None:
+    if PLAIN_FIRST == "require" and not s.plain_attempt:
+        raise ToolError("plain_first: " + PLAIN_FIRST_MESSAGE +
+                        " (The developer can switch this check off with PRODPROXY_PLAIN_FIRST=off.)")
 
 
 def _write(s: Session) -> Path:
@@ -146,26 +170,41 @@ async def discover_project(project_dir: str = "", service: str = "") -> str:
 
 
 @mcp.tool()
-async def start_task(task: str, answers_path: str = "", out_dir: str = "") -> str:
+async def start_task(task: str, plain_attempt: str = "", answers_path: str = "", out_dir: str = "") -> str:
     """Start a prodproxy task. Call this first.
 
     task: the developer's request in plain words, like a ticket: what users see, since when, and the objective
           (replicate the service, reproduce a bug, find the root cause, fix it and prove the fix).
+    plain_attempt: evidence that a fix without prodproxy did not work: what was changed, how it was checked, and the
+          output that shows the problem is still there. prodproxy is for bugs a plain fix did not solve; without this,
+          production reads, the replica and replays stay locked (unless the developer set PRODPROXY_PLAIN_FIRST).
     answers_path: the prodproxy answers YAML for the service (production signals, how to build/run the replica, how to load it).
     out_dir: where prodproxy keeps its SQLite stores and CONTEXT.md (default .prodproxy/mcp).
     Returns what prodproxy knows about the service and the next steps."""
     def run():
         s = _session(answers_path, out_dir)
         s.store.finding("task", "text", task)
+        attempt = plain_attempt.strip()
+        if attempt and len(attempt) < PLAIN_ATTEMPT_MIN_CHARS:
+            raise ToolError("plain_attempt is too short to be evidence: say what you changed, how you checked it, "
+                            "and paste the output that shows it failed.")
+        s.plain_attempt = attempt
+        s.store.finding("task", "plain_attempt", attempt)
         _write(s)
         a = s.answers
+        locked = PLAIN_FIRST == "require" and not s.plain_attempt
+        plain = ({"status": "evidence recorded", "plain_attempt": s.plain_attempt} if s.plain_attempt else
+                 {"status": "missing", "required": PLAIN_FIRST == "require", "message": PLAIN_FIRST_MESSAGE}
+                 if PLAIN_FIRST != "off" else {"status": "not checked (PRODPROXY_PLAIN_FIRST=off)"})
         return _j({
             "service": a.get("service", {}).get("name"), "repo": a.get("service", {}).get("repo"),
+            "plain_first": plain,
             "production_signals": [k for k in ("logs", "production_traces", "metrics", "db") if a.get(k)],
             "replica": {k: a.get("replica", {}).get(k) for k in ("cwd", "build", "port", "health")},
             "load": "script" if a.get("load", {}).get("script") else "http",
             "context_md": str(s.out / "CONTEXT.md"),
-            "next": "collect_production_signals, then start_replica, then replay_load(label='before')",
+            "next": ("fix it without prodproxy and check the fix; if it fails, start_task again with plain_attempt"
+                     if locked else "collect_production_signals, then start_replica, then replay_load(label='before')"),
         })
     return await anyio.to_thread.run_sync(run)
 
@@ -178,6 +217,7 @@ async def collect_production_signals(answers_path: str = "", out_dir: str = "") 
     spiked around each recorded incident) and where to look first."""
     def run():
         s = _session(answers_path, out_dir)
+        _require_plain(s)
         collect(s.answers, s.store, s.gate)
         s.store.finding("replica", "leads", leads(s.store))
         _write(s)
@@ -201,6 +241,7 @@ async def production_logs(text: str = "", level: str = "", start: str = "", end:
     masked; numbers summarised per slot), counts, first/last seen, and trace ids to look up."""
     def run():
         s = _session(answers_path, out_dir)
+        _require_plain(s)
         L = s.answers.get("logs", {})
         if L.get("mode") != "opensearch":
             return "no application log source in the answers file (logs.mode: opensearch)"
@@ -266,6 +307,7 @@ async def start_replica(answers_path: str = "", out_dir: str = "") -> str:
     Returns whether the replica is healthy, its port, and the end of its log (build errors show up there)."""
     def run():
         s = _session(answers_path, out_dir)
+        _require_plain(s)
         if s.replica:
             s.replica.stop()
             s.replica = None
@@ -312,6 +354,7 @@ async def replay_load(label: str = "before", duration_s: int = 60, scale: float 
     Returns requests, errors, latency percentiles, and where the replica's time went during this run."""
     def run():
         s = _session(answers_path, out_dir)
+        _require_plain(s)
         if not s.replica:
             raise ToolError("no replica running: call start_replica first")
         t0 = time.time_ns()
