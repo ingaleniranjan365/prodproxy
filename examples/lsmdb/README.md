@@ -19,3 +19,45 @@ flight at the kill don't count. The test exits 1 on any loss. Options: `--keys`,
 
 Note: LSM-DB's GitHub repository doesn't yet have the build changes this needs (Gradle 9, Java 17, a fat jar of the
 Vert.x server). They exist only in a local copy so far, so `./gradlew shadowJar` works once they are pushed.
+
+## The with/without-prodproxy experiment
+
+```bash
+bash examples/lsmdb/experiment.sh          # from the prodproxy checkout; about 2 hours; runs in the background
+tail -f .prodproxy/lsmdb-experiments/latest/run.log
+```
+
+1. **Copies.** It copies LSM-DB (`LSMDB_SRC`, default `~/code/lsmdb`) four times into `~/lsmdb-exp`: the original, a
+   production copy on port 8090, and one blind trial copy per arm. Each trial copy has a fresh git history, and no
+   tests, Claude files or editor files.
+2. **Production.** The original runs under [supervisor.py](supervisor.py), which restarts it whenever it exits, the
+   way a container platform does. [workload.py](workload.py) sends it 100 requests a second: a frame's match list of
+   campaigns, written in versions that arrive out of order, and read back by a bidder. It does a rolling restart
+   (SIGTERM) every 5 minutes and an OOM-style kill -9 every 12 minutes. It writes what production observability would
+   show:
+   - a request log, marking every stale or missing read;
+   - the server's log, stamped with times;
+   - the starts and exits;
+   - a metrics endpoint for memory, disk and restarts.
+
+   Production runs for 15 minutes before the agents start.
+3. **Agents.** Plain Claude Code and Claude Code with prodproxy start at the same time, each in its own copy and on
+   its own port. Both get the same ticket, which doesn't mention observability: *"Some reads from LSM-DB in
+   production come back stale or empty, and its disk keeps growing. Find out what's going on and fix it, without
+   making it slower."* The prodproxy arm is also told that prodproxy is set up. Its answers file
+   ([lsmdb.answers.yaml](lsmdb.answers.yaml)) points at production's signals, and the replay restarts the replica
+   mid-load. The plain-first check is off, so the two arms are independent. Each agent has 75 minutes. Any server
+   an agent starts keeps its data in its own trial folder.
+4. **Judge.** [judge.py](judge.py) runs on the same machine, one version after another, with nothing else running.
+   It scores the original, plain's version and prodproxy's version:
+   - **Reliability** ([dataloss_test.py](dataloss_test.py) at 15,000 keys): keys lost with no restart, after a clean
+     restart and after kill -9; writes not acknowledged; restart time.
+   - **Performance:** 60 s of unthrottled mixed traffic from 32 clients. It measures requests per second, write and
+     read p50/p95/p99, stale or missing reads, peak memory and disk per acknowledged write.
+
+   The client is Python, so the requests-per-second figure is partly limited by the client. It's the same client
+   for every version.
+
+Results go in `.prodproxy/lsmdb-experiments/<run>/RESULTS.md`, with each arm's report, diff and session, and
+prodproxy's CONTEXT.md. A dry run with a stand-in agent checked the whole pipeline. The real numbers come from a run
+on a Mac with Claude Code.

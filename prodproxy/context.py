@@ -32,11 +32,17 @@ def app_logs_lines(app: dict) -> list[str]:
     if app.get("refused"):
         return ["## Application logs in production", f"- Not read: {app['refused']}", ""]
     who = app.get("signed_in_as") or {}
-    out = ["## Application logs in production",
-           f"- {app.get('total_lines')} lines from `{app.get('index')}` for {app.get('service')}, {app['window'][0]} to {app['window'][1]}"
-           f" ({app.get('sampled_lines')} newest read); levels {app.get('by_level')}",
-           f"- Read as `{who.get('user')}` (roles {who.get('roles')}); read-only verified: {app.get('how')}. Messages are templates: ids, "
-           "numbers, emails and quoted values are masked.", ""]
+    if app.get("source") == "file":
+        out = ["## Application logs in production",
+               f"- {app.get('total_lines')} lines from the log file `{app.get('path')}` for {app.get('service')}; levels {app.get('by_level')};"
+               f" {app.get('restarts', 0)} process restarts in the events file. Messages are templates: ids, numbers, emails and quoted"
+               " values are masked.", ""]
+    else:
+        out = ["## Application logs in production",
+               f"- {app.get('total_lines')} lines from `{app.get('index')}` for {app.get('service')}, {app['window'][0]} to {app['window'][1]}"
+               f" ({app.get('sampled_lines')} newest read); levels {app.get('by_level')}",
+               f"- Read as `{who.get('user')}` (roles {who.get('roles')}); read-only verified: {app.get('how')}. Messages are templates: ids, "
+               "numbers, emails and quoted values are masked.", ""]
     ew = app.get("errors_and_warnings") or {}
     if ew.get("templates"):
         out += [f"Errors and warnings ({ew.get('total')}):", *[f"- {_tpl(t)} x{t['count']}, e.g. trace {', '.join(t['trace_ids'][:2]) or 'n/a'}"

@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# LSM-DB, with and without prodproxy: plain Claude Code and Claude Code with prodproxy each get a blind copy of
+# LSM-DB and the same short ticket, at the same time. Meanwhile the original runs as "production" on this machine,
+# with rolling restarts and the odd kill -9. A judge the agents never see then scores the original, plain's version
+# and prodproxy's version: reliability first, then performance. See docs/PLAIN_FIRST.md and examples/lsmdb/README.md.
+#
+#   bash examples/lsmdb/experiment.sh           # from the prodproxy checkout; starts in the background
+#   tail -f .prodproxy/lsmdb-experiments/latest/run.log
+#
+# Settings (environment): LSMDB_SRC (~/code/lsmdb), EXP (~/lsmdb-exp), MODEL (claude-opus-5-5),
+# WARMUP_S (900: production runs this long before the agents start), AGENT_LIMIT_S (4500), ARMS ("plain prodproxy").
+set -euo pipefail
+
+PP="$(cd "$(dirname "$0")/../.." && pwd)"
+SRC="${LSMDB_SRC:-$HOME/code/lsmdb}"
+EXP="${EXP:-$HOME/lsmdb-exp}"
+MODEL="${MODEL:-claude-opus-5-5}"
+WARMUP_S="${WARMUP_S:-900}"
+AGENT_LIMIT_S="${AGENT_LIMIT_S:-4500}"
+ARMS="${ARMS:-plain prodproxy}"
+JUDGE_KEYS="${JUDGE_KEYS:-15000}"
+[ -n "${JAVA_HOME:-}" ] || JAVA_HOME="$(/usr/libexec/java_home 2>/dev/null || true)"
+export JAVA_HOME
+
+if [ "${1:-}" != "--foreground" ]; then
+  if pgrep -f "examples/lsmdb/experiment.sh --foreground" >/dev/null; then
+    echo "an LSM-DB experiment is already running: pkill -f examples/lsmdb/ to stop it"; exit 1
+  fi
+  RUN="$PP/.prodproxy/lsmdb-experiments/$(date +%Y%m%d-%H%M)"
+  mkdir -p "$RUN"
+  ln -sfn "$RUN" "$PP/.prodproxy/lsmdb-experiments/latest"
+  RUN="$RUN" nohup caffeinate -i -s bash "$0" --foreground > "$RUN/run.log" 2>&1 &
+  pid=$!
+  sleep 45  # the checks, the copies, the build and production's first requests fail fast: show them now
+  tail -8 "$RUN/run.log"
+  kill -0 "$pid" 2>/dev/null || { echo "the run stopped (see above)"; exit 1; }
+  echo "running (pid $pid). Progress: tail -f $PP/.prodproxy/lsmdb-experiments/latest/run.log"
+  exit 0
+fi
+
+RUN="${RUN:-$PP/.prodproxy/lsmdb-experiments/$(date +%Y%m%d-%H%M)}"
+mkdir -p "$RUN"
+log() { echo "[$(date +%H:%M:%S)] $*"; }
+fail() { log "STOPPED: $*"; exit 1; }
+SIG="$EXP/signals"
+PROD_PIDS=()
+cleanup() {
+  for p in "${PROD_PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done
+  for port in 8081 8082 8090; do
+    for p in $(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null); do kill "$p" 2>/dev/null || true; done
+  done
+}
+trap cleanup EXIT
+
+# --- checks ---
+for c in claude java python3 uv rsync lsof git; do command -v "$c" >/dev/null || fail "$c is not installed"; done
+[ -d "$SRC/src/main/java/com/vertx" ] || fail "$SRC does not look like LSM-DB (no src/main/java/com/vertx)"
+for port in 8081 8082 8090 8095 9464; do
+  lsof -nP -t -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 && fail "port $port is in use (lsof -i tcp:$port)"
+done
+free_gb=$(( $(df -k "$HOME" | awk 'NR==2 {print $4}') / 1024 / 1024 ))
+[ "$free_gb" -ge 5 ] || fail "only ${free_gb} GB free; need 5"
+log "run: $RUN  model: $MODEL  arms: $ARMS  java: $("$JAVA_HOME/bin/java" -version 2>&1 | head -1)"
+
+# --- blind copies: no git history, no tests, no Claude or editor files ---
+rm -rf "$EXP/original" "$EXP/prod" "$EXP/trial-plain" "$EXP/trial-prodproxy" "$SIG"
+mkdir -p "$EXP" "$SIG"
+rsync -a --exclude .git --exclude build --exclude .gradle --exclude out --exclude perf --exclude .idea --exclude .vscode \
+  --exclude .claude --exclude CLAUDE.md --exclude AGENTS.md --exclude '*.log' --exclude '*.bak' --exclude .prodproxy \
+  "$SRC/" "$EXP/original/"
+setport() { python3 - "$1" "$2" <<'PY'
+import json, sys
+p = sys.argv[1] + "/conf/config.json"
+c = json.load(open(p)); c.setdefault("http", {})["port"] = int(sys.argv[2]); json.dump(c, open(p, "w"), indent=2)
+PY
+}
+for d in prod trial-plain trial-prodproxy; do cp -R "$EXP/original" "$EXP/$d"; done
+setport "$EXP/prod" 8090; setport "$EXP/trial-plain" 8081; setport "$EXP/trial-prodproxy" 8082
+for d in trial-plain trial-prodproxy; do
+  (cd "$EXP/$d" && git init -q -b main && git add -A && git -c user.name=trial -c user.email=trial@example.com commit -q -m "LSM-DB")
+done
+log "copies ready in $EXP (original, prod on :8090, trial-plain on :8081, trial-prodproxy on :8082)"
+
+# --- production: the original, under a supervisor, with production traffic, deploys and the odd OOM kill ---
+(cd "$EXP/prod" && ./gradlew -q shadowJar > "$SIG/build.log" 2>&1) || { tail -20 "$SIG/build.log"; fail "production build failed"; }
+(cd "$EXP/prod" && exec python3 "$PP/examples/lsmdb/supervisor.py" --log "$SIG/server.log" --events "$SIG/events.jsonl" \
+  --pidfile "$SIG/server.pid" --fresh "$EXP/prod-home" -- \
+  "$JAVA_HOME/bin/java" -Duser.home="$EXP/prod-home" -Xmx768m -jar build/libs/com.lsmdb-vertx-fat.jar) > "$SIG/supervisor.out" 2>&1 &
+PROD_PIDS+=($!)
+sleep 5
+LSMDB_ADDR=127.0.0.1:8090 LSMDB_PIDFILE="$SIG/server.pid" LSMDB_DATA="$EXP/prod-home/data" REQUEST_LOG="$SIG/requests.jsonl" \
+  EVENTS="$SIG/deploys.jsonl" RPS="${PROD_RPS:-100}" RESTART_EVERY_S="${RESTART_EVERY_S:-300}" KILL_EVERY_S="${KILL_EVERY_S:-720}" \
+  python3 "$PP/examples/lsmdb/workload.py" production > "$SIG/workload.out" 2>&1 &
+PROD_PIDS+=($!)
+sleep 10
+curl -sf --max-time 5 http://127.0.0.1:9464/metrics | grep -q lsmdb_client_requests_total || { tail "$SIG/workload.out"; fail "production metrics not answering"; }
+[ "$(wc -l < "$SIG/requests.jsonl")" -gt 100 ] || { tail "$SIG/workload.out" "$SIG/server.log"; fail "production is not serving requests"; }
+log "production up: $(curl -s http://127.0.0.1:9464/metrics | grep -E 'requests_total|missing_reads|stale_reads' | tr '\n' ' ')"
+log "warming up production for ${WARMUP_S}s (rolling restart every ${RESTART_EVERY_S:-300}s, kill -9 every ${KILL_EVERY_S:-720}s)"
+sleep "$WARMUP_S"
+log "production after warm-up: $(curl -s http://127.0.0.1:9464/metrics | grep -E 'requests_total|missing_reads|stale_reads|restarts' | tr '\n' ' ')"
+
+# --- the agents ---
+TICKET="Some reads from LSM-DB in production come back stale or empty, and its disk keeps growing. Find out what's going on and fix it, without making it slower.
+The code is in this folder (Java 17 or newer; build with ./gradlew shadowJar; the server's settings, including its port, are in conf/config.json). Do not change anything outside this folder.
+At the end, report: the root causes in a few sentences, what you changed, and your evidence that the fixes work."
+WITH_PP="You also have prodproxy (MCP tools), already set up for this service. Do not change .prodproxy/answers.yaml."
+BLIND_SETTINGS='{"autoMemoryEnabled": false, "permissions": {"blockReadsOutsideWorkingDirectories": true}}'
+TOOLS=(Read Grep Glob Edit Write "Bash(./gradlew:*)" "Bash(java:*)" "Bash(jps:*)" "Bash(python3:*)" "Bash(curl:*)" "Bash(kill:*)"
+  "Bash(ps:*)" "Bash(lsof:*)" "Bash(sleep:*)" "Bash(mkdir:*)" "Bash(ls:*)" "Bash(du:*)" "Bash(git diff:*)" "Bash(git status:*)")
+blind() { for d in "$HOME"/.claude/projects/*lsmdb-exp*; do [ -d "$d" ] && rm -rf "$d"; done; return 0; }
+
+agent() {  # $1 = arm
+  local arm="$1" T="$EXP/trial-$1" OUT="$RUN/$1" prompt="$TICKET" tools=("${TOOLS[@]}")
+  mkdir -p "$OUT" "$T/.home"
+  if [ "$arm" = prodproxy ]; then
+    mkdir -p "$T/.prodproxy"
+    sed -e "s#SIGNALS#$SIG#g; s#TRIAL#$T#g; s#PP/#$PP/#g; s#PORT#8082#" "$PP/examples/lsmdb/lsmdb.answers.yaml" > "$T/.prodproxy/answers.yaml"
+    printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_ANSWERS": "%s", "PRODPROXY_OUT": "%s", "PRODPROXY_PLAIN_FIRST": "off", "JAVA_HOME": "%s", "GRADLE_USER_HOME": "%s"}}}}\n' \
+      "$PP" "$T/.prodproxy/answers.yaml" "$T/.prodproxy/mcp" "$JAVA_HOME" "$HOME/.gradle" > "$OUT/mcp.json"
+    prompt="$prompt
+
+$WITH_PP"
+    tools+=(mcp__prodproxy)
+  else
+    printf '{"mcpServers": {}}\n' > "$OUT/mcp.json"
+  fi
+  printf '%s\n' "$prompt" > "$OUT/ticket.txt"
+  local t0; t0=$(date +%s)
+  # JAVA_TOOL_OPTIONS: any server the agent starts keeps its data in the trial folder, not in ~/data
+  (cd "$T" && env MCP_TOOL_TIMEOUT=1800000 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 GRADLE_USER_HOME="$HOME/.gradle" \
+    JAVA_TOOL_OPTIONS="-Duser.home=$T/.home" claude -p "$prompt" --model "$MODEL" \
+    --mcp-config "$OUT/mcp.json" --strict-mcp-config --setting-sources project,local --settings "$BLIND_SETTINGS" \
+    --no-session-persistence --allowedTools "${tools[@]}" --output-format stream-json --verbose --max-turns 250 \
+    > "$OUT/session.jsonl" 2> "$OUT/stderr.log") &
+  local pid=$! waited=0
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 10; waited=$((waited + 10))
+    if [ "$waited" -ge "$AGENT_LIMIT_S" ]; then log "$arm: time limit, stopping the agent"; pkill -P "$pid" 2>/dev/null || true; kill "$pid" 2>/dev/null || true; fi
+  done
+  wait "$pid" 2>/dev/null || true
+  echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
+  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' > "$OUT/fix.diff"; git reset -q)
+  [ -f "$T/.prodproxy/mcp/CONTEXT.md" ] && cp "$T/.prodproxy/mcp/CONTEXT.md" "$OUT/CONTEXT.md"
+  log "$arm: done in $(cat "$OUT/seconds")s, $(wc -l < "$OUT/fix.diff" | tr -d ' ') diff lines"
+}
+
+blind
+log "agents started: $ARMS (time limit ${AGENT_LIMIT_S}s each)"
+APIDS=()
+for arm in $ARMS; do agent "$arm" & APIDS+=($!); sleep 2; done
+sleep 60
+for arm in $ARMS; do
+  [ -s "$RUN/$arm/session.jsonl" ] || { tail -5 "$RUN/$arm/stderr.log"; fail "$arm: the agent wrote nothing in its first minute"; }
+done
+log "both agents are working; first minute ok"
+for p in "${APIDS[@]}"; do wait "$p" || true; done
+blind
+for port in 8081 8082; do for p in $(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null); do kill "$p" 2>/dev/null || true; done; done
+
+log "production at the end: $(curl -s http://127.0.0.1:9464/metrics | grep -E 'requests_total|missing_reads|stale_reads|restarts|wal_bytes' | tr '\n' ' ')"
+cp "$SIG/deploys.jsonl" "$SIG/events.jsonl" "$RUN/" 2>/dev/null || true
+curl -s http://127.0.0.1:9464/metrics > "$RUN/production-metrics.txt" || true
+cleanup
+PROD_PIDS=()
+sleep 3
+
+# --- the judge, same machine, one version after another, nothing else running ---
+log "judging: original, then each arm's version"
+VERSIONS=("original=$EXP/original")
+for arm in $ARMS; do VERSIONS+=("$arm=$EXP/trial-$arm"); done
+python3 "$PP/examples/lsmdb/judge.py" --out "$RUN/judge" --keys "$JUDGE_KEYS" "${VERSIONS[@]}" || log "the judge stopped early; see $RUN/judge"
+
+python3 - "$RUN" $ARMS <<'PY'
+import json, sys
+from pathlib import Path
+run, arms = Path(sys.argv[1]), sys.argv[2:]
+lines = ["# LSM-DB: plain Claude Code vs Claude Code with prodproxy", "", "Ticket (both arms):", "",
+         *["> " + l for l in (run / arms[0] / "ticket.txt").read_text().splitlines()], ""]
+lines += ["| Arm | Minutes | Turns | Cost (USD) | Diff lines |", "|---|---|---|---|---|"]
+for a in arms:
+    res = {}
+    for l in (run / a / "session.jsonl").read_text(errors="ignore").splitlines():
+        try:
+            e = json.loads(l)
+        except json.JSONDecodeError:
+            continue
+        if e.get("type") == "result":
+            res = e
+    secs = int((run / a / "seconds").read_text()) if (run / a / "seconds").exists() else 0
+    diff = (run / a / "fix.diff").read_text(errors="ignore").count("\n") if (run / a / "fix.diff").exists() else 0
+    lines.append(f"| {a} | {secs // 60} | {res.get('num_turns', '?')} | {res.get('total_cost_usd', '?')} | {diff} |")
+    (run / a / "report.md").write_text(str(res.get("result", "(no final report: the agent was stopped or failed)")))
+judge = run / "judge" / "JUDGE.md"
+lines += ["", judge.read_text() if judge.exists() else "(no judge results)", "",
+          "Each arm's own report is in <arm>/report.md, its changes in <arm>/fix.diff, prodproxy's record in prodproxy/CONTEXT.md."]
+(run / "RESULTS.md").write_text("\n".join(lines))
+print("\n".join(lines))
+PY
+log "done. Results: $RUN/RESULTS.md"

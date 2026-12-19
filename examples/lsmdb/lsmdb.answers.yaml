@@ -1,0 +1,56 @@
+# prodproxy against LSM-DB (Java, Vert.x HTTP key-value store), for the with/without experiment.
+# The experiment's run script copies this into the trial copy as .prodproxy/answers.yaml and fills in SIGNALS
+# (production's signal folder), PP (the prodproxy checkout) and PORT (the port in the trial's conf/config.json).
+
+service:
+  name: lsmdb
+  repo: TRIAL
+  start: "java -jar build/libs/com.lsmdb-vertx-fat.jar (HTTP on the port in conf/config.json; data under ~/data)"
+  health: "HTTP GET /latest/element/<id>: 200 or 404 means it is serving"
+  dependencies:
+    - "none: a single process with a write-ahead log and segment files on local disk"
+  deployment: "runs under a supervisor that restarts it when it exits; rolling deploys send it SIGTERM, and it is sometimes OOM-killed"
+
+# Production's requests, as the clients saw them (one line per request; the newest 50,000 are read. A stale or
+# missing read is marked). degraded = stale_read: an older version than one already acknowledged; missing_read: 404 for
+# a key that had an acknowledged write.
+logs:
+  mode: file
+  path: SIGNALS/requests.jsonl
+
+# The server's own log (stdout, stamped by the supervisor), and its starts and exits.
+app_logs:
+  mode: file
+  path: SIGNALS/server.log
+  events: SIGNALS/events.jsonl
+  service: lsmdb
+
+metrics:
+  mode: scrape
+  url: http://127.0.0.1:9464/metrics
+  prefix: lsmdb_
+
+approval:
+  policy: read-only
+
+replica:
+  cwd: TRIAL
+  build: "./gradlew -q shadowJar"
+  start: >-
+    python3 PP/examples/lsmdb/supervisor.py --log TRIAL/.prodproxy/replica-server.log --events TRIAL/.prodproxy/replica-events.jsonl
+    --pidfile TRIAL/.prodproxy/replica.pid --fresh TRIAL/.prodproxy/replica-home --
+    java -Duser.home=TRIAL/.prodproxy/replica-home -Xmx768m -jar build/libs/com.lsmdb-vertx-fat.jar
+  port: PORT
+  health: tcp
+  health_timeout_s: 120
+
+# Production-shaped load against the replica, with a rolling deploy (SIGTERM) and an OOM kill (SIGKILL) during the
+# run, then a read of every acknowledged key. The summary counts stale and missing reads.
+load:
+  script: "python3 PP/examples/lsmdb/workload.py replay"
+  env:
+    LSMDB_PIDFILE: TRIAL/.prodproxy/replica.pid
+    RESTARTS: "rolling@0.45,kill@0.75"
+    KEYS: "20000"
+  scale: 1.0
+  concurrency: 16

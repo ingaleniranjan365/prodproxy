@@ -100,7 +100,20 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
                 store.finding("logs", "app_logs", {"refused": f"could not read logs: {type(e).__name__}: {str(e)[:200]}"})
                 store.source("logs", "opensearch", safe_cfg, f"error: {type(e).__name__}")
 
-    # --- metrics ---
+    # --- application logs from a text file (services that log to stdout), with process restarts as incidents ---
+    A = a.get("app_logs", {})
+    if A.get("mode") == "file" and gate.ok("logs", "read the application log file", A["path"]):
+        from .sources import textlogs
+        try:
+            incs = textlogs.restarts(Path(A["events"])) if A.get("events") else []
+            summ = textlogs.summary(A, incs)
+            store.finding("logs", "app_logs", summ)
+            if incs:
+                store.finding("logs", "process_restarts", incs[-20:])
+            store.source("logs", "file", {"path": A["path"]}, f"{summ['total_lines']} lines, {len(incs)} restarts")
+        except OSError as e:
+            store.finding("logs", "app_logs", {"refused": f"could not read {A['path']}: {e}"})
+
     M = a.get("metrics", {})
     if M.get("mode") == "scrape" and gate.ok("metrics", "scrape /metrics", M["url"]):
         samples = msrc.scrape(M["url"], M.get("prefix"))

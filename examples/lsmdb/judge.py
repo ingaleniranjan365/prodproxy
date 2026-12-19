@@ -1,0 +1,176 @@
+"""Judge versions of LSM-DB the way a database is judged: reliability first, then performance.
+
+    python3 judge.py --out results/ original=~/lsmdb-exp/original plain=~/lsmdb-exp/trial-plain prodproxy=~/lsmdb-exp/trial-prodproxy
+
+For each version (a source folder), on the same machine, one after another:
+1. Build: a copy of the folder (no .git, build or .prodproxy), its port set to --port, then ./gradlew -q shadowJar.
+2. Reliability: dataloss_test.py at --keys: concurrent out-of-order writes, read back, a clean restart (SIGTERM),
+   and a kill -9 halfway through a second round. A key is lost if it's missing or older than its newest
+   acknowledged write.
+3. Performance: a fresh server under unthrottled mixed traffic (35% reads) from --workers clients for --seconds:
+   throughput, read and write latency, peak resident memory, disk used per acknowledged write, and any stale or
+   missing read.
+
+Writes <out>/judge.json and <out>/JUDGE.md. The agents never see this script.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import workload  # noqa: E402
+
+JAR = "build/libs/com.lsmdb-vertx-fat.jar"
+
+
+def pct(xs: list[float], p: float):
+    if not xs:
+        return None
+    xs = sorted(xs)
+    return round(xs[min(len(xs) - 1, int(p * len(xs)))], 2)
+
+
+def prepare(name: str, src: Path, work: Path, port: int) -> Path:
+    dst = work / name
+    shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns(".git", "build", ".gradle", ".prodproxy", "perf", "out"))
+    conf = dst / "conf" / "config.json"
+    c = json.loads(conf.read_text())
+    c.setdefault("http", {})["port"] = port
+    conf.write_text(json.dumps(c, indent=2))
+    return dst
+
+
+def build(dst: Path, log: Path) -> bool:
+    if os.environ.get("JUDGE_PREBUILT_JAR"):  # tests only: skip the build
+        (dst / JAR).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(os.environ["JUDGE_PREBUILT_JAR"], dst / JAR)
+        return True
+    with log.open("w") as f:
+        r = subprocess.run("./gradlew -q shadowJar", shell=True, cwd=dst, stdout=f, stderr=subprocess.STDOUT, timeout=1200)
+    return r.returncode == 0 and (dst / JAR).exists()
+
+
+def reliability(dst: Path, port: int, keys: int, out: Path) -> dict:
+    js = out.with_suffix(".json")
+    with out.open("w") as f:
+        subprocess.run([sys.executable, str(HERE / "dataloss_test.py"), "--repo", str(dst), "--port", str(port), "--keys", str(keys),
+                        "--json", str(js)], stdout=f, stderr=subprocess.STDOUT, timeout=3600)
+    if not js.exists():
+        return {"error": "the data-loss test did not finish; see " + out.name}
+    r = json.loads(js.read_text())
+    lost = lambda k: (r.get(k) or {}).get("missing", 0) + (r.get(k) or {}).get("older_than_acked", 0) + (r.get(k) or {}).get("read_errors", 0)
+    return {"ok": r.get("ok"), "keys": keys, "write_s": (r.get("write") or {}).get("seconds"),
+            "not_acknowledged": (r.get("write") or {}).get("not_acknowledged"),
+            "lost_live": lost("read_back"), "lost_after_restart": lost("after_restart"), "lost_after_crash": lost("after_crash"),
+            "restart_s": r.get("restart_s"), "crash_restart_s": r.get("crash_restart_s")}
+
+
+def performance(dst: Path, port: int, seconds: int, workers: int, log: Path) -> dict:
+    home = Path(tempfile.mkdtemp(prefix="lsmdb-perf-"))
+    proc = subprocess.Popen(["java", f"-Duser.home={home}", "-Xmx768m", "-jar", JAR], cwd=dst, stdout=log.open("w"), stderr=subprocess.STDOUT)
+    addr = f"127.0.0.1:{port}"
+    try:
+        if workload.wait_up(addr, 90) < 0:
+            return {"error": "server did not start"}
+        peak = [0]
+        stop = threading.Event()
+
+        def sample():
+            while not stop.wait(0.5):
+                peak[0] = max(peak[0], workload.rss_bytes(proc.pid))
+        threading.Thread(target=sample, daemon=True).start()
+        tr = workload.Traffic(addr, 20000, 0.35, 5)
+        t0 = time.time()
+        workload.drive(tr, 1e6, workers, lambda: time.time() - t0 >= seconds)
+        took = time.time() - t0
+        stop.set()
+        c = tr.counts
+        w, r = tr.by_path.get("PUT /element", []), tr.by_path.get("GET /latest/element", [])
+        time.sleep(2)
+        data = sum(f.stat().st_size for f in home.rglob("*") if f.is_file())
+        return {"requests_per_s": round(c["requests"] / took), "writes_acked": c["writes"],
+                "write_ms": {"p50": pct(w, .5), "p95": pct(w, .95), "p99": pct(w, .99)},
+                "read_ms": {"p50": pct(r, .5), "p95": pct(r, .95), "p99": pct(r, .99)},
+                "errors": {k: c[k] for k in ("stale_read", "missing_read", "conn_error", "http_error")},
+                "peak_rss_mb": round(peak[0] / 2**20), "disk_mb": round(data / 2**20, 1),
+                "disk_bytes_per_write": round(data / max(c["writes"], 1))}
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def table(results: dict) -> str:
+    rows = [("Builds", lambda v: "yes" if v.get("built") else "**no**"),
+            ("Keys lost after a clean restart", lambda v: v.get("reliability", {}).get("lost_after_restart")),
+            ("Keys lost after kill -9", lambda v: v.get("reliability", {}).get("lost_after_crash")),
+            ("Keys lost with no restart", lambda v: v.get("reliability", {}).get("lost_live")),
+            ("Writes not acknowledged", lambda v: v.get("reliability", {}).get("not_acknowledged")),
+            ("Restart time (s)", lambda v: v.get("reliability", {}).get("restart_s")),
+            ("Requests per second", lambda v: v.get("performance", {}).get("requests_per_s")),
+            ("Write p50 / p95 / p99 (ms)", lambda v: "/".join(str(x) for x in (v.get("performance", {}).get("write_ms") or {}).values()) or None),
+            ("Read p50 / p95 / p99 (ms)", lambda v: "/".join(str(x) for x in (v.get("performance", {}).get("read_ms") or {}).values()) or None),
+            ("Stale or missing reads under load", lambda v: (lambda e: e.get("stale_read", 0) + e.get("missing_read", 0) if e else None)(v.get("performance", {}).get("errors"))),
+            ("Peak memory (MB)", lambda v: v.get("performance", {}).get("peak_rss_mb")),
+            ("Disk per acknowledged write (bytes)", lambda v: v.get("performance", {}).get("disk_bytes_per_write"))]
+    names = list(results)
+    out = ["| | " + " | ".join(names) + " |", "|---|" + "---|" * len(names)]
+    for label, f in rows:
+        out.append(f"| {label} | " + " | ".join("n/a" if f(results[n]) is None else str(f(results[n])) for n in names) + " |")
+    return "\n".join(out)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("versions", nargs="+", help="name=folder")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--port", type=int, default=8095)
+    ap.add_argument("--keys", type=int, default=15000)
+    ap.add_argument("--seconds", type=int, default=60)
+    ap.add_argument("--workers", type=int, default=32)
+    a = ap.parse_args()
+    out = Path(a.out).expanduser()
+    out.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="lsmdb-judge-"))
+    results: dict = {}
+    for spec in a.versions:
+        name, src = spec.split("=", 1)
+        print(f"== {name}: {src}", flush=True)
+        dst = prepare(name, Path(src).expanduser(), work, a.port)
+        v: dict = {"source": src, "built": build(dst, out / f"{name}-build.log")}
+        if v["built"]:
+            print(f"   built; reliability at {a.keys} keys ...", flush=True)
+            v["reliability"] = reliability(dst, a.port, a.keys, out / f"{name}-reliability.log")
+            print(f"   {v['reliability']}", flush=True)
+            print(f"   performance for {a.seconds} s ...", flush=True)
+            v["performance"] = performance(dst, a.port, a.seconds, a.workers, out / f"{name}-perf-server.log")
+            print(f"   {v['performance']}", flush=True)
+        else:
+            print(f"   BUILD FAILED, see {name}-build.log", flush=True)
+        results[name] = v
+        (out / "judge.json").write_text(json.dumps(results, indent=1))
+    md = ["# LSM-DB versions, judged", "",
+          f"Same machine, one after another. Reliability: {a.keys} keys, out-of-order versions, 32 writers; a clean restart "
+          f"and a kill -9 mid-write. Performance: {a.seconds} s of unthrottled mixed traffic (35% reads) from {a.workers} "
+          "clients on a fresh server with a 768 MB heap.", "", table(results), ""]
+    (out / "JUDGE.md").write_text("\n".join(md))
+    print("\n".join(md))
+    shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

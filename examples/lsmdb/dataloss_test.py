@@ -68,7 +68,12 @@ class Server:
     def stop(self, crash: bool = False) -> None:
         if self.proc and self.proc.poll() is None:
             self.proc.send_signal(signal.SIGKILL if crash else signal.SIGTERM)
-            self.proc.wait(timeout=60)
+            try:
+                self.proc.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                print("  server did not stop within 60 s of SIGTERM; killing it")
+                self.proc.kill()
+                self.proc.wait(timeout=30)
 
 
 def put(port: int, key: str, t: str, body: bytes) -> tuple[bool, str]:
@@ -181,6 +186,7 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=32)
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--keep", action="store_true", help="keep the data folder afterwards")
+    ap.add_argument("--json", default="", help="also write the results to this JSON file")
     a = ap.parse_args()
     root = Path(a.repo).expanduser().resolve()
     jar = Path(a.jar).expanduser() if a.jar else root / "build/libs/com.lsmdb-vertx-fat.jar"
@@ -191,19 +197,25 @@ def main() -> None:
     srv = Server(jar, home, a.port, log, root)
     print(f"data folder: {home}\nserver log: {log}")
     ok = True
+    res: dict = {}
     try:
         # 1. Concurrent, out-of-order writes, then read everything back
-        print(f"started in {srv.start():.1f} s")
+        res["start_s"] = round(srv.start(), 2)
+        print(f"started in {res['start_s']:.1f} s")
         writes = workload(a.keys, a.max_versions, a.seed)
         print(f"1. writing {len(writes)} versions of {a.keys} keys with {a.workers} writers ...")
         w = write_all(a.port, writes, a.workers)
         print(f"   {w['count']} writes in {w['seconds']} s, {sum(w['failures'].values())} not acknowledged {w['failures'] or ''}")
-        ok &= report("read back", verify(a.port, w["acked"], w["sent"], a.workers))
+        res["write"] = {k: w[k] for k in ("count", "seconds")} | {"not_acknowledged": sum(w["failures"].values())}
+        res["read_back"] = verify(a.port, w["acked"], w["sent"], a.workers)
+        ok &= report("read back", res["read_back"])
 
         # 2. Clean restart
         srv.stop()
-        print(f"2. clean restart (SIGTERM): started again in {srv.start():.1f} s")
-        ok &= report("after restart", verify(a.port, w["acked"], w["sent"], a.workers))
+        res["restart_s"] = round(srv.start(), 2)
+        print(f"2. clean restart (SIGTERM): started again in {res['restart_s']:.1f} s")
+        res["after_restart"] = verify(a.port, w["acked"], w["sent"], a.workers)
+        ok &= report("after restart", res["after_restart"])
 
         # 3. Crash in the middle of a second round of writes
         writes2 = workload(a.keys, a.max_versions, a.seed + 1)
@@ -225,8 +237,10 @@ def main() -> None:
                 expected[k] = t
         acked_n = state["done"][0] - sum(state.get("failures", {}).values())
         print(f"   killed after {acked_n} acknowledged writes in this round")
-        print(f"   started again in {srv.start():.1f} s")
-        ok &= report("after crash", verify(a.port, expected, state.get("sent", {}), a.workers))
+        res["crash_restart_s"] = round(srv.start(), 2)
+        print(f"   started again in {res['crash_restart_s']:.1f} s")
+        res["after_crash"] = verify(a.port, expected, state.get("sent", {}), a.workers)
+        ok &= report("after crash", res["after_crash"])
     finally:
         srv.stop()
         if not a.keep:
@@ -234,6 +248,8 @@ def main() -> None:
                 shutil.copy(log, root / "build" / "dataloss-server.log")
             shutil.rmtree(home, ignore_errors=True)
     print("RESULT:", "no data loss found" if ok else "DATA LOSS FOUND")
+    if a.json:
+        Path(a.json).write_text(json.dumps({"ok": ok, **res}, indent=1, default=str))
     sys.exit(0 if ok else 1)
 
 

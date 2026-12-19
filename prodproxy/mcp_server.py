@@ -242,9 +242,15 @@ async def production_logs(text: str = "", level: str = "", start: str = "", end:
     def run():
         s = _session(answers_path, out_dir)
         _require_plain(s)
+        A = s.answers.get("app_logs", {})
+        if A.get("mode") == "file":
+            if not s.gate.ok("logs", f"search the application log file for text={text!r} level={level!r} {start}..{end}", A["path"]):
+                return "not approved"
+            from .sources import textlogs
+            return _j(textlogs.search(A, text, level, start, end, limit))
         L = s.answers.get("logs", {})
         if L.get("mode") != "opensearch":
-            return "no application log source in the answers file (logs.mode: opensearch)"
+            return "no application log source in the answers file (logs.mode: opensearch, or app_logs.mode: file)"
         cfg = {**L, "base_url": resolve(L["base_url"])}
         if not s.gate.ok("logs", f"search {cfg.get('index', 'otel-logs-*')} for {cfg['service']}: text={text!r} level={level!r} {start}..{end}",
                          cfg["base_url"]):
