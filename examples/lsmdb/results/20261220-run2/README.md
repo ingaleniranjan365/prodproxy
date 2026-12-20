@@ -37,6 +37,9 @@ stale and 5,126 missing keys before, and 0 and 0 after.
   scenario, plain broke the speed requirement in one of two runs, and prodproxy kept it in both. Two runs aren't a
   rate. The honest reading is that this scenario mostly sits within what a plain agent can fix, with an occasional
   costly miss.
+- **Blind:** neither agent read earlier results or docs. The transcripts were checked by hand: the only attempt
+  outside its own copy was the prodproxy agent trying to read the load script in the prodproxy checkout, and that
+  command was refused.
 - **Next:** `merge-stale`, a scenario built so that the obvious, code-visible fixes aren't enough.
 
 ## Files

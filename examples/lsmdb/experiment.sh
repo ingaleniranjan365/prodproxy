@@ -123,7 +123,9 @@ agent() {  # $1 = arm
   mkdir -p "$OUT" "$T/.home"
   if [ "$arm" = prodproxy ]; then
     mkdir -p "$T/.prodproxy"
-    sed -e "s#SIGNALS#$SIG#g; s#TRIAL#$T#g; s#PP/#$PP/#g; s#PORT#8082#; s#REPLAY_RESTARTS#$REPLAY_RESTARTS#; s#REPLAY_KEYS#$REPLAY_KEYS#" "$PP/examples/lsmdb/lsmdb.answers.yaml" > "$T/.prodproxy/answers.yaml"
+    mkdir -p "$EXP/harness/examples/lsmdb"
+    cp "$PP/examples/lsmdb/supervisor.py" "$PP/examples/lsmdb/workload.py" "$EXP/harness/examples/lsmdb/"
+    sed -e "s#SIGNALS#$SIG#g; s#TRIAL#$T#g; s#PP/#$EXP/harness/#g; s#PORT#8082#; s#REPLAY_RESTARTS#$REPLAY_RESTARTS#; s#REPLAY_KEYS#$REPLAY_KEYS#" "$PP/examples/lsmdb/lsmdb.answers.yaml" > "$T/.prodproxy/answers.yaml"
     printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_ANSWERS": "%s", "PRODPROXY_OUT": "%s", "PRODPROXY_PLAIN_FIRST": "off", "JAVA_HOME": "%s", "GRADLE_USER_HOME": "%s"}}}}\n' \
       "$PP" "$T/.prodproxy/answers.yaml" "$T/.prodproxy/mcp" "$JAVA_HOME" "$HOME/.gradle" > "$OUT/mcp.json"
     prompt="$prompt
@@ -181,7 +183,7 @@ for arm in $ARMS; do VERSIONS+=("$arm=$EXP/trial-$arm"); done
 python3 "$PP/examples/lsmdb/judge.py" --out "$RUN/judge" --keys "$JUDGE_KEYS" $JUDGE_ARGS "${VERSIONS[@]}" || log "the judge stopped early; see $RUN/judge"
 
 python3 - "$RUN" $ARMS <<'PY'
-import json, sys
+import json, re, sys
 from pathlib import Path
 run, arms = Path(sys.argv[1]), sys.argv[2:]
 lines = [f"# LSM-DB: plain Claude Code vs Claude Code with prodproxy ({run.name})", "", "Ticket (both arms):", "",
@@ -204,6 +206,25 @@ for a in arms:
     cost = res.get("total_cost_usd")
     lines.append(f"| {a} | {secs // 60} | {'?' if cost is None else round(cost, 2)} | +{plus} / -{minus} | {diff} |")
     (run / a / "report.md").write_text(str(res.get("result", "(no final report: the agent was stopped or failed)")))
+audit = []
+for a in arms:
+    trial = f"/lsmdb-exp/trial-{a}"
+    own_results = f".claude/projects/-{str(Path.home()).strip('/').replace('/', '-')}-lsmdb-exp-trial-{a}/"
+    bad = []
+    for l in (run / a / "session.jsonl").read_text(errors="ignore").splitlines():
+        try:
+            e = json.loads(l)
+        except json.JSONDecodeError:
+            continue
+        for c in (e.get("message") or {}).get("content", []) if e.get("type") == "assistant" else []:
+            if c.get("type") != "tool_use" or c.get("name", "").startswith("mcp__"):
+                continue
+            text = json.dumps(c.get("input"))
+            for path in re.findall(r"(?<![\w.])(?:/Users|/home|~)/[^\s\"'|;)]+", text):
+                if trial not in path and own_results not in path:
+                    bad.append(f"{c['name']}: {path}")
+    audit.append(f"- {a}: {len(bad)} tool call(s) named a path outside its trial copy" + "".join(f"\n  - `{b}`" for b in bad[:20]))
+lines += ["", "Blindness check (paths outside each arm's own copy that its tool calls named; reads there may have been refused):", "", *audit]
 judge = run / "judge" / "JUDGE.md"
 lines += ["", judge.read_text() if judge.exists() else "(no judge results)", "",
           "Each arm's own report is in <arm>/report.md, its changes in <arm>/fix.diff, prodproxy's record in prodproxy/CONTEXT.md."]

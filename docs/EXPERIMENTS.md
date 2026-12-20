@@ -36,6 +36,12 @@ setups follow these rules:
   `autoMemoryEnabled: false`), user settings and `~/.claude/CLAUDE.md` aren't loaded
   (`--setting-sources project,local`), transcripts aren't saved (`--no-session-persistence`), reads outside the trial
   copy are blocked, and Claude Code's folder for the trial copy is wiped before and after.
+- **Nothing that points at earlier results.** Trial copies are made from the project itself, never from the
+  prodproxy repo where results are published. In LSM-DB runs, the scripts the replica needs are copied to a separate
+  folder, so the agent's config doesn't point into the prodproxy checkout either.
+- **Checked after every run.** Each LSM-DB run's RESULTS.md lists every path outside the arm's own copy that its
+  tool calls named. Runs 1 and 2 were checked by hand: no agent read earlier results or docs. In run 2 the prodproxy
+  agent tried to read the load script in the prodproxy checkout, and the command was refused.
 - **Nothing else is touched.** These switches apply only to trial sessions; the developer's own settings stay as they are.
 - **Same tools in every arm.** The arms differ only in the prodproxy MCP server, which runs with
   `PRODPROXY_PLAIN_FIRST=off` so the arms stay independent.
