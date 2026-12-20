@@ -49,8 +49,8 @@ These are the ideas prodproxy is built on, and where each one lives in the code.
 ## Try without it first
 
 prodproxy is for the bugs your agent can't fix by reading the code. Its loop (production signals, a replica, replays)
-costs far more time and tokens than a plain fix, so it asks for evidence that a plain fix failed before it starts.
-See [docs/PLAIN_FIRST.md](docs/PLAIN_FIRST.md).
+takes longer and uses more tokens than a normal fix, so at the start of a task your agent asks whether to go ahead
+with prodproxy or try a normal fix first. The choice is yours. See [docs/PLAIN_FIRST.md](docs/PLAIN_FIRST.md).
 
 ## Go as deep as you like
 

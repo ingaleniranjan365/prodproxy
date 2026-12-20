@@ -89,5 +89,5 @@ are the rules every run follows (`examples/otel-demo/experiment/run.sh` enforces
    was 39% slower, though its report claimed it was faster. prodproxy's version kept the original's speed, at 30%
    more cost.
 5. **Run 3, plain first** ([PLAIN_FIRST.md](PLAIN_FIRST.md)): plain runs on every candidate first; prodproxy runs only
-   on the bugs where plain fixes fail the grader, and gets the failed fix as `plain_attempt`. The first candidate from a
+   on the bugs where plain fixes fail the grader, and its ticket includes the failed fix and its grade. The first candidate from a
    real project is LSM-DB's restart loss.

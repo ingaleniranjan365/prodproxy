@@ -82,7 +82,6 @@ def write(store: Store, answers: dict, out: Path) -> Path:
         "Use it to build features, optimise, or reproduce and fix bugs against a local replica that behaves like production.",
         "",
         *(["## Task", task, ""] if task else []),
-        *(["## Fix tried without prodproxy", plain, ""] if (plain := store.latest("task").get("plain_attempt")) else []),
         "## Run it locally",
         f"- Repo: `{svc['repo']}`",
         f"- Start: `{svc.get('start') or answers.get('replica', {}).get('start', '?')}` (the replica ran on port {replica.get('port', '?')})",

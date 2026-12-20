@@ -1,4 +1,4 @@
-"""prodproxy's deeper tools wait for evidence that a fix without prodproxy failed, unless PRODPROXY_PLAIN_FIRST says otherwise."""
+"""prodproxy's heavy tools wait until the developer chooses prodproxy over a normal fix, unless PRODPROXY_PLAIN_FIRST says otherwise."""
 import importlib
 import json
 import os
@@ -11,8 +11,6 @@ import anyio
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 ANSWERS = str(ROOT / "examples/otel-demo/checkout.answers.yaml")
-EVIDENCE = ("Raised the retry backoff in checkout's charge call; go test passes, but the load script still "
-            "leaves 14% of orders pending after the payment outage ends.")
 
 
 def load(flag: str | None):
@@ -34,39 +32,40 @@ def refused(m, call) -> str:
 
 def main() -> None:
     m = load(None)
-    assert m.PLAIN_FIRST == "require"
-    assert m.PLAYBOOK.startswith("Before you start: Try this without prodproxy first.")
+    assert m.PLAIN_FIRST == "ask"
+    assert m.PLAYBOOK.startswith("Before you start, ask the developer"), m.PLAYBOOK[:80]
+    assert "prodproxy is the heavy option" in m.PLAIN_FIRST_MESSAGE
     out = tempfile.mkdtemp()
 
-    r = json.loads(anyio.run(lambda: m.start_task("orders stay pending after a payment outage", "", ANSWERS, out)))
-    assert r["plain_first"]["status"] == "missing" and r["plain_first"]["required"], r["plain_first"]
-    assert r["next"].startswith("fix it without prodproxy"), r["next"]
+    r = json.loads(anyio.run(lambda: m.start_task("orders stay pending after a payment outage", False, ANSWERS, out)))
+    assert r["plain_first"] == {"status": "ask the developer", "blocking": True, "message": m.PLAIN_FIRST_MESSAGE}, r["plain_first"]
+    assert r["next"].startswith("ask the developer"), r["next"]
     for tool in (m.collect_production_signals, m.start_replica):
-        assert refused(m, lambda: tool(ANSWERS, out)).startswith("plain_first: Try this without prodproxy first."), tool
-    assert "too short" in refused(m, lambda: m.start_task("orders stay pending", "tests pass", ANSWERS, out))
+        assert refused(m, lambda: tool(ANSWERS, out)).startswith("plain_first: ask the developer first"), tool
 
-    r = json.loads(anyio.run(lambda: m.start_task("orders stay pending after a payment outage", EVIDENCE, ANSWERS, out)))
-    assert r["plain_first"] == {"status": "evidence recorded", "plain_attempt": EVIDENCE}, r["plain_first"]
+    r = json.loads(anyio.run(lambda: m.start_task("orders stay pending after a payment outage", True, ANSWERS, out)))
+    assert r["plain_first"] == {"status": "developer chose prodproxy"}, r["plain_first"]
     assert r["next"].startswith("collect_production_signals")
     m._require_plain(m._session(ANSWERS, out))
-    assert "## Fix tried without prodproxy" in (Path(out) / "CONTEXT.md").read_text()
 
-    m._sessions.clear()  # a restarted server keeps the evidence of the current task
+    m._sessions.clear()  # a restarted server keeps the developer's choice for the current task
     m._require_plain(m._session(ANSWERS, out))
-    anyio.run(lambda: m.start_task("a new ticket", "", ANSWERS, out))  # a new task needs its own evidence
+    anyio.run(lambda: m.start_task("a new ticket", False, ANSWERS, out))  # a new task asks again
     assert refused(m, lambda: m.start_replica(ANSWERS, out)).startswith("plain_first:")
+
+    assert load("require").PLAIN_FIRST == "ask"  # the old setting name still works
 
     m = load("advise")
     out = tempfile.mkdtemp()
-    r = json.loads(anyio.run(lambda: m.start_task("orders stay pending", "", ANSWERS, out)))
-    assert r["plain_first"]["status"] == "missing" and not r["plain_first"]["required"]
+    r = json.loads(anyio.run(lambda: m.start_task("orders stay pending", False, ANSWERS, out)))
+    assert r["plain_first"]["status"] == "ask the developer" and not r["plain_first"]["blocking"]
     m._require_plain(m._session(ANSWERS, out))
 
     m = load("off")
     assert "Before you start" not in m.PLAYBOOK
     out = tempfile.mkdtemp()
-    r = json.loads(anyio.run(lambda: m.start_task("orders stay pending", "", ANSWERS, out)))
-    assert r["plain_first"]["status"].startswith("not checked"), r["plain_first"]
+    r = json.loads(anyio.run(lambda: m.start_task("orders stay pending", False, ANSWERS, out)))
+    assert r["plain_first"]["status"].startswith("off"), r["plain_first"]
     m._require_plain(m._session(ANSWERS, out))
 
     load(None)

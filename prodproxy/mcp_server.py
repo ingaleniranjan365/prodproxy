@@ -81,22 +81,25 @@ Never change production. prodproxy only reads production signals, and every read
 if os.environ.get("PRODPROXY_LADDER", "").strip().lower() in ("1", "true", "yes"):
     PLAYBOOK = LADDER_PLAYBOOK
 
-# Plain first: prodproxy's loop costs minutes and many tokens, so it is for bugs a plain fix did not solve.
-# require (default): production reads, the replica and replays wait for start_task(plain_attempt=...).
-# advise: say so, but don't block. off: no check (the with/without experiments, where the arms must be independent).
-PLAIN_FIRST = os.environ.get("PRODPROXY_PLAIN_FIRST", "require").strip().lower()
-if PLAIN_FIRST not in ("require", "advise", "off"):
-    PLAIN_FIRST = "require"
+# Plain first: prodproxy is the heavy option, and the developer decides when it's worth it. No evidence is asked for
+# or judged: the agent puts the choice to the developer and passes go_ahead=true once they choose prodproxy.
+# ask (default): production reads, the replica and replays wait for start_task(go_ahead=true).
+# advise: the agent passes the choice on, but nothing is blocked. off: no choice (the with/without experiments).
+PLAIN_FIRST = os.environ.get("PRODPROXY_PLAIN_FIRST", "ask").strip().lower()
+PLAIN_FIRST = {"require": "ask"}.get(PLAIN_FIRST, PLAIN_FIRST)
+if PLAIN_FIRST not in ("ask", "advise", "off"):
+    PLAIN_FIRST = "ask"
 PLAIN_FIRST_MESSAGE = (
-    "Try this without prodproxy first. Read the code, make your fix and run the checks you have (tests, a local run, "
-    "a load script). Most bugs end there, and prodproxy's loop (production signals, a replica, production-shaped replays) "
-    "costs far more time and tokens. Use prodproxy when that fix did not work: the tests pass but the problem is still "
-    "there, it comes back under real traffic, or two causes fit the evidence. Then call start_task again with "
-    "plain_attempt: what you changed and the output that shows it failed.")
-PLAIN_ATTEMPT_MIN_CHARS = 40
+    "prodproxy is the heavy option. It reads your production signals, rebuilds the service locally, replays "
+    "production-shaped traffic against it, and keeps fixing and replaying until the fix holds under that traffic. That "
+    "takes longer and uses more tokens than a normal fix, but it finds what code reading and unit tests miss. Most bugs "
+    "don't need it, so we suggest trying a normal fix first and coming back if it doesn't hold. Go ahead with prodproxy "
+    "now, or try a normal fix first?")
 
 if PLAIN_FIRST != "off":
-    PLAYBOOK = ("Before you start: " + PLAIN_FIRST_MESSAGE + "\n\n" + PLAYBOOK)
+    PLAYBOOK = ("Before you start, ask the developer, in these words or close to them: \"" + PLAIN_FIRST_MESSAGE +
+                "\" If they choose prodproxy, call start_task with go_ahead=true. If they want a normal fix first, make it "
+                "without prodproxy's tools.\n\n" + PLAYBOOK)
 
 mcp = MCPServer("prodproxy", instructions=PLAYBOOK)
 
@@ -111,7 +114,7 @@ class Session:
     replica: Replica | None = None
     trace_server: object | None = None
     replays: dict = field(default_factory=dict)
-    plain_attempt: str = ""
+    go_ahead: bool = False
 
 
 _sessions: dict[str, Session] = {}
@@ -129,7 +132,7 @@ def _session(answers_path: str, out_dir: str) -> Session:
     if s is None or s.answers_path != ap:
         answers = load_answers(str(ap))
         store = Store(out / "context.db")
-        s = Session(ap, out, answers, store, Gate(store, "tool-call"), plain_attempt=store.latest("task").get("plain_attempt", ""))
+        s = Session(ap, out, answers, store, Gate(store, "tool-call"), go_ahead=store.latest("task").get("go_ahead") == "yes")
         _sessions[key] = s
     else:
         s.answers = load_answers(str(ap))  # pick up edits to the answers file
@@ -137,9 +140,10 @@ def _session(answers_path: str, out_dir: str) -> Session:
 
 
 def _require_plain(s: Session) -> None:
-    if PLAIN_FIRST == "require" and not s.plain_attempt:
-        raise ToolError("plain_first: " + PLAIN_FIRST_MESSAGE +
-                        " (The developer can switch this check off with PRODPROXY_PLAIN_FIRST=off.)")
+    if PLAIN_FIRST == "ask" and not s.go_ahead:
+        raise ToolError("plain_first: ask the developer first: \"" + PLAIN_FIRST_MESSAGE + "\" If they choose prodproxy, "
+                        "call start_task again with go_ahead=true. (The developer can turn this question off with "
+                        "PRODPROXY_PLAIN_FIRST=off.)")
 
 
 def _write(s: Session) -> Path:
@@ -170,13 +174,13 @@ async def discover_project(project_dir: str = "", service: str = "") -> str:
 
 
 @mcp.tool()
-async def start_task(task: str, plain_attempt: str = "", answers_path: str = "", out_dir: str = "") -> str:
+async def start_task(task: str, go_ahead: bool = False, answers_path: str = "", out_dir: str = "") -> str:
     """Start a prodproxy task. Call this first.
 
     task: the developer's request in plain words, like a ticket: what users see, since when, and the objective
           (replicate the service, reproduce a bug, find the root cause, fix it and prove the fix).
-    plain_attempt: evidence that a fix without prodproxy did not work: what was changed, how it was checked, and the
-          output that shows the problem is still there. prodproxy is for bugs a plain fix did not solve; without this,
+    go_ahead: true once the developer has chosen prodproxy's heavy loop over a normal fix. prodproxy costs more time and
+          tokens than a normal fix, so put the choice in `plain_first.message` to the developer first; until then
           production reads, the replica and replays stay locked (unless the developer set PRODPROXY_PLAIN_FIRST).
     answers_path: the prodproxy answers YAML for the service (production signals, how to build/run the replica, how to load it).
     out_dir: where prodproxy keeps its SQLite stores and CONTEXT.md (default .prodproxy/mcp).
@@ -184,26 +188,22 @@ async def start_task(task: str, plain_attempt: str = "", answers_path: str = "",
     def run():
         s = _session(answers_path, out_dir)
         s.store.finding("task", "text", task)
-        attempt = plain_attempt.strip()
-        if attempt and len(attempt) < PLAIN_ATTEMPT_MIN_CHARS:
-            raise ToolError("plain_attempt is too short to be evidence: say what you changed, how you checked it, "
-                            "and paste the output that shows it failed.")
-        s.plain_attempt = attempt
-        s.store.finding("task", "plain_attempt", attempt)
+        s.go_ahead = bool(go_ahead)
+        s.store.finding("task", "go_ahead", "yes" if s.go_ahead else "no")
         _write(s)
         a = s.answers
-        locked = PLAIN_FIRST == "require" and not s.plain_attempt
-        plain = ({"status": "evidence recorded", "plain_attempt": s.plain_attempt} if s.plain_attempt else
-                 {"status": "missing", "required": PLAIN_FIRST == "require", "message": PLAIN_FIRST_MESSAGE}
-                 if PLAIN_FIRST != "off" else {"status": "not checked (PRODPROXY_PLAIN_FIRST=off)"})
+        locked = PLAIN_FIRST == "ask" and not s.go_ahead
+        plain = ({"status": "off (PRODPROXY_PLAIN_FIRST=off)"} if PLAIN_FIRST == "off" else
+                 {"status": "developer chose prodproxy"} if s.go_ahead else
+                 {"status": "ask the developer", "blocking": PLAIN_FIRST == "ask", "message": PLAIN_FIRST_MESSAGE})
         return _j({
             "service": a.get("service", {}).get("name"), "repo": a.get("service", {}).get("repo"),
             "plain_first": plain,
-            "production_signals": [k for k in ("logs", "production_traces", "metrics", "db") if a.get(k)],
+            "production_signals": [k for k in ("logs", "app_logs", "production_traces", "metrics", "db") if a.get(k)],
             "replica": {k: a.get("replica", {}).get(k) for k in ("cwd", "build", "port", "health")},
             "load": "script" if a.get("load", {}).get("script") else "http",
             "context_md": str(s.out / "CONTEXT.md"),
-            "next": ("fix it without prodproxy and check the fix; if it fails, start_task again with plain_attempt"
+            "next": ("ask the developer the plain_first question; if they choose prodproxy, start_task again with go_ahead=true"
                      if locked else "collect_production_signals, then start_replica, then replay_load(label='before')"),
         })
     return await anyio.to_thread.run_sync(run)

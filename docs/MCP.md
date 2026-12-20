@@ -52,7 +52,7 @@ To pick up a newer prodproxy, add `--refresh` after `uvx` once. Working on prodp
 
 Optional environment variables: `PRODPROXY_ANSWERS` (answers file; default `.prodproxy/answers.yaml` in the project),
 `PRODPROXY_OUT` (default `.prodproxy/mcp`), `PRODPROXY_PORT` (trace store port, default 4318),
-`PRODPROXY_PLAIN_FIRST` (`require`, the default; `advise`; or `off`), `PRODPROXY_LADDER` (`1` for the laddered playbook).
+`PRODPROXY_PLAIN_FIRST` (`ask`, the default; `advise`; or `off`), `PRODPROXY_LADDER` (`1` for the laddered playbook).
 
 ## Services without a log store
 
@@ -64,18 +64,17 @@ is in [examples/lsmdb/lsmdb.answers.yaml](../examples/lsmdb/lsmdb.answers.yaml).
 
 ## Plain first
 
-prodproxy's loop takes minutes and many tokens, so it is for bugs that a fix without it didn't solve. Until
-`start_task` gets `plain_attempt` (what was changed, how it was checked, and the output showing it failed), production
-reads, the replica and replays refuse with this advice: try the fix without prodproxy first, and come back when the
-tests pass but the problem is still there, it returns under real traffic, or two causes fit the evidence. Why, and how
-the same rule picks the bugs prodproxy is tested on: [PLAIN_FIRST.md](PLAIN_FIRST.md).
+prodproxy's loop takes longer and uses more tokens than a normal fix, so the developer decides when to use it. At the
+start of a task the agent asks them whether to go ahead with prodproxy or try a normal fix first. Production reads,
+the replica and replays stay locked until `start_task` is called with `go_ahead=true`. No evidence is asked for. The
+wording, and how the same idea picks the bugs prodproxy is tested on: [PLAIN_FIRST.md](PLAIN_FIRST.md).
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
 | `discover_project` | Reads the repository (compose files, Dockerfiles, languages, OpenTelemetry, the observability stack, proto and OpenAPI files) and drafts `.prodproxy/answers.yaml`, with the questions only you can answer. Never reads the network or copies secrets |
-| `start_task` | Records the task (what users see, the objective), the answers file and `plain_attempt`, the evidence that a fix without prodproxy failed; both go at the top of CONTEXT.md |
+| `start_task` | Records the task (what users see, the objective), the answers file and `go_ahead`, the developer's choice of prodproxy over a normal fix; the task goes at the top of CONTEXT.md |
 | `collect_production_signals` | Reads production's traffic shape and per-dependency latency (Jaeger), application logs (OpenSearch), metrics and DB shape. Read-only; every read is recorded. Logs come back as templates: errors first, and the lines that spiked around each recorded incident |
 | `production_logs` | Follow-up search of production's logs by text, level and time window, through the read-only login (proven before each search). Returns masked templates, counts and trace ids |
 | `start_replica` | Builds the service from the working copy and runs it next to its real dependencies, with tracing. Call again after editing code: it rebuilds |

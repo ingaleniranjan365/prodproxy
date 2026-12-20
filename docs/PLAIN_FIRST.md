@@ -5,33 +5,34 @@ replays it again after the fix. In run 1 ([EXPERIMENTS.md](EXPERIMENTS.md)), pla
 checkout bug in about 3 minutes. With prodproxy it took about 29 minutes, for a fix that was only slightly cleaner.
 Most bugs don't need prodproxy, and an agent that reaches for it first wastes time and tokens.
 
-So the rule is simple: **try the fix without prodproxy first.** Use prodproxy only when that fix has failed, and when
-you can show that it failed.
+So prodproxy suggests **trying a normal fix first**, and leaves the choice to the developer. It doesn't ask for
+proof that a normal fix failed, and it doesn't judge that proof. Checking evidence would add work to every task, and
+the developer knows better than prodproxy what they have already tried.
 
 ## In the harness
 
-The MCP server enforces the rule. `start_task` takes a `plain_attempt` argument: the evidence that a fix without
-prodproxy didn't work. It should say what was changed, how it was checked, and the output that shows the problem is
-still there.
+When a task starts, the agent puts this choice to the developer:
 
-| `PRODPROXY_PLAIN_FIRST` | Without `plain_attempt` |
+> prodproxy is the heavy option. It reads your production signals, rebuilds the service locally, replays
+> production-shaped traffic against it, and keeps fixing and replaying until the fix holds under that traffic. That
+> takes longer and uses more tokens than a normal fix, but it finds what code reading and unit tests miss. Most bugs
+> don't need it, so we suggest trying a normal fix first and coming back if it doesn't hold. Go ahead with prodproxy
+> now, or try a normal fix first?
+
+If the developer chooses prodproxy, the agent calls `start_task` again with `go_ahead=true`, and the heavy tools
+unlock for that task. If they want a normal fix first, the agent makes it without prodproxy's tools. A new task asks
+again.
+
+| `PRODPROXY_PLAIN_FIRST` | Before the developer chooses prodproxy |
 |---|---|
-| `require` (default) | `start_task` records the ticket and returns the advice below. `collect_production_signals`, `production_logs`, `start_replica` and `replay_load` refuse to run. |
-| `advise` | Same advice, but nothing is blocked. |
-| `off` | No check. The with/without experiments use this, because their arms must be independent. |
+| `ask` (default) | `collect_production_signals`, `production_logs`, `start_replica` and `replay_load` refuse, and return the question to ask. |
+| `advise` | The agent still asks, but nothing is blocked. |
+| `off` | No question. The with/without experiments use this, because their arms must be independent. |
 
-The advice the agent gets, and passes on to the developer:
+The wording is a first draft. LSM-DB run 1 gave the first numbers behind it: prodproxy cost about 30% more, in the same
+time, and kept a requirement that the normal fix broke.
 
-> Try this without prodproxy first. Read the code, make your fix and run the checks you have (tests, a local run, a
-> load script). Most bugs end there, and prodproxy's loop (production signals, a replica, production-shaped replays)
-> costs far more time and tokens. Use prodproxy when that fix did not work: the tests pass but the problem is still
-> there, it comes back under real traffic, or two causes fit the evidence. Then call start_task again with
-> plain_attempt: what you changed and the output that shows it failed.
-
-Evidence shorter than 40 characters is refused. The evidence goes into CONTEXT.md under "Fix tried without prodproxy",
-so a reviewer sees why prodproxy was used. Each new `start_task` needs its own evidence.
-
-Signs that a plain fix is likely to fail:
+Signs that a normal fix is likely to fail, and that prodproxy is worth it:
 - the tests pass but the problem is still there;
 - the problem comes back under real traffic, or after a deploy or restart;
 - two causes fit the evidence;
@@ -53,8 +54,8 @@ plain-first filter:
 3. **Keep the bug only if plain runs fail.** A bug that plain Opus fixes most of the time is a control case. It shows
    that prodproxy doesn't slow the agent down, because the agent should never get past the plain step. A bug where
    plain fixes fail the grader goes into the test set.
-4. **Prodproxy run on the kept bugs.** The agent gets the failed plain fix and its grade as `plain_attempt`, as a
-   developer would bring them. This measures what prodproxy is for: fixing what a plain attempt couldn't.
+4. **Prodproxy run on the kept bugs.** The ticket includes the failed plain fix and its grade, as a developer would
+   bring them. This measures what prodproxy is for: fixing what a plain attempt couldn't.
 
 Report both numbers: how often plain fails (how hard the bug is), and how often prodproxy fixes what plain couldn't
 (its value). Also report the extra time and tokens.
