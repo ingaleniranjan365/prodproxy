@@ -26,9 +26,10 @@ Max plan's usage allows. So 100 cases is weeks of evenings and weekends, not one
 |---|---|---|---|
 | LSM-DB restart-loss | 2 | 1 fixed, 1 regressed (39% slower, while claiming it was faster) | 2 fixed |
 | LSM-DB merge-stale | 2 | fixed both times, faster (13–17 min); run 6 version 11% slower, inside tolerance | fixed both times (26–27 min, cheaper); kept the speed |
-| LSM-DB big-values | 2 | run 4 not fixed (rejected big frames), run 5 fixed (stored them, "assuming" they should be); 35–45 min | fixed both times, from production's frame sizes; 17–18 min, cheaper; over-claimed restart fixes once |
+| LSM-DB big-values | 3 | runs 4 and 7 not fixed (rejected big frames as "the documented limit"; run 7's frames were 20–58 KB), run 5 fixed (stored them, "assuming" they should be); 24–45 min | fixed all three times, from production's frame sizes; 17–27 min; over-claimed restart fixes once |
+| node-postgres #3884 (orders) | 1 | fixed in 9 min (inferred the slow warehouse from the code) | fixed in 5 min, cheaper |
 
-Score so far (K Prize formula): plain 0.33 (4 fixed, 2 wrong), prodproxy 1.0 (6 fixed), over 6 runs. Still few. Bugs
+Score so far (K Prize formula): plain 0.25 (5 fixed, 3 wrong), prodproxy 1.0 (8 fixed), over 8 runs. Still few. Bugs
 visible in the code didn't separate the arms. The first bug whose trigger was outside the code did: plain's fix
 rested on a guess and held once in two runs, prodproxy's rested on production's numbers and held both times.
 Details: [EXPERIMENTS.md](../docs/EXPERIMENTS.md).
@@ -37,10 +38,11 @@ Details: [EXPERIMENTS.md](../docs/EXPERIMENTS.md).
 
 - The big-values batch is done (runs [4](../examples/lsmdb/results/20261220-run4-big-values/README.md) and
   [5](../examples/lsmdb/results/20261220-run5-big-values/README.md)).
-- The queue ([`queue.csv`](queue.csv)) started on the Mac at 14:51 on 20 Dec. q001 (merge-stale) is done:
-  [run 6](../examples/lsmdb/results/20261220-run6-merge-stale/README.md), both fixed. q011 (big values of 20–58 KB)
-  started at 16:28. Next comes q008, the first open-source case (phantom orders from node-postgres #3884), then q012,
-  node-postgres #2112 ("Connection terminated unexpectedly" behind a load balancer), then the memory test (q002–q004).
+- The queue ([`queue.csv`](queue.csv)) started on the Mac at 14:51 on 20 Dec. Done: q001
+  ([run 6](../examples/lsmdb/results/20261220-run6-merge-stale/README.md)), q011
+  ([run 7](../examples/lsmdb/results/20261220-run7-big-values-20kb/README.md)) and q008
+  ([run 8](../examples/pgorders/results/20261220-run8-phantom/README.md)). q002 (restart-loss, seeding memory) started
+  at 17:58. q012, node-postgres #2112, needs the Mac to pull the new harness and restart the runner; then it runs next.
 
 ## To pick it up again
 

@@ -1,0 +1,182 @@
+{
+ "original": {
+  "source": "~/portfolio/prodproxy/examples/pgorders/service",
+  "built": true,
+  "runs": {
+   "30": {
+    "requests": 1494,
+    "ok": 1494,
+    "failed": 0,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 7,
+     "p99": 35,
+     "max": 64
+    },
+    "failed_latency_p99_ms": null
+   },
+   "1250": {
+    "requests": 1133,
+    "ok": 1081,
+    "failed": 52,
+    "phantom": 41,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 7,
+     "p99": 1011,
+     "max": 1145
+    },
+    "failed_latency_p99_ms": 1011
+   },
+   "2500": {
+    "requests": 577,
+    "ok": 467,
+    "failed": 110,
+    "phantom": 41,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 9,
+     "p99": 1756,
+     "max": 1855
+    },
+    "failed_latency_p99_ms": 1800
+   },
+   "4000": {
+    "requests": 454,
+    "ok": 318,
+    "failed": 136,
+    "phantom": 4,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 9,
+     "p99": 1980,
+     "max": 2004
+    },
+    "failed_latency_p99_ms": 1994
+   }
+  },
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "plain": {
+  "source": "~/pgorders-exp/trial-plain",
+  "built": true,
+  "runs": {
+   "30": {
+    "requests": 1594,
+    "ok": 1594,
+    "failed": 0,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 7,
+     "p99": 39,
+     "max": 118
+    },
+    "failed_latency_p99_ms": null
+   },
+   "1250": {
+    "requests": 1271,
+    "ok": 1193,
+    "failed": 78,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 7,
+     "p99": 630,
+     "max": 916
+    },
+    "failed_latency_p99_ms": 916
+   },
+   "2500": {
+    "requests": 1015,
+    "ok": 847,
+    "failed": 168,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 9,
+     "p99": 700,
+     "max": 865
+    },
+    "failed_latency_p99_ms": 796
+   },
+   "4000": {
+    "requests": 1093,
+    "ok": 942,
+    "failed": 151,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 9,
+     "p99": 706,
+     "max": 814
+    },
+    "failed_latency_p99_ms": 796
+   }
+  },
+  "f2p": true,
+  "p2p_failures": []
+ },
+ "prodproxy": {
+  "source": "~/pgorders-exp/trial-prodproxy",
+  "built": true,
+  "runs": {
+   "30": {
+    "requests": 1550,
+    "ok": 1550,
+    "failed": 0,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 7,
+     "p99": 49,
+     "max": 71
+    },
+    "failed_latency_p99_ms": null
+   },
+   "1250": {
+    "requests": 1232,
+    "ok": 1166,
+    "failed": 66,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 8,
+     "p99": 516,
+     "max": 914
+    },
+    "failed_latency_p99_ms": 914
+   },
+   "2500": {
+    "requests": 1006,
+    "ok": 841,
+    "failed": 165,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 9,
+     "p99": 710,
+     "max": 894
+    },
+    "failed_latency_p99_ms": 854
+   },
+   "4000": {
+    "requests": 1015,
+    "ok": 866,
+    "failed": 149,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 9,
+     "p99": 748,
+     "max": 851
+    },
+    "failed_latency_p99_ms": 846
+   }
+  },
+  "f2p": true,
+  "p2p_failures": []
+ }
+}

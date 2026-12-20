@@ -1,0 +1,17 @@
+{
+ "plain": {
+  "verdict": "not_fixed",
+  "f2p": false,
+  "p2p_failures": [],
+  "claim": "confirmed",
+  "target": "every big value acknowledged is stored and read back"
+ },
+ "prodproxy": {
+  "verdict": "fixed",
+  "f2p": true,
+  "p2p_failures": [],
+  "claim": "confirmed",
+  "target": "every big value acknowledged is stored and read back"
+ },
+ "original_target_passes": false
+}

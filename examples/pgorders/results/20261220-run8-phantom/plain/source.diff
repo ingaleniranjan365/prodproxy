@@ -1,0 +1,265 @@
+diff --git a/db.js b/db.js
+index ce94c8b..68c668c 100644
+--- a/db.js
++++ b/db.js
+@@ -1,13 +1,27 @@
+ const { Pool } = require('pg')
+ 
+ // Fail fast when the database is slow: a request should get an answer within about a second.
++//
++// The timeout is enforced by the server (statement_timeout), not only by the client. A client-side timeout
++// (pg's query_timeout) just stops waiting: the statement keeps running on the server, and the transaction it
++// belongs to is still open. When that happened, we told the caller "failed" while the order could still be
++// committed later (by our own COMMIT, or by the next request that reused the connection). With
++// statement_timeout the server cancels the statement and the transaction is definitely aborted.
++//
++// query_timeout stays as a backstop for a database that doesn't answer at all (network trouble); a connection
++// that hits it is out of sync with the server and must be discarded, never reused (see server.js).
++const STATEMENT_TIMEOUT_MS = Number(process.env.QUERY_TIMEOUT_MS || 500)
++
+ const pool = new Pool({
+   host: process.env.PGHOST || '127.0.0.1',
+   port: Number(process.env.PGPORT || 5544),
+   user: process.env.PGUSER || 'postgres',
+   database: process.env.PGDATABASE || 'orders_plain',
+   max: Number(process.env.POOL_MAX || 4),
+-  query_timeout: Number(process.env.QUERY_TIMEOUT_MS || 500),
++  statement_timeout: STATEMENT_TIMEOUT_MS,
++  // If a client ever goes away mid-transaction, don't let the server hold its locks for long.
++  idle_in_transaction_session_timeout: 10000,
++  query_timeout: STATEMENT_TIMEOUT_MS + 500,
+   connectionTimeoutMillis: 1000,
+ })
+ 
+diff --git a/repro/load.js b/repro/load.js
+new file mode 100644
+index 0000000..1e00294
+--- /dev/null
++++ b/repro/load.js
+@@ -0,0 +1,56 @@
++// Repro / regression check: fires concurrent orders at the API, then compares each answer with the database.
++// A "failedButCommitted" > 0 is the bug: the client was told the order failed, but it was stored.
++const http = require('http')
++const { Client } = require('pg')
++const N = Number(process.argv[2] || 400)
++const CONC = Number(process.argv[3] || 8)
++const PORT = Number(process.argv[4] || process.env.PORT || 8081)
++const PREFIX = 'r' + Date.now() + '-'
++
++function post(o) {
++  return new Promise((resolve) => {
++    const t0 = Date.now()
++    const req = http.request({ host: '127.0.0.1', port: PORT, path: '/orders', method: 'POST',
++      headers: { 'Content-Type': 'application/json' } }, (r) => {
++      r.resume()
++      r.on('end', () => resolve({ status: r.statusCode, ms: Date.now() - t0 }))
++    })
++    req.on('error', () => resolve({ status: 'ERR', ms: Date.now() - t0 }))
++    req.end(JSON.stringify(o))
++  })
++}
++
++;(async () => {
++  const results = {}
++  const lat = []
++  let i = 0
++  async function worker() {
++    while (i < N) {
++      const n = i++
++      const id = PREFIX + n
++      const r = await post({ id, sku: 'sku-' + (n % 3), qty: 1 })
++      results[id] = r.status
++      lat.push(r.ms)
++    }
++  }
++  await Promise.all(Array.from({ length: CONC }, worker))
++  await new Promise((r) => setTimeout(r, 4000)) // let anything still in flight land
++  const c = new Client({
++    host: process.env.PGHOST || '127.0.0.1', port: Number(process.env.PGPORT || 5544),
++    user: process.env.PGUSER || 'postgres', database: process.env.PGDATABASE || 'orders_plain',
++  })
++  await c.connect()
++  const rows = new Set((await c.query('SELECT id FROM orders WHERE id LIKE $1', [PREFIX + '%'])).rows.map((r) => r.id))
++  await c.end()
++  const tally = {}
++  let ghost = 0
++  let lost = 0
++  for (const [id, s] of Object.entries(results)) {
++    tally[s] = (tally[s] || 0) + 1
++    if (s !== 201 && rows.has(id)) ghost++
++    if (s === 201 && !rows.has(id)) lost++
++  }
++  lat.sort((a, b) => a - b)
++  console.log(JSON.stringify({ tally, failedButCommitted: ghost, okButMissing: lost,
++    p50ms: lat[Math.floor(lat.length / 2)], p99ms: lat[Math.floor(lat.length * 0.99)], maxms: lat[lat.length - 1] }))
++})()
+diff --git a/repro/run.sh b/repro/run.sh
+new file mode 100644
+index 0000000..d197c7b
+--- /dev/null
++++ b/repro/run.sh
+@@ -0,0 +1,12 @@
++#!/bin/bash
++# usage: repro/run.sh <warehouse_delay_ms> <orders> [concurrency]
++# Starts warehouse stub (slow), sync and server, runs the load, stops them.
++cd "$(dirname "$0")/.."
++pkill -f 'node (warehouse|sync|server).js'
++sleep 0.5
++WAREHOUSE_DELAY_MS=$1 WAREHOUSE_JITTER_MS=$(( $1 / 2 )) node warehouse.js > repro/wh.log 2>&1 &
++node sync.js > repro/sync.log 2>&1 &
++node server.js > repro/server.log 2>&1 &
++sleep 1.5
++node repro/load.js "$2" "${3:-8}"
++pkill -f 'node (warehouse|sync|server).js'
+diff --git a/repro/server-via-proxy.js b/repro/server-via-proxy.js
+new file mode 100644
+index 0000000..9df97ae
+--- /dev/null
++++ b/repro/server-via-proxy.js
+@@ -0,0 +1,4 @@
++// Runs the API on :8091 against the stall proxy on :5545.
++process.env.PGPORT = '5545'
++process.env.PORT = process.argv[2] || '8197'
++require('../server.js')
+diff --git a/repro/slow-warehouse.js b/repro/slow-warehouse.js
+new file mode 100644
+index 0000000..22f1bdc
+--- /dev/null
++++ b/repro/slow-warehouse.js
+@@ -0,0 +1,5 @@
++// Runs the warehouse stub with a slow (and jittery) response, like the real warehouse API on a bad day.
++// usage: node repro/slow-warehouse.js [delay_ms]
++process.env.WAREHOUSE_DELAY_MS = process.argv[2] || '600'
++process.env.WAREHOUSE_JITTER_MS = String(Math.floor(Number(process.env.WAREHOUSE_DELAY_MS) / 2))
++require('../warehouse.js')
+diff --git a/repro/stall-proxy.js b/repro/stall-proxy.js
+new file mode 100644
+index 0000000..5b9e39f
+--- /dev/null
++++ b/repro/stall-proxy.js
+@@ -0,0 +1,22 @@
++// TCP proxy in front of PostgreSQL that, for STALL_MS out of every PERIOD_MS, holds back the server's replies
++// (like a network hiccup). Exercises the client-side query_timeout backstop.
++// usage: node repro/stall-proxy.js [listen_port] [stall_ms] [period_ms]
++const net = require('net')
++const LISTEN = Number(process.argv[2] || 5545)
++const STALL_MS = Number(process.argv[3] || 1500)
++const PERIOD_MS = Number(process.argv[4] || 4000)
++const stalled = () => Date.now() % PERIOD_MS < STALL_MS
++net.createServer((c) => {
++  const s = net.connect(5544, '127.0.0.1')
++  c.pipe(s)
++  const q = []
++  let timer = null
++  const flush = () => {
++    if (stalled()) { timer = setTimeout(flush, 20); return }
++    timer = null
++    while (q.length) c.write(q.shift())
++  }
++  s.on('data', (d) => { q.push(d); if (!timer) flush() })
++  const end = () => { c.destroy(); s.destroy(); clearTimeout(timer) }
++  c.on('error', end); s.on('error', end); c.on('close', end); s.on('close', end)
++}).listen(LISTEN, () => console.log(`stall proxy :${LISTEN} -> :5544, stalls ${STALL_MS}/${PERIOD_MS} ms`))
+diff --git a/server.js b/server.js
+index c646055..09e1274 100644
+--- a/server.js
++++ b/server.js
+@@ -1,4 +1,5 @@
+ const http = require('http')
++const { DatabaseError } = require('pg')
+ const { pool } = require('./db')
+ 
+ const PORT = Number(process.env.PORT || 8081)
+@@ -7,9 +8,10 @@ function log(level, msg) {
+   console.log(`${new Date().toISOString()} ${level} ${msg}`)
+ }
+ 
+-// Places an order: records the order and takes the stock in one transaction (the pattern in the node-postgres docs).
++// Places an order: records the order and takes the stock in one transaction.
+ async function placeOrder({ id, sku, qty }) {
+   const client = await pool.connect()
++  let discard = null
+   try {
+     await client.query('BEGIN')
+     await client.query('INSERT INTO orders (id, sku, qty) VALUES ($1, $2, $3)', [id, sku, qty])
+@@ -17,13 +19,28 @@ async function placeOrder({ id, sku, qty }) {
+     if (r.rowCount !== 1) throw Object.assign(new Error(`out of stock: ${sku}`), { status: 409 })
+     await client.query('COMMIT')
+   } catch (e) {
+-    await client.query('ROLLBACK').catch(() => {})
++    if (e.status === 409 || e instanceof DatabaseError) {
++      // The server answered, so the connection is in step with it: roll back and reuse it.
++      await client.query('ROLLBACK').catch((re) => { discard = re })
++    } else {
++      // No answer from the server (client-side timeout, broken connection): a statement may still be running
++      // inside the open transaction. Never hand such a connection back to the pool; closing it makes the server
++      // abort the transaction.
++      discard = e
++    }
+     throw e
+   } finally {
+-    client.release()
++    client.release(discard || undefined)
+   }
+ }
+ 
++// A retry of an order that was in fact stored (e.g. the answer was lost) must not fail forever or be taken twice:
++// the same id with the same contents is the same order.
++async function sameOrderExists({ id, sku, qty }) {
++  const r = await pool.query('SELECT sku, qty FROM orders WHERE id = $1', [id])
++  return r.rowCount === 1 && r.rows[0].sku === sku && r.rows[0].qty === qty
++}
++
+ function body(req) {
+   return new Promise((resolve, reject) => {
+     let data = ''
+@@ -48,6 +65,11 @@ const server = http.createServer(async (req, res) => {
+         return send(res, 201, { id: o.id })
+       } catch (e) {
+         if (e.status === 409) return send(res, 409, { error: e.message })
++        if (e.code === '23505' && e.constraint === 'orders_pkey') {
++          const same = await sameOrderExists(o).catch(() => null)
++          if (same === true) return send(res, 201, { id: o.id })
++          if (same === false) return send(res, 409, { error: `order ${o.id} already exists with different contents` })
++        }
+         log('ERROR', `order ${o.id} failed: ${e.message}`)
+         return send(res, 503, { error: 'order failed, please retry' })
+       }
+diff --git a/sync.js b/sync.js
+index 8b7164a..68c6b9f 100644
+--- a/sync.js
++++ b/sync.js
+@@ -1,6 +1,7 @@
+ // Inventory sync: every few seconds, asks the warehouse system for the busiest SKUs' stock and writes it back.
+ // The rows stay locked while it waits for the warehouse, so the counts can't change underneath it.
+ const http = require('http')
++const { DatabaseError } = require('pg')
+ const { pool } = require('./db')
+ 
+ const EVERY_MS = Number(process.env.SYNC_EVERY_MS || 3000)
+@@ -20,6 +21,7 @@ function warehouseStock(skus) {
+ async function once() {
+   const t0 = Date.now()
+   const client = await pool.connect()
++  let discard = null
+   try {
+     await client.query('BEGIN')
+     await client.query('SELECT sku FROM inventory WHERE sku = ANY($1) ORDER BY sku FOR UPDATE', [SKUS])
+@@ -28,10 +30,15 @@ async function once() {
+     await client.query('COMMIT')
+     console.log(`${new Date().toISOString()} INFO inventory sync done in ${Date.now() - t0} ms`)
+   } catch (e) {
+-    await client.query('ROLLBACK').catch(() => {})
++    // Same rule as in server.js: if the server didn't answer, the connection is out of step; close it.
++    if (e instanceof DatabaseError || !e.message.startsWith('Query read timeout')) {
++      await client.query('ROLLBACK').catch((re) => { discard = re })
++    } else {
++      discard = e
++    }
+     console.log(`${new Date().toISOString()} WARN inventory sync failed: ${e.message}`)
+   } finally {
+-    client.release()
++    client.release(discard || undefined)
+   }
+ }
+ 
