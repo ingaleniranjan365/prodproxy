@@ -28,12 +28,12 @@ and incidents. prodproxy is **not another agent**. It's a **harness** around the
 |---|---|---|
 | **LSM-DB**: a Java key-value store loses data around restarts (runs [1](examples/lsmdb/results/20261219-run1/README.md), [2](examples/lsmdb/results/20261220-run2/README.md)) | Fixed the data loss both times. In run 1 its version was **39% slower**, though its report claimed it was faster; in run 2 it was as fast, in half the time | Fixed the data loss and **kept the original's speed** both times; 7–30% more cost |
 | **LSM-DB**: stale reads with no restarts, from the merge ([run 3](examples/lsmdb/results/20261220-run3-merge-stale/README.md)) | Fixed it in 13 minutes; its version was the faster one | Fixed it in 26 minutes, for 28% less cost |
-| **LSM-DB**: big frames acknowledged, then lost; only production knows their size ([run 4](examples/lsmdb/results/20261220-run4-big-values/README.md)) | **Not fixed**: kept the size limit and rejected big frames, so they still aren't stored | **Fixed**: saw production's frame sizes and made the store accept them, faster and cheaper |
+| **LSM-DB**: big frames acknowledged, then lost; only production knows their size (runs [4](examples/lsmdb/results/20261220-run4-big-values/README.md), [5](examples/lsmdb/results/20261220-run5-big-values/README.md)) | Guessed whether to store or reject big frames: rejected them in run 4 (**not fixed**), stored them in run 5 (fixed); 35–45 minutes | Saw production's frame sizes and stored them **both times** (fixed); 17–18 minutes, and cheaper |
 | **Astronomy Shop**: checkout stalls after a payment outage ([the run](docs/OTEL_DEMO_CHECKOUT.md)) | not compared | Reproduced, fixed and proved it alone in 19 minutes: p95 **8,034 → 478 ms** |
 
-Early results from four runs. On bugs visible in the code both arms fix what they're given. The one bug whose trigger
-was outside the code (run 4) separated them: only prodproxy's fix held. That is one run, and prodproxy also
-over-claimed once ([experiments](docs/EXPERIMENTS.md)).
+Early results from five runs. On bugs visible in the code, both arms fix what they're given. On the one bug whose
+trigger was outside the code, plain's fix depended on a guess and held once in two runs; prodproxy's held both times,
+in half the time. prodproxy also over-claimed once ([experiments](docs/EXPERIMENTS.md)).
 
 ## When to use it
 

@@ -13,7 +13,7 @@ only a replay to tell them apart.
 
 | Priority | Bug | Kind | Source | Trigger outside the code | State | What it needs |
 |---|---|---|---|---|---|---|
-| P1 | LSM-DB `big-values`: big values acknowledged, then lost | input size | hand-built | yes: value sizes only production has | run 4 done (plain not fixed, prodproxy fixed); run 5 in progress | nothing |
+| P1 | LSM-DB `big-values`: big values acknowledged, then lost | input size | hand-built | yes: value sizes only production has | runs 4 and 5 done: plain not fixed then fixed (a guess), prodproxy fixed both times | more repeats when the queue allows |
 | P1 | LSM-DB `restart-loss`, `merge-stale`: repeats on recorded production, and the memory test | durability, concurrency | hand-built | partly | queued (q001–q007) | nothing |
 | P1 | node-postgres #3884, as an orders API: orders answered 503 get committed anyway ([case](../examples/pgorders/README.md)) | timeouts | open GitHub issue | yes: the warehouse API's latency in production (1.25 s against 30 ms locally) | case, judge and Mac harness built; dry-run end to end; queued as q008 | PostgreSQL on the Mac: the Astronomy Shop's image in Podman (the harness checks) |
 | P1 | asyncpg #1414: callers hang 40–60 s past a 5 s timeout when the database vanishes | timeouts | open GitHub issue | yes: the database disappearing mid-query | fix and repro ready (cloud workspace, `oss-bugs/`) | a runner: Postgres outage replayed; judge measures worst-case call latency |

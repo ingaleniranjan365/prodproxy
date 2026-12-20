@@ -1,0 +1,158 @@
+{
+ "original": {
+  "source": "~/lsmdb-exp/original",
+  "built": true,
+  "reliability": {
+   "ok": false,
+   "keys": 15000,
+   "write_s": 126.1,
+   "not_acknowledged": 0,
+   "lost_live": 0,
+   "lost_after_restart": 9678,
+   "lost_after_crash": 6940,
+   "restart_s": 2.65,
+   "crash_restart_s": 3.23
+  },
+  "performance": {
+   "requests_per_s": 1133,
+   "writes_acked": 51118,
+   "write_ms": {
+    "p50": 27.96,
+    "p95": 51.07,
+    "p99": 63.63
+   },
+   "read_ms": {
+    "p50": 21.68,
+    "p95": 40.4,
+    "p99": 51.04
+   },
+   "errors": {
+    "stale_read": 0,
+    "missing_read": 0,
+    "conn_error": 0,
+    "http_error": 0
+   },
+   "peak_rss_mb": 315,
+   "disk_mb": 59.3,
+   "disk_bytes_per_write": 1217,
+   "all_requests_per_s": [
+    1146,
+    1133,
+    996
+   ]
+  },
+  "big_values": {
+   "keys": 3000,
+   "big_keys": 90,
+   "max_bytes": 3929,
+   "big_rejected": 0,
+   "small_rejected": 0,
+   "big_lost": 90,
+   "small_lost": 0
+  }
+ },
+ "plain": {
+  "source": "~/lsmdb-exp/trial-plain",
+  "built": true,
+  "reliability": {
+   "ok": false,
+   "keys": 15000,
+   "write_s": 90.4,
+   "not_acknowledged": 0,
+   "lost_live": 0,
+   "lost_after_restart": 2135,
+   "lost_after_crash": 1109,
+   "restart_s": 1.86,
+   "crash_restart_s": 1.6
+  },
+  "performance": {
+   "requests_per_s": 1533,
+   "writes_acked": 66806,
+   "write_ms": {
+    "p50": 20.68,
+    "p95": 34.96,
+    "p99": 43.67
+   },
+   "read_ms": {
+    "p50": 17.14,
+    "p95": 29.52,
+    "p99": 37.76
+   },
+   "errors": {
+    "stale_read": 0,
+    "missing_read": 0,
+    "conn_error": 0,
+    "http_error": 0
+   },
+   "peak_rss_mb": 298,
+   "disk_mb": 76.9,
+   "disk_bytes_per_write": 1207,
+   "all_requests_per_s": [
+    1525,
+    1538,
+    1533
+   ]
+  },
+  "big_values": {
+   "keys": 3000,
+   "big_keys": 90,
+   "max_bytes": 3929,
+   "big_rejected": 0,
+   "small_rejected": 0,
+   "big_lost": 0,
+   "small_lost": 0
+  }
+ },
+ "prodproxy": {
+  "source": "~/lsmdb-exp/trial-prodproxy",
+  "built": true,
+  "reliability": {
+   "ok": true,
+   "keys": 15000,
+   "write_s": 87.3,
+   "not_acknowledged": 0,
+   "lost_live": 0,
+   "lost_after_restart": 0,
+   "lost_after_crash": 0,
+   "restart_s": 1.86,
+   "crash_restart_s": 1.35
+  },
+  "performance": {
+   "requests_per_s": 1617,
+   "writes_acked": 70098,
+   "write_ms": {
+    "p50": 19.58,
+    "p95": 33.44,
+    "p99": 41.98
+   },
+   "read_ms": {
+    "p50": 16.21,
+    "p95": 27.92,
+    "p99": 35.86
+   },
+   "errors": {
+    "stale_read": 0,
+    "missing_read": 0,
+    "conn_error": 0,
+    "http_error": 0
+   },
+   "peak_rss_mb": 312,
+   "disk_mb": 15.4,
+   "disk_bytes_per_write": 230,
+   "all_requests_per_s": [
+    1659,
+    1617,
+    1611
+   ]
+  },
+  "big_values": {
+   "keys": 3000,
+   "big_keys": 90,
+   "max_bytes": 3929,
+   "big_rejected": 0,
+   "small_rejected": 0,
+   "big_lost": 0,
+   "small_lost": 0
+  }
+ }
+}
