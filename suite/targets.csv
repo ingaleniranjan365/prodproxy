@@ -1,11 +1,11 @@
 kind,expected_fit,cases_target,cases_built,source_mix,why
-input size or shape (values bodies payloads),fits,500,1,generated + real,the trigger is in production data; a code-only fix guesses the size
-input-driven CPU (ReDoS slow paths),fits,400,1,generated + rebuilt outages,only production inputs hit the slow path
-timeouts and retries (storms backoff),fits,600,4,generated + rebuilt outages + SREGym-style faults,needs replayed traffic and a fault to show the loop
-configuration and pools (size limits flags),fits,500,2,generated + rebuilt outages,the bad value lives in production config
-resource growth (leaks unbounded caches queues),fits,500,0,generated + real,shows only after long production-shaped runs
-concurrency and timing (races merges ordering),mixed,500,1,generated + Go concurrency datasets,some show in code review; some only under load
-durability and restarts,mixed,300,1,generated + hand-built,visible in code but proved only by restarts under load
-performance regressions,mixed,400,0,SWE-Perf + SWE-fficiency + generated,a speed-up must not break production traffic
-bad data on new code paths,fits,300,1,generated + rebuilt outages,the record that breaks it exists only in production
-logic bugs visible in code (controls),control,1000,0,fresh post-cutoff GitHub issues (K Prize style) + SWE-bench Verified slice,prodproxy should add cost and no fixes; measures the price of choosing it
+input size or shape (values bodies payloads),fits,12,1,generated + real,the trigger is in production data; a code-only fix guesses the size
+input-driven CPU (ReDoS slow paths),fits,8,1,generated + rebuilt outages,only production inputs hit the slow path
+timeouts and retries (storms backoff),fits,14,4,generated + rebuilt outages + open GitHub issues,needs replayed traffic and a fault to show the loop
+configuration and pools (size limits flags),fits,12,2,generated + rebuilt outages,the bad value lives in production config
+resource growth (leaks unbounded caches queues),fits,10,0,generated + real,shows only after long production-shaped runs
+concurrency and timing (races merges ordering),mixed,12,1,generated + open GitHub issues,some show in code review; some only under load
+durability and restarts,mixed,6,1,generated + hand-built,visible in code but proved only by restarts under load
+performance regressions,mixed,6,0,generated,a speed-up must not break production traffic
+bad data on new code paths,fits,6,1,generated + rebuilt outages,the record that breaks it exists only in production
+logic bugs visible in code (controls),control,14,0,fresh post-cutoff GitHub issues (K Prize style),prodproxy should add cost and no fixes; measures the price of choosing it

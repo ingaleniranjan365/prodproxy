@@ -1,10 +1,11 @@
 # Suite tracker
 
-The plan is [docs/SUITE_PLAN.md](../docs/SUITE_PLAN.md). These files track it.
+Start at [STATUS.md](STATUS.md): where things stand and how to pick them up. Bugs and features waiting are in
+[BACKLOG.md](BACKLOG.md). The plan is [docs/SUITE_PLAN.md](../docs/SUITE_PLAN.md). These files track it.
 
 | File | One row per | What it holds |
 |---|---|---|
-| [`targets.csv`](targets.csv) | kind of bug | how many cases each kind should get (5,000 in all), how many exist, where they come from, and whether prodproxy is expected to fit |
+| [`targets.csv`](targets.csv) | kind of bug | how many cases each kind should get (100 in all), how many exist, where they come from, and whether prodproxy is expected to fit |
 | [`cases.csv`](cases.csv) | case | project, kind, source, whether the trigger is outside the code, the ticket, the target check, and status (`planned`, `built`, `validated`, `retired`) |
 | [`runs.csv`](runs.csv) | arm of a run | time, cost, blindness audit, whether the bug was reproduced before the fix, fail-to-pass result, pass-to-pass failures, the agent's claim, and the verdict |
 | [`queue.csv`](queue.csv) | queued run | which case, which arms, whether to reuse recorded production, and whether memory is seeded or carried over |

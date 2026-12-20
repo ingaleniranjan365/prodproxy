@@ -53,7 +53,7 @@ setups follow these rules:
 
 ## Next
 
-The scaled-up version, 5,000 cases scored the way the Konwinski Prize scores patches, is planned in [SUITE_PLAN.md](SUITE_PLAN.md) and tracked in [`suite/`](../suite/README.md).
+The scaled-up version, 100 cases on one laptop scored the way the Konwinski Prize scores patches, is planned in [SUITE_PLAN.md](SUITE_PLAN.md). Where it stands: [suite/STATUS.md](../suite/STATUS.md); what waits: [suite/BACKLOG.md](../suite/BACKLOG.md).
 
 The full plan, with the evidence on which kinds of bugs are common and which suit prodproxy, is in
 [WHERE_IT_FITS.md](WHERE_IT_FITS.md). In short:
