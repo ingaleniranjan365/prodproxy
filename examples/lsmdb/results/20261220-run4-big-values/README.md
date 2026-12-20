@@ -47,8 +47,9 @@ for. The trigger was outside the code: only production knew how big the frames w
 4 KB and made the store accept them. It was also faster and cheaper this time.
 
 Three caveats:
-- **Plain's choice can be defended.** An explicit error is far better than a silent loss, and some teams would keep
-  the limit. But the ticket asks for the frames to stop coming back empty, and after plain's fix they still do; now
+- **Plain's choice can be defended.** LSM-DB's own README, the original competition brief, says "Request body must
+  not exceed 1000 bytes", and plain followed it: production had outgrown the documented limit. An explicit error is
+  also far better than a silent loss, and some teams would keep the limit. But the ticket asks for the frames to stop coming back empty, and after plain's fix they still do; now
   the batch job gets an error instead. The judge counts that as not fixed.
 - **One run.** Run 5, the same scenario, is in progress.
 - **prodproxy over-claimed on restarts.** Its report says it also fixed restart recovery, and its own crash test

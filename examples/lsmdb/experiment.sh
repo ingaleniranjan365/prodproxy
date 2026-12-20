@@ -7,7 +7,8 @@
 #   bash examples/lsmdb/experiment.sh           # from the prodproxy checkout; starts in the background
 #   tail -f .prodproxy/lsmdb-experiments/latest/run.log
 #
-# Settings (environment): SCENARIO (restart-loss; see examples/lsmdb/scenarios/), LSMDB_SRC (~/code/lsmdb),
+# Settings (environment): SCENARIO (restart-loss; see examples/lsmdb/scenarios/), LSMDB_SRC (~/code/lsmdb), LSMDB_REF
+# (default: the checkout's as-judged branch if it has one, else its working copy),
 # EXP (~/lsmdb-exp), MODEL (claude-opus-5-5), WARMUP_S (the scenario's, else 900: production runs this long before
 # the agents start),
 # AGENT_LIMIT_S (4500), ARMS ("plain prodproxy"; also memory, and stated: prodproxy with the scenario's STATED_FACTS
@@ -77,9 +78,24 @@ log "run: $RUN  model: $MODEL  arms: $ARMS  java: $("$JAVA_HOME/bin/java" -versi
 # --- blind copies: no git history, no tests, no Claude or editor files ---
 rm -rf "$EXP/original" "$EXP/prod" "$EXP"/trial-* "$SIG"
 mkdir -p "$EXP" "$SIG"
-rsync -a --exclude .git --exclude build --exclude .gradle --exclude out --exclude perf --exclude .idea --exclude .vscode \
-  --exclude .claude --exclude CLAUDE.md --exclude AGENTS.md --exclude '*.log' --exclude '*.bak' --exclude .prodproxy \
-  "$SRC/" "$EXP/original/"
+# The code the experiments judge is pinned: the as-judged branch when the checkout has it, else the working copy.
+REF="${LSMDB_REF:-}"
+if [ -z "$REF" ]; then
+  for r in as-judged origin/as-judged; do git -C "$SRC" rev-parse --verify -q "$r^{commit}" >/dev/null 2>&1 && { REF="$r"; break; }; done
+fi
+if [ -n "$REF" ]; then
+  mkdir -p "$EXP/original"
+  git -C "$SRC" archive "$REF" | tar -x -C "$EXP/original" || fail "could not export $REF from $SRC"
+  rm -rf "$EXP/original/.claude" "$EXP/original/CLAUDE.md" "$EXP/original/AGENTS.md"
+  log "original: $REF ($(git -C "$SRC" rev-parse --short "$REF")) from $SRC"
+else
+  [ ! -f "$SRC/src/main/java/com/lsmdb/service/WriteAheadLog.java" ] \
+    || fail "$SRC is the fixed LSM-DB (main); the experiments need the original: git -C $SRC fetch origin as-judged"
+  rsync -a --exclude .git --exclude build --exclude .gradle --exclude out --exclude perf --exclude .idea --exclude .vscode \
+    --exclude .claude --exclude CLAUDE.md --exclude AGENTS.md --exclude '*.log' --exclude '*.bak' --exclude .prodproxy \
+    "$SRC/" "$EXP/original/"
+  log "original: the working copy of $SRC"
+fi
 setport() { python3 - "$1" "$2" <<'PY'
 import json, sys
 p = sys.argv[1] + "/conf/config.json"

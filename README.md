@@ -26,7 +26,8 @@ and incidents. prodproxy is **not another agent**. It's a **harness** around the
 
 The test: two copies of Claude Code get the same bug report, one with prodproxy and one without. A hidden judge then
 tests both fixes. Five runs so far, on a small key-value database written in Java
-([LSM-DB](examples/lsmdb/README.md)) running under production-like traffic:
+([LSM-DB](https://github.com/ingaleniranjan365/lsmdb), [how it's tested](examples/lsmdb/README.md)) running under
+production-like traffic:
 
 | The bug | Claude Code alone | Claude Code with prodproxy |
 |---|---|---|

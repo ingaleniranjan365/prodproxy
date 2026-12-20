@@ -1,5 +1,9 @@
 # LSM-DB restart data loss
 
+LSM-DB's code is at [github.com/ingaleniranjan365/lsmdb](https://github.com/ingaleniranjan365/lsmdb): `main` is the fixed
+database, and the `as-judged` branch is exactly the code these experiments judge. `experiment.sh` uses `as-judged`
+when the checkout has it (`LSMDB_REF` overrides), and refuses a fixed working copy.
+
 A plain-first candidate from a real project; the background is in [docs/PLAIN_FIRST.md](../../docs/PLAIN_FIRST.md).
 
 ```bash
