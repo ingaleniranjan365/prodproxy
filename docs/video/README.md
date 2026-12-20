@@ -1,5 +1,8 @@
 # Explainer videos
 
+Watch them at https://ingaleniranjan365.github.io/prodproxy/video/. The files are here: `*-explainer.mp4`, with a
+poster image for each.
+
 Narrated, animated explainers for the three repositories, drawn frame by frame:
 
 | Script | Video | Length |

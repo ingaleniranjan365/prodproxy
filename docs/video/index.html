@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Explainer videos: prodproxy, LSM-DB, otel-attach</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #131417; color: #ececec; font: 16px/1.55 Inter, system-ui, -apple-system, Segoe UI, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 34px; margin: 0 0 6px; }
+  .lede { color: #9a9ca3; margin: 0 0 36px; }
+  section { margin: 0 0 56px; scroll-margin-top: 20px; }
+  h2 { font-size: 24px; margin: 0 0 4px; }
+  h2 span { color: #9a9ca3; font-weight: 400; font-size: 16px; margin-left: 8px; }
+  p { margin: 0 0 14px; color: #c9cad0; }
+  video { width: 100%; border-radius: 12px; background: #000; display: block; }
+  a { color: #5cc4dd; }
+  .links { font-size: 14px; color: #9a9ca3; margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Explainer videos</h1>
+  <p class="lede">Three short narrated explainers, with captions: what each project does, drawn step by step.</p>
+
+  <section id="prodproxy">
+    <h2>prodproxy <span>2 min</span></h2>
+    <p>Production evidence for AI coding agents: read production, build a replica, replay the outage, reproduce, prove the fix.</p>
+    <video controls preload="metadata" poster="prodproxy-explainer.png" src="prodproxy-explainer.mp4"></video>
+    <div class="links"><a href="https://github.com/ingaleniranjan365/prodproxy">github.com/ingaleniranjan365/prodproxy</a> · <a href="prodproxy-explainer.mp4" download>download</a></div>
+  </section>
+
+  <section id="lsmdb">
+    <h2>LSM-DB <span>3 min</span></h2>
+    <p>A key-value database on a log-structured merge tree: the write path, flushes, reads, merges, crash recovery, and the bugs prodproxy's experiments fixed.</p>
+    <video controls preload="metadata" poster="lsmdb-explainer.png" src="lsmdb-explainer.mp4"></video>
+    <div class="links"><a href="https://github.com/ingaleniranjan365/lsmdb">github.com/ingaleniranjan365/lsmdb</a> · <a href="lsmdb-explainer.mp4" download>download</a></div>
+  </section>
+
+  <section id="otel-attach">
+    <h2>otel-attach <span>1 min 40 s</span></h2>
+    <p>Standard OpenTelemetry observability for any project, without touching its code: detect, plan, attach, verify.</p>
+    <video controls preload="metadata" poster="otel-attach-explainer.png" src="otel-attach-explainer.mp4"></video>
+    <div class="links"><a href="https://github.com/ingaleniranjan365/otel-attach">github.com/ingaleniranjan365/otel-attach</a> · <a href="otel-attach-explainer.mp4" download>download</a></div>
+  </section>
+</main>
+</body>
+</html>

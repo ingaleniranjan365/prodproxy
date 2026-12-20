@@ -2,6 +2,10 @@
 
 ### Your coding agent has never seen production. prodproxy shows it.
 
+[![prodproxy explained in 2 minutes: a narrated, animated explainer](docs/video/prodproxy-explainer.png)](https://ingaleniranjan365.github.io/prodproxy/video/#prodproxy)
+
+*A 2-minute narrated explainer ([watch](https://ingaleniranjan365.github.io/prodproxy/video/#prodproxy), [download](docs/video/prodproxy-explainer.mp4)). There are explainers for [LSM-DB](https://ingaleniranjan365.github.io/prodproxy/video/#lsmdb) and [otel-attach](https://ingaleniranjan365.github.io/prodproxy/video/#otel-attach) too.*
+
 A ticket said *"checkout hangs after a payment outage."* Claude Code, given only that ticket and prodproxy, replayed
 the recorded outage against a copy of checkout, found the root cause, fixed it, and proved the fix by replaying the
 same outage again:
