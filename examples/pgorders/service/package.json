@@ -1,0 +1,9 @@
+{
+  "name": "pgorders",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A small orders API on PostgreSQL",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "pg": "8.16.3" }
+}

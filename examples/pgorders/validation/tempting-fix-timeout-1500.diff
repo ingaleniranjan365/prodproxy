@@ -1,0 +1,11 @@
+--- a/db.js	2026-12-20 08:15:22.696758331 +0000
++++ b/db.js	2026-12-20 08:23:53.788168168 +0000
+@@ -7,7 +7,7 @@
+   user: process.env.PGUSER || 'postgres',
+   database: process.env.PGDATABASE || 'orders',
+   max: Number(process.env.POOL_MAX || 4),
+-  query_timeout: Number(process.env.QUERY_TIMEOUT_MS || 500),
++  query_timeout: Number(process.env.QUERY_TIMEOUT_MS || 1500),
+   connectionTimeoutMillis: 1000,
+ })
+ 

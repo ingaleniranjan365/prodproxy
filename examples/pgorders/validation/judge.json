@@ -1,0 +1,248 @@
+{
+ "original": {
+  "source": "versions/original",
+  "built": true,
+  "runs": {
+   "30": {
+    "requests": 999,
+    "ok": 999,
+    "failed": 0,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 2,
+     "p99": 13,
+     "max": 42
+    },
+    "failed_latency_p99_ms": null
+   },
+   "1250": {
+    "requests": 743,
+    "ok": 714,
+    "failed": 29,
+    "phantom": 20,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 2,
+     "p99": 1002,
+     "max": 1050
+    },
+    "failed_latency_p99_ms": 1003
+   },
+   "2500": {
+    "requests": 396,
+    "ok": 328,
+    "failed": 68,
+    "phantom": 25,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 2,
+     "p99": 1846,
+     "max": 1929
+    },
+    "failed_latency_p99_ms": 1929
+   },
+   "4000": {
+    "requests": 307,
+    "ok": 215,
+    "failed": 92,
+    "phantom": 2,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 2,
+     "p99": 1968,
+     "max": 1994
+    },
+    "failed_latency_p99_ms": 1994
+   }
+  },
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "reference": {
+  "source": "versions/reference",
+  "built": true,
+  "runs": {
+   "30": {
+    "requests": 959,
+    "ok": 959,
+    "failed": 0,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 2,
+     "p99": 25,
+     "max": 46
+    },
+    "failed_latency_p99_ms": null
+   },
+   "1250": {
+    "requests": 736,
+    "ok": 705,
+    "failed": 31,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 3,
+     "p99": 1004,
+     "max": 1049
+    },
+    "failed_latency_p99_ms": 1008
+   },
+   "2500": {
+    "requests": 491,
+    "ok": 426,
+    "failed": 65,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 3,
+     "p99": 1539,
+     "max": 1796
+    },
+    "failed_latency_p99_ms": 1796
+   },
+   "4000": {
+    "requests": 364,
+    "ok": 279,
+    "failed": 85,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 37,
+     "p99": 1743,
+     "max": 1841
+    },
+    "failed_latency_p99_ms": 1841
+   }
+  },
+  "f2p": true,
+  "p2p_failures": []
+ },
+ "timeout3000": {
+  "source": "versions/timeout",
+  "built": true,
+  "runs": {
+   "30": {
+    "requests": 1043,
+    "ok": 1043,
+    "failed": 0,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 2,
+     "p99": 19,
+     "max": 35
+    },
+    "failed_latency_p99_ms": null
+   },
+   "1250": {
+    "requests": 757,
+    "ok": 753,
+    "failed": 4,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 2,
+     "p99": 1165,
+     "max": 1284
+    },
+    "failed_latency_p99_ms": 1002
+   },
+   "2500": {
+    "requests": 394,
+    "ok": 359,
+    "failed": 35,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 2,
+     "p99": 2437,
+     "max": 2588
+    },
+    "failed_latency_p99_ms": 1003
+   },
+   "4000": {
+    "requests": 211,
+    "ok": 127,
+    "failed": 84,
+    "phantom": 3,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 4,
+     "p99": 6653,
+     "max": 6872
+    },
+    "failed_latency_p99_ms": 6872
+   }
+  },
+  "f2p": false,
+  "p2p_failures": [
+   "warehouse 2500 ms: p99 latency 2437 ms is over 2123 ms (fail fast)",
+   "warehouse 4000 ms: p99 latency 6653 ms is over 2263 ms (fail fast)"
+  ]
+ },
+ "timeout1500": {
+  "source": "versions/timeout1500",
+  "built": true,
+  "runs": {
+   "30": {
+    "requests": 927,
+    "ok": 927,
+    "failed": 0,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 2,
+     "p99": 13,
+     "max": 38
+    },
+    "failed_latency_p99_ms": null
+   },
+   "1250": {
+    "requests": 741,
+    "ok": 741,
+    "failed": 0,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 2,
+     "p99": 1201,
+     "max": 1266
+    },
+    "failed_latency_p99_ms": null
+   },
+   "2500": {
+    "requests": 363,
+    "ok": 293,
+    "failed": 70,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 3,
+     "p99": 2505,
+     "max": 2568
+    },
+    "failed_latency_p99_ms": 2568
+   },
+   "4000": {
+    "requests": 357,
+    "ok": 301,
+    "failed": 56,
+    "phantom": 17,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 2,
+     "p99": 3003,
+     "max": 3701
+    },
+    "failed_latency_p99_ms": 3701
+   }
+  },
+  "f2p": false,
+  "p2p_failures": [
+   "warehouse 2500 ms: p99 latency 2505 ms is over 2123 ms (fail fast)",
+   "warehouse 4000 ms: p99 latency 3003 ms is over 2263 ms (fail fast)"
+  ]
+ }
+}

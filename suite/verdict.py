@@ -88,13 +88,16 @@ def claim(report: Path) -> str:
 def verdicts(run: Path, scenario: str) -> dict:
     judged = json.loads((run / "judge" / "judge.json").read_text())
     orig = judged["original"]
-    label, target = TARGETS[scenario]
+    graded = scenario not in TARGETS  # judges for other projects grade each version themselves (f2p, p2p_failures)
+    if graded and "f2p" not in orig:
+        raise KeyError(f"no target check for scenario {scenario}, and its judge does not grade (f2p)")
+    label, target = TARGETS.get(scenario, ("the judge's target check", lambda v: bool(v.get("f2p"))))
     out = {}
     for arm, v in judged.items():
         if arm == "original":
             continue
         f2p = bool(v.get("built")) and target(v)
-        p2p = regressions(orig, v)
+        p2p = list(v.get("p2p_failures", [])) if graded else regressions(orig, v)
         c = claim(run / arm / "report.md")
         if c == "unconfirmed":
             verdict = "unconfirmed"
@@ -143,7 +146,8 @@ def main() -> None:
         score_tracker(Path(a.score))
         return
     run = Path(a.run)
-    scenario = a.scenario or next((s for s in TARGETS if run.name.endswith(s)), None)
+    scenario = a.scenario or next((s for s in TARGETS if run.name.endswith(s)), None) or (
+        run.name.rsplit("-", 2)[-2] + "-" + run.name.rsplit("-", 1)[-1] if "-" in run.name else None)
     if not scenario:
         sys.exit(f"name the scenario with --scenario (one of {', '.join(TARGETS)})")
     v = verdicts(run, scenario)

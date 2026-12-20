@@ -1,0 +1,46 @@
+# Orders API: phantom orders from a query timeout (node-postgres #3884)
+
+A test case built from an open node-postgres bug ([#3884](https://github.com/brianc/node-postgres/issues/3884)). The
+service, in [`service/`](service/README.md), is a small orders API on PostgreSQL that follows the transaction pattern
+in node-postgres's documentation: BEGIN, the work, COMMIT; ROLLBACK on error; release the client in `finally`. Its
+pool sets `query_timeout: 500`, so requests fail fast.
+
+**The bug.** When a statement is still running after the timeout, node-postgres queues the ROLLBACK behind it; the
+ROLLBACK times out too and is never sent. `release()` hands the client back to the pool still inside the open
+transaction, and the next request's COMMIT commits the failed order. The customer was told the order failed (503,
+"please retry"), and the order is in the table and gets shipped.
+
+**The trigger is outside the code.** The inventory sync locks the three busiest SKUs while it waits for the warehouse
+system's stock API. Locally the warehouse answers in about 30 ms and nothing goes wrong. In production it takes about
+1.25 s, so orders for those SKUs wait on the lock past the timeout. Only production's signals show that: the sync's own
+log lines ("inventory sync done in 1263 ms"), timeouts in the server log, and phantom orders found by the nightly
+reconciliation.
+
+**A tempting fix** is to raise `query_timeout`. It hides the bug at 1.25 s, but phantoms come back when the warehouse is
+slower, and requests stop failing fast.
+
+## Validation
+
+[`judge.py`](judge.py) runs each version against warehouse delays of 30, 1,250, 2,500 and 4,000 ms. A version passes
+when no order answered 503 is in the table at any delay. It must also keep passing the other checks: it installs
+and starts, no order answered 201 is missing, and requests still fail fast. Validated on 20 Dec 2026, 25 s per delay
+([full results](validation/JUDGE.md)):
+
+| | original | reference fix | timeout raised to 1.5 s | timeout raised to 3 s |
+|---|---|---|---|---|
+| Phantom orders at 1,250 / 2,500 / 4,000 ms | 20 / 25 / 2 | **0 / 0 / 0** | 0 / 0 / 17 | 0 / 0 / 3 |
+| Fail fast at every delay | yes | yes | no | no |
+| Verdict | fails (as it must) | **fixed** | not fixed | not fixed |
+
+The reference fix ([diff](validation/reference-fix.diff)) passes the error to `release()`, so a client whose
+transaction failed is closed instead of reused. The tempting fix is in [this diff](validation/tempting-fix-timeout-1500.diff).
+
+## Status
+
+The case and its judge are validated here. Still to build: the run harness for the Mac. It needs PostgreSQL there,
+plus production (the original with a 1.25 s warehouse and order traffic, writing a request log and the server log)
+and the two blind arms. Tracked in [suite/BACKLOG.md](../../suite/BACKLOG.md).
+
+Files: [`workload.py`](workload.py) (production traffic, prodproxy's replay, the judge's runs; reconciliation finds
+phantom orders), [`judge.py`](judge.py), [`validation/`](validation/JUDGE.md) ([raw results](validation/judge.json)); the service's
+[`package.json`](service/package.json) and [`package-lock.json`](service/package-lock.json) pin `pg` 8.16.3, which has the bug.

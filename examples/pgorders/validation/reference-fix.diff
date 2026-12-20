@@ -1,0 +1,24 @@
+--- a/server.js	2026-12-20 08:15:49.942582389 +0000
++++ b/server.js	2026-12-20 08:19:09.684953061 +0000
+@@ -10,6 +10,7 @@
+ // Places an order: records the order and takes the stock in one transaction (the pattern in the node-postgres docs).
+ async function placeOrder({ id, sku, qty }) {
+   const client = await pool.connect()
++  let failure
+   try {
+     await client.query('BEGIN')
+     await client.query('INSERT INTO orders (id, sku, qty) VALUES ($1, $2, $3)', [id, sku, qty])
+@@ -17,10 +18,12 @@
+     if (r.rowCount !== 1) throw Object.assign(new Error(`out of stock: ${sku}`), { status: 409 })
+     await client.query('COMMIT')
+   } catch (e) {
++    failure = e
+     await client.query('ROLLBACK').catch(() => {})
+     throw e
+   } finally {
+-    client.release()
++    // a failed transaction may still be open on this connection: close it rather than hand it to the next request
++    client.release(failure)
+   }
+ }
+ 
