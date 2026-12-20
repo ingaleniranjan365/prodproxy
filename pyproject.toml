@@ -3,6 +3,8 @@ name = "prodproxy"
 version = "0.1.0"
 description = "A harness that interviews you about your production signals, reads them only with your approval, and builds a laptop-sized replica of production plus a CONTEXT.md for you and your coding agents."
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.27",

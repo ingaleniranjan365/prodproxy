@@ -71,3 +71,7 @@ config on a new project.
 **Next:** repeat runs and new scenarios on LSM-DB, then other projects; a run in VS Code on an unrelated project;
 staging as a stand-in for production; keep incidents in prodproxy's own store so short trace retention can't lose
 them.
+
+## License
+
+[Apache 2.0](LICENSE): free to use, change and redistribute, commercially too, with an explicit patent grant.

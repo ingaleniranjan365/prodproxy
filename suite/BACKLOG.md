@@ -29,7 +29,7 @@ only a replay to tell them apart.
 
 | Priority | Feature | Why | State |
 |---|---|---|---|
-| P1 | **A license** (for example Apache-2.0 or MIT) | The repo has none, so nobody may legally reuse or improve it, which defeats the point of open source | needs your decision |
+| done | **A license**: Apache 2.0 (`LICENSE`, `NOTICE`), chosen for easy adoption: permissive, with a patent grant | The repo had none, so nobody could legally reuse or improve it | done 20 Dec |
 | P1 | Publish results after each queue run: `suite/merge_runs.py`, then update STATUS.md | keeps the repo the source of truth between sessions | manual for now |
 | P2 | Generated-case framework: a fixed LSM-DB base, bug planters per kind, automatic validation | the only way to 100 cases on one laptop | not started |
 | P2 | Runner for open-source cases with a database (Postgres in a container, latency and outages injected) | node-postgres and asyncpg cases | not started |
