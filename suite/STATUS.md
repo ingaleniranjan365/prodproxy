@@ -18,15 +18,16 @@ Max plan's usage allows. So 100 cases is weeks of evenings and weekends, not one
 |---|---|---|---|
 | LSM-DB restart-loss | 2 | 1 fixed, 1 regressed (39% slower, while claiming it was faster) | 2 fixed |
 | LSM-DB merge-stale | 1 | fixed, in half the time | fixed |
-| LSM-DB big-values | 2 in progress | — | — |
+| LSM-DB big-values | 1 done, 1 in progress | not fixed: kept the 1,000-byte limit and rejected big frames (45 min, $2.55) | fixed: saw production's frame sizes and stored them (18 min, $2.06); over-claimed restart fixes outside the ticket |
 
-Score so far (K Prize formula): plain 0.333, prodproxy 1.000, over 3 runs. That is far too few to mean anything.
-What it does show is that bugs visible in the code don't separate the arms. The cases that should are the ones whose
-trigger is outside the code. Details: [EXPERIMENTS.md](../docs/EXPERIMENTS.md).
+Score so far (K Prize formula): plain 0.0 (2 fixed, 2 wrong), prodproxy 1.0 (4 fixed), over 4 runs. Far too few to
+mean much. Bugs visible in the code didn't separate the arms. The first bug whose trigger was outside the code
+(big-values) did, in prodproxy's favour. Details: [EXPERIMENTS.md](../docs/EXPERIMENTS.md).
 
 ## Running now
 
-- On the Mac: the big-values batch (2 runs), started 12:15 on 20 Dec, about 4 hours.
+- On the Mac: the big-values batch. Run 4 finished at 13:36 ([results](../examples/lsmdb/results/20261220-run4-big-values/README.md));
+  run 5 started at 13:36 and should end around 15:40.
 - Waiting on the Mac: a command that, once the batch ends, pulls the code and starts the queue
   ([`queue.csv`](queue.csv), 7 LSM-DB runs, about 14 hours). It includes the memory test (q002–q004).
 

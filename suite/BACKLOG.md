@@ -13,7 +13,7 @@ only a replay to tell them apart.
 
 | Priority | Bug | Kind | Source | Trigger outside the code | State | What it needs |
 |---|---|---|---|---|---|---|
-| P1 | LSM-DB `big-values`: big values acknowledged, then lost | input size | hand-built | yes: value sizes only production has | 2 runs in progress | nothing |
+| P1 | LSM-DB `big-values`: big values acknowledged, then lost | input size | hand-built | yes: value sizes only production has | run 4 done (plain not fixed, prodproxy fixed); run 5 in progress | nothing |
 | P1 | LSM-DB `restart-loss`, `merge-stale`: repeats on recorded production, and the memory test | durability, concurrency | hand-built | partly | queued (q001–q007) | nothing |
 | P1 | node-postgres #3884: with `query_timeout`, a write reported as failed gets committed | timeouts | open GitHub issue | yes: statements 2–3× the timeout | fix and repro ready (cloud workspace, `oss-bugs/`) | a runner: Postgres and a Node service on the Mac, latency injected; judge counts phantom commits |
 | P1 | asyncpg #1414: callers hang 40–60 s past a 5 s timeout when the database vanishes | timeouts | open GitHub issue | yes: the database disappearing mid-query | fix and repro ready (cloud workspace, `oss-bugs/`) | a runner: Postgres outage replayed; judge measures worst-case call latency |

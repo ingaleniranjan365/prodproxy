@@ -11,10 +11,15 @@ explains that idea and how it picks the bugs.
 |---|---|---|---|
 | [LSM-DB run 1](../examples/lsmdb/results/20261219-run1/README.md), 19 Dec | LSM-DB, a Java key-value store: stale and empty reads around restarts, and a disk that keeps growing | Fixed all data loss, but its version was **39% slower**, and its report claimed it was faster | Fixed all data loss and **kept the original's speed**; cost 30% more, in the same 31 minutes |
 | [LSM-DB run 2](../examples/lsmdb/results/20261220-run2/README.md), 20 Dec | the same, repeated | Fixed all data loss and kept the speed, in 14 minutes | Fixed all data loss and kept the speed, in 28 minutes; cost 7% more |
-
 | [LSM-DB run 3](../examples/lsmdb/results/20261220-run3-merge-stale/README.md), 20 Dec | LSM-DB `merge-stale`: stale reads with no restarts, caused by the merge | Fixed it in 13 minutes; its version was the faster one (2,018 against 1,611 requests per second) | Fixed it in 26 minutes, for 28% less cost |
+| [LSM-DB run 4](../examples/lsmdb/results/20261220-run4-big-values/README.md), 20 Dec | LSM-DB `big-values`: frames over 1,000 bytes acknowledged, then lost; only production knows how big frames get | **Not fixed**: kept the 1,000-byte limit and returned an error for big frames, so they still aren't stored (45 minutes) | **Fixed**: saw production's frame sizes (up to about 4 KB) and made the store accept them, in 18 minutes for 19% less cost. Its report also claimed restart fixes that the judge didn't confirm |
 
-**What three runs say.** Both arms fixed every bug they were given, and found much the same root causes. Plain was
+**What run 4 adds.** The first case whose trigger was outside the code, and the first that separated the arms: both
+found the cause, but only prodproxy knew from production how big the frames get, and only its fix stored them.
+One run; the repeat (run 5) is in progress. Score so far (Konwinski Prize formula, [suite/STATUS.md](../suite/STATUS.md)):
+plain 0.0 (2 fixed, 2 wrong), prodproxy 1.0 (4 fixed).
+
+**What the first three runs said.** Both arms fixed every bug they were given, and found much the same root causes. Plain was
 about twice as fast to finish. prodproxy kept the speed requirement in every run; plain missed it once (run 1) and was
 the faster version once (run 3). LSM-DB's bugs turned out to be visible in the code, so a plain agent can find them by
 reading, and these scenarios mostly don't separate the arms. The judge's speed test was also noisy: the original

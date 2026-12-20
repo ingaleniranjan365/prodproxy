@@ -28,10 +28,12 @@ and incidents. prodproxy is **not another agent**. It's a **harness** around the
 |---|---|---|
 | **LSM-DB**: a Java key-value store loses data around restarts (runs [1](examples/lsmdb/results/20261219-run1/README.md), [2](examples/lsmdb/results/20261220-run2/README.md)) | Fixed the data loss both times. In run 1 its version was **39% slower**, though its report claimed it was faster; in run 2 it was as fast, in half the time | Fixed the data loss and **kept the original's speed** both times; 7–30% more cost |
 | **LSM-DB**: stale reads with no restarts, from the merge ([run 3](examples/lsmdb/results/20261220-run3-merge-stale/README.md)) | Fixed it in 13 minutes; its version was the faster one | Fixed it in 26 minutes, for 28% less cost |
+| **LSM-DB**: big frames acknowledged, then lost; only production knows their size ([run 4](examples/lsmdb/results/20261220-run4-big-values/README.md)) | **Not fixed**: kept the size limit and rejected big frames, so they still aren't stored | **Fixed**: saw production's frame sizes and made the store accept them, faster and cheaper |
 | **Astronomy Shop**: checkout stalls after a payment outage ([the run](docs/OTEL_DEMO_CHECKOUT.md)) | not compared | Reproduced, fixed and proved it alone in 19 minutes: p95 **8,034 → 478 ms** |
 
-Early results from a few runs. So far both arms fix what they're given; prodproxy has kept the speed requirement
-in every run, and plain missed it once ([experiments](docs/EXPERIMENTS.md)).
+Early results from four runs. On bugs visible in the code both arms fix what they're given. The one bug whose trigger
+was outside the code (run 4) separated them: only prodproxy's fix held. That is one run, and prodproxy also
+over-claimed once ([experiments](docs/EXPERIMENTS.md)).
 
 ## When to use it
 
