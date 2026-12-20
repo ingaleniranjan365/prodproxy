@@ -29,7 +29,7 @@ h1{font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0 0 10px;font-weight:7
 </style>
 <header>
 <h1>How prodproxy is put together</h1>
-<p class="lede">Every file is a card. Switch between <b>Files</b>, how the repository is organised, and <b>Architecture</b>, how the running system fits together: the same cards move into place, so you can see which code makes up which part. <b>Tap a card</b> to see what it is for. <b>Play a flow</b> to watch one job move through it, step by step.</p>
+<p class="lede">Start with <b>Layers</b>: prodproxy in seven numbered steps, in the order a task goes through them. Open a layer to see its files, each numbered by layer (3.2 is the second file of layer 3, in every view). <b>Tap a file</b> to see what it does, or <b>play a flow</b> to watch one job move through, step by step. <b>Files</b> shows how the repository is organised, and <b>Architecture</b> how the parts connect.</p>
 </header>
 
 <style>
@@ -50,7 +50,7 @@ h1{font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0 0 10px;font-weight:7
 </style>
 <div class="bar">
  <div>
-  <div class="seg" role="group" aria-label="View"><button class="vbtn" data-view="code" aria-pressed="true">Files</button><button class="vbtn" data-view="arch" aria-pressed="false">Architecture</button></div>
+  <div class="seg" role="group" aria-label="View"><button class="vbtn" data-view="layers" aria-pressed="true">Layers</button><button class="vbtn" data-view="code" aria-pressed="false">Files</button><button class="vbtn" data-view="arch" aria-pressed="false">Architecture</button></div>
   <button class="flow" data-flow="agent" aria-pressed="false">Play: an agent fixes a bug</button>
   <button class="flow" data-flow="cli" aria-pressed="false">Play: prodproxy run</button>
   <button class="flow" data-flow="incident" aria-pressed="false">Play: replaying an outage</button>
@@ -95,6 +95,23 @@ main{max-width:1240px;margin:0 auto;padding:12px 16px 40px;display:grid;grid-tem
 #legend .lg{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:4px 10px;min-height:34px;font-size:13.5px}
 #legend .lg i,.ab h2 i{width:10px;height:10px;border-radius:3px;background:var(--k);display:inline-block;flex:none}
 body[data-view=arch] #lanes,body[data-view=arch] #legend,body[data-view=code] #arch{display:none}
+body[data-view=layers] #lanes,body[data-view=layers] #legend,body[data-view=layers] #arch,body[data-view=layers] #wires,body[data-view=code] #layers,body[data-view=arch] #layers{display:none}
+.lhint{margin:0 0 12px;font-size:14px;color:var(--mute)}
+.layer{border:1.5px solid var(--k,var(--line));border-radius:14px;background:color-mix(in srgb,var(--k,#8a8f98) 8%,var(--bg));margin:0}
+.layer summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:auto 1fr auto;gap:2px 12px;align-items:center;padding:12px 14px;min-height:56px}
+.layer summary::-webkit-details-marker{display:none}
+.layer summary .lt{font-weight:600;font-size:16px}
+.layer summary .ls{grid-column:2;font-size:13.5px;color:var(--mute)}
+.layer summary .lc{grid-row:1/3;grid-column:3;font-size:13px;color:var(--mute);white-space:nowrap}
+.layer summary .lc::after{content:" \25B8";}
+.layer[open] summary .lc::after{content:" \25BE";}
+.lno{display:inline-grid;place-items:center;min-width:30px;height:30px;border-radius:999px;background:var(--k,#8a8f98);color:#fff;font-size:15px;font-weight:700;grid-row:1/3}
+.layer .ld{margin:0 14px 10px;font-size:13.5px;color:var(--mute)}
+.layer .cards{padding:0 14px 14px}
+.layer.around{--k:#8a8f98;border-style:dashed;background:transparent;margin-top:14px}
+.lout{margin:4px 0 4px 26px;padding:2px 0 2px 16px;border-left:2px solid var(--line);font-size:13px;color:var(--mute);min-height:22px}
+.card .no{font-weight:700;color:var(--k,var(--mute));margin-right:2px}
+.ab h2 .lno{min-width:24px;height:24px;font-size:13px;grid-row:auto}
 #arch{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:64px 92px;grid-template-areas:"prod read consent" "evidence entry agent" "observe replica traffic" ". runtime ." "side side side";padding:4px 0}
 #awires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:2}
 #awires line{stroke:var(--mute);stroke-width:1.6;transition:stroke .2s}
@@ -119,7 +136,7 @@ body[data-view=arch] #lanes,body[data-view=arch] #legend,body[data-view=code] #a
 @media(max-width:900px){#arch{grid-template-columns:minmax(0,1fr);gap:14px;grid-template-areas:"agent" "entry" "consent" "read" "prod" "evidence" "replica" "traffic" "observe" "runtime" "side"}#awires{display:none}.outs{display:block}}
 </style>
 <main>
-<div id="map"><svg id="wires" aria-hidden="true"></svg><div id="legend"></div><div id="lanes"></div><div id="arch"><svg id="awires" aria-hidden="true"></svg></div></div>
+<div id="map"><svg id="wires" aria-hidden="true"></svg><div id="layers"></div><div id="legend"></div><div id="lanes"></div><div id="arch"><svg id="awires" aria-hidden="true"></svg></div></div>
 
 <style>
 aside{position:sticky;top:120px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;max-height:calc(100vh - 140px);overflow:auto}
@@ -139,8 +156,9 @@ aside p{margin:0 0 8px;font-size:15px}
  <button class="close" id="close" aria-label="Close">&#215;</button>
  <div id="pbody"><h3>Pick a card</h3><p class="path">or play a flow from the bar above</p>
  <p>prodproxy reads production's signals, builds a small copy of the service on your laptop, replays production-shaped traffic and recorded outages against it, and gives a coding agent the evidence over MCP.</p>
- <p>The <b>lines</b> show which file uses which. Selecting a card lights up its neighbours.</p>
- <p>The <b>colour</b> on each card is the part of the architecture it belongs to. Switch to <b>Architecture</b> to see those parts and what flows between them.</p></div>
+ <p><b>Read the layers top to bottom.</b> Each one hands something to the next; the grey line between them says what.</p>
+ <p>A file's <b>number and colour</b> say which layer it belongs to, so 5.2 is in layer 5 in every view. Selecting a file lights up the files it uses and the files that use it.</p>
+ <p>After step 7 the agent fixes the code and the loop starts again at step 4: rebuild, replay, compare, until the fix holds.</p></div>
 </aside>
 </main>
 
@@ -276,6 +294,17 @@ const ARCH=[
 const AE=[['agent','entry','MCP tool calls'],['entry','consent','may I read?'],['consent','read','approved reads'],['read','prod','read-only queries'],['read','evidence','findings'],['evidence','entry','CONTEXT.md'],['entry','replica','build · start · rebuild'],['traffic','replica','orders + outages'],['replica','observe','spans + logs (OTLP)'],['observe','evidence','replica traces'],['replica','runtime','runs in Podman']];
 const aById=Object.fromEntries(ARCH.map(a=>[a.id,a]));
 const compOf={};ARCH.forEach(a=>(a.cards||[]).forEach(c=>compOf[c]=a.id));
+// The seven layers, in the order a task goes through them: [architecture part, heading, what it does, what it hands on]
+const LAYERS=[
+ ['entry','You or your agent call prodproxy','a command for people, MCP tools for coding agents','asks: may I read production?'],
+ ['consent','It asks before it reads','what signals exist, how to reach them, and a logged yes','approved, read-only reads'],
+ ['read','It reads production, read-only','traffic shape, logs and incidents; summaries only, never rows','what production looks like'],
+ ['replica','It builds a copy of the service','from the code being changed, next to its real neighbours','a running replica'],
+ ['traffic','It replays production at the copy','production-shaped load, and the recorded outage','the replica’s spans and log lines'],
+ ['observe','It watches the copy','the replica’s traces and logs, to compare with production','measurements, before and after a fix'],
+ ['evidence','It writes down what it learned','CONTEXT.md for this task, project memory for the next','back to step 1: the agent fixes, prodproxy replays again']];
+const layerNo=Object.fromEntries(LAYERS.map((l,i)=>[l[0],i+1]));
+const num={};ARCH.forEach(a=>(a.cards||[]).forEach((c,j)=>{if(layerNo[a.id])num[c]=`${layerNo[a.id]}.${j+1}`}));
 const byId=Object.fromEntries(N.map(x=>[x.id,x]));
 const E=[];N.forEach(a=>a.uses.forEach(b=>{if(byId[b])E.push([a.id,b])}));
 const usedBy=id=>E.filter(e=>e[1]===id).map(e=>e[0]);
@@ -327,13 +356,16 @@ const FLOWS={
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 $('#lanes').innerHTML=lanes.map(l=>`<section class="lane" id="ln-${l.id}"><h2>${l.t}</h2><p>${l.d}</p><div class="cards">${
- N.filter(n=>n.lane===l.id).map(n=>`<button class="card" id="c-${n.id}" data-id="${n.id}" style="--k:${aById[compOf[n.id]].k}"><span class="t">${esc(n.t)}</span><span class="p mono">${esc(n.p)}</span><span class="n">${esc(n.n)}</span></button>`).join('')}</div></section>`).join('');
-$('#arch').insertAdjacentHTML('beforeend',ARCH.map(a=>`<section class="ab${a.ext?' ext':''}${a.side?' side':''}" id="ab-${a.id}" style="grid-area:${a.id};--k:${a.k}"><h2><button data-comp="${a.id}"><i></i>${esc(a.t)}</button>${a.ext?'<span class="tag">outside prodproxy</span>':''}</h2><p>${esc(a.d)}</p>${a.cards?'<div class="cards"></div>':''}${
+ N.filter(n=>n.lane===l.id).map(n=>`<button class="card" id="c-${n.id}" data-id="${n.id}" style="--k:${aById[compOf[n.id]].k}"><span class="t">${num[n.id]?`<b class="no">${num[n.id]}</b> `:''}${esc(n.t)}</span><span class="p mono">${esc(n.p)}</span><span class="n">${esc(n.n)}</span></button>`).join('')}</div></section>`).join('');
+$('#arch').insertAdjacentHTML('beforeend',ARCH.map(a=>`<section class="ab${a.ext?' ext':''}${a.side?' side':''}" id="ab-${a.id}" style="grid-area:${a.id};--k:${a.k}"><h2><button data-comp="${a.id}">${layerNo[a.id]?`<b class="lno" style="background:${a.k}">${layerNo[a.id]}</b>`:'<i></i>'}${esc(a.t)}</button>${a.ext?'<span class="tag">outside prodproxy</span>':''}</h2><p>${esc(a.d)}</p>${a.cards?'<div class="cards"></div>':''}${
  AE.some(e=>e[0]===a.id)?`<ul class="outs">${AE.filter(e=>e[0]===a.id).map(e=>`<li>&#8594; <b>${esc(aById[e[1]].t)}</b>: ${esc(e[2])}</li>`).join('')}</ul>`:''}</section>`).join(''));
+$('#layers').innerHTML='<p class="lhint">Open a layer to see its files. Tap a file for what it does.</p>'+LAYERS.map(([id,h,sub,out],k)=>{const a=aById[id],c=(a.cards||[]).length;
+ return `<details class="layer" id="ly-${id}" style="--k:${a.k}"><summary><b class="lno">${k+1}</b><span class="lt">${esc(h)}</span><span class="ls">${esc(sub)}</span><span class="lc">${c} file${c>1?'s':''}</span></summary><p class="ld"><b>${esc(a.t)}.</b> ${esc(a.d)}</p><div class="cards"></div></details><div class="lout">&#8595; ${esc(out)}</div>`}).join('')+
+ '<details class="layer around" id="ly-around"><summary><b class="lno">+</b><span class="lt">Around it</span><span class="ls">the service under test, tests, docs and experiments: not part of the running system</span><span class="lc">files</span></summary><div class="cards"></div></details>';
 $('#legend').innerHTML='<span>Colours show the architecture:</span>'+ARCH.filter(a=>!a.ext&&!a.side).map(a=>`<button class="lg" data-comp="${a.id}" style="--k:${a.k}"><i></i>${esc(a.t)}</button>`).join('');
 
 const svg=$('#wires'),map=$('#map'),asvg=$('#awires');
-let view='code',drawnFor;
+let view='layers',drawnFor;
 function clip(R,cx,cy,tx,ty,pad){const dx=tx-cx,dy=ty-cy;const s=Math.min(dx?(R.width/2+pad)/Math.abs(dx):1e9,dy?(R.height/2+pad)/Math.abs(dy):1e9);return [cx+dx*s,cy+dy*s]}
 function drawArch(){
  if(view!=='arch'||getComputedStyle(asvg).display==='none'){asvg.innerHTML='';return}
@@ -355,7 +387,7 @@ function draw(){
  const r=map.getBoundingClientRect();
  svg.setAttribute('viewBox',`0 0 ${r.width} ${r.height}`);
  drawArch();drawnFor=sel;
- svg.innerHTML=E.filter(([a,b])=>view==='code'||(sel&&(a===sel||b===sel))).map(([a,b])=>{
+ svg.innerHTML=(view==='layers'?[]:E).filter(([a,b])=>view==='code'||(sel&&(a===sel||b===sel))).map(([a,b])=>{
   const A=$('#c-'+a),B=$('#c-'+b);if(!A||!B||A.offsetParent===null||B.offsetParent===null)return '';
   const p=A.getBoundingClientRect(),q=B.getBoundingClientRect();
   const x1=p.left+p.width/2-r.left,y1=p.top+p.height/2-r.top,x2=q.left+q.width/2-r.left,y2=q.top+q.height/2-r.top;
@@ -375,7 +407,7 @@ function paint(){
 const chip=id=>`<button class="chip" data-go="${id}">${esc(byId[id].t)}</button>`;
 function show(id){
  sel=id;const n=byId[id];
- $('#pbody').innerHTML=`<h3>${esc(n.t)}</h3><p class="path mono">${esc(n.p)}</p><h4>What it does</h4><p>${esc(n.what)}</p><h4>When it is used</h4><p>${esc(n.when)}</p>`+
+ $('#pbody').innerHTML=`<h3>${num[id]?`<span class="no" style="color:${aById[compOf[id]].k}">${num[id]}</span> `:''}${esc(n.t)}</h3><p class="path mono">${esc(n.p)}</p><h4>What it does</h4><p>${esc(n.what)}</p><h4>When it is used</h4><p>${esc(n.when)}</p>`+
  (n.uses.length?`<h4>Uses</h4><div class="chips">${n.uses.map(chip).join('')}</div>`:'')+
  (usedBy(id).length?`<h4>Used by</h4><div class="chips">${usedBy(id).map(chip).join('')}</div>`:'')+
  (n.fns.length?`<h4>Look for</h4><div class="fns">${n.fns.map(f=>`<code>${esc(f)}</code>`).join('')}</div>`:'')+
@@ -383,7 +415,7 @@ function show(id){
  if(!flow||matchMedia('(min-width:901px)').matches)$('#panel').classList.add('open');paint();
 }
 map.addEventListener('click',e=>{const c=e.target.closest('.card');if(c){stopFlow();show(c.dataset.id)}});
-$('#panel').addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g){show(g.dataset.go);$('#c-'+g.dataset.go).scrollIntoView({block:'center',behavior:'smooth'})}});
+$('#panel').addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g){show(g.dataset.go);const d=$('#c-'+g.dataset.go).closest('details');if(d)d.open=true;$('#c-'+g.dataset.go).scrollIntoView({block:'center',behavior:'smooth'})}});
 $('#close').addEventListener('click',()=>{sel=null;hot=new Set();$('#panel').classList.remove('open');paint()});
 
 function showComp(cid){
@@ -401,10 +433,11 @@ function setView(v,first){
  if(v===view&&!first)return;
  const cards=[...document.querySelectorAll('.card')],before=new Map(cards.map(c=>[c,c.getBoundingClientRect()]));
  view=v;document.body.dataset.view=v;
- if(v==='arch')ARCH.forEach(a=>(a.cards||[]).forEach(id=>$('#ab-'+a.id+' .cards').appendChild($('#c-'+id))));
+ if(v==='layers')ARCH.forEach(a=>(a.cards||[]).forEach(id=>$((layerNo[a.id]?'#ly-'+a.id:'#ly-around')+' .cards').appendChild($('#c-'+id))));
+ else if(v==='arch')ARCH.forEach(a=>(a.cards||[]).forEach(id=>$('#ab-'+a.id+' .cards').appendChild($('#c-'+id))));
  else lanes.forEach(l=>{const box=$('#ln-'+l.id+' .cards');N.filter(n=>n.lane===l.id).forEach(n=>box.appendChild($('#c-'+n.id)))});
  document.querySelectorAll('.vbtn').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===v)));
- if(!first)history.replaceState(null,'',v==='arch'?'#architecture':location.pathname+location.search);
+ if(!first)history.replaceState(null,'',v==='arch'?'#architecture':v==='code'?'#files':location.pathname+location.search);
  draw();
  if(first||reduce.matches)return;
  map.classList.add('moving');
@@ -413,7 +446,7 @@ function setView(v,first){
  setTimeout(()=>{cards.forEach(c=>c.style.transition='');map.classList.remove('moving');draw()},700);
 }
 document.querySelectorAll('.vbtn').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.view)));
-setView(location.hash==='#architecture'?'arch':'code',true);
+setView(location.hash==='#architecture'?'arch':location.hash==='#files'?'code':'layers',true);
 
 let flow=null,i=0,timer=null;
 function stepTo(k){
@@ -421,6 +454,7 @@ function stepTo(k){
  $('#stepText').innerHTML=`<b>Step ${i+1} of ${f.length} · ${esc(h)}</b>${esc(t)}`;
  hot=new Set([id]);if(i>0)hot.add(f[i-1][0]);sel=null;show(id);sel=null;hot=new Set([id,...(i>0?[f[i-1][0]]:[])]);
  document.querySelectorAll('.card').forEach(c=>c.classList.remove('sel'));$('#c-'+id).classList.add('sel');paint();$('#c-'+id).classList.add('sel');
+ const d=$('#c-'+id).closest('details');if(d)d.open=true;
  $('#c-'+id).scrollIntoView({block:'center',behavior:'smooth'});
 }
 function startFlow(name){flow=name;document.querySelectorAll('.flow').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.flow===name)));$('#player').classList.add('on');stepTo(0)}
@@ -433,7 +467,8 @@ $('#auto').addEventListener('click',()=>{if(timer){clearInterval(timer);timer=nu
 document.addEventListener('keydown',e=>{if(!flow)return;if(e.key==='ArrowRight')stepTo(i+1);if(e.key==='ArrowLeft')stepTo(i-1);if(e.key==='Escape')stopFlow()});
 
 $('#q').addEventListener('input',e=>{const s=e.target.value.trim().toLowerCase();
- N.forEach(n=>{const hit=!s||[n.t,n.p,n.n,n.what,...n.fns].join(' ').toLowerCase().includes(s);$('#c-'+n.id).classList.toggle('miss',!hit)});draw()});
+ N.forEach(n=>{const hit=!s||[num[n.id]||'',n.t,n.p,n.n,n.what,...n.fns].join(' ').toLowerCase().includes(s);$('#c-'+n.id).classList.toggle('miss',!hit)});
+ if(s)document.querySelectorAll('#layers details').forEach(d=>{d.open=!!d.querySelector('.card:not(.miss)')});draw()});
 
 const ro=new ResizeObserver(draw);ro.observe(map);
 document.fonts&&document.fonts.ready.then(draw);
