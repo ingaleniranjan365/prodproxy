@@ -348,6 +348,25 @@ def adopt(st: dict) -> None:
     save(st)
 
 
+LEFTOVERS = [str(Path.home() / d) + "/" for d in ("lsmdb-exp", "pgidle-exp", "pgorders-exp")]
+
+
+def sweep() -> None:
+    """Stop processes a finished experiment left behind (a replica's server and its supervisor, say), so they don't
+    hold ports or CPU when the next item starts. Only processes running from the experiments' own folders."""
+    for _ in range(2):  # twice: a supervisor may restart its server once before it stops itself
+        found = []
+        for pat in LEFTOVERS:
+            r = subprocess.run(["pgrep", "-fl", pat], capture_output=True, text=True)
+            if r.stdout.strip():
+                found.append(r.stdout.strip())
+                subprocess.run(["pkill", "-f", pat])
+        if not found:
+            return
+        log("stopped processes left by an earlier experiment: " + " | ".join(found)[:400])
+        time.sleep(5)
+
+
 def pull() -> None:
     """SUITE_AUTO_PULL=1: fast-forward this checkout before each item; restart the runner if the runner changed."""
     if os.environ.get("SUITE_AUTO_PULL") != "1":
@@ -385,6 +404,7 @@ def work(n: int) -> None:
         if item is None:
             break
         tried.add(item["queue_id"])
+        sweep()
         ok = run_item(item, st)
         save(st)
         done_now += 1
