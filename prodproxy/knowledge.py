@@ -83,12 +83,30 @@ def proof(evidence: dict, code_now: str) -> dict:
     if len(runs) < 2:
         out["why"] = "needs a before and an after replay in this session"
         return out
-    order = sorted(runs, key=lambda k: (runs[k].get("window_ns") or [0])[0])
-    b = "before" if "before" in runs else order[0]
-    a = "after" if "after" in runs and "after" != b else next(k for k in reversed(order) if k != b)
+    start = lambda k: (runs[k].get("window_ns") or [0])[0]
+    order = sorted(runs, key=start)
+    prod = (evidence or {}).get("production") or {}
+    pp = (prod.get("latency_ms") or {}).get("p95")
+
+    def shows_problem(r):
+        bp = (r.get("latency_ms") or {}).get("p95")
+        return float(r.get("error_rate") or 0) >= REPRODUCED_ERROR_RATE or bool(bp and pp and bp > 1.5 * pp)
+
+    current = [k for k in order if runs[k].get("code") == code_now]
+    a = "after" if "after" in current else (current[-1] if current else
+        ("after" if "after" in runs else order[-1]))
+    # A before is any earlier replay of other code; the one that shows the problem most is the evidence.
+    earlier = [k for k in order if k != a and start(k) <= start(a) and runs[k].get("code") != runs[a].get("code")]
+    shown = [k for k in earlier if shows_problem(runs[k])]
+    if shown:
+        b = max(shown, key=lambda k: float(runs[k].get("error_rate") or 0))
+    elif earlier:
+        b = "before" if "before" in earlier else earlier[-1]
+    else:
+        b = "before" if "before" in runs and "before" != a else next(k for k in reversed(order) if k != a)
     B, A = runs[b], runs[a]
     out.update(before=b, after=a)
-    if (B.get("window_ns") or [0])[0] > (A.get("window_ns") or [0])[0]:
+    if start(b) > start(a):
         out["why"] = f"the {a!r} replay ran before the {b!r} replay"
         return out
     if not B.get("code") or not A.get("code") or B["code"] == A["code"]:
@@ -97,11 +115,9 @@ def proof(evidence: dict, code_now: str) -> dict:
     if A["code"] != code_now:
         out["why"] = f"the code changed after the {a!r} replay: replay it again before recording"
         return out
-    prod = (evidence or {}).get("production") or {}
     be, ae = float(B.get("error_rate") or 0), float(A.get("error_rate") or 0)
     bp = (B.get("latency_ms") or {}).get("p95")
     ap = (A.get("latency_ms") or {}).get("p95")
-    pp = (prod.get("latency_ms") or {}).get("p95")
     err_repro = be >= REPRODUCED_ERROR_RATE
     lat_repro = bool(bp and pp and bp > 1.5 * pp)
     if not (err_repro or lat_repro):

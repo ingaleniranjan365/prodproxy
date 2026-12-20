@@ -61,7 +61,9 @@ Memory will be used by agents of every size, and a smaller model can be confiden
 misleads every later task. So nothing reaches memory on an agent's word. `record_fix` checks this session's replays
 first (`knowledge.proof`):
 
-1. A **before** replay shows the problem: errors (at least 0.1%), or p95 latency over 1.5 times production's.
+1. A **before** replay shows the problem: errors (at least 0.1%), or p95 latency over 1.5 times production's. Agents
+   often run a short replay first and a longer one when the short one misses the problem, so any earlier replay of
+   the old code counts, and the one that shows the problem most is used.
 2. An **after** replay ran later, on **different code**: the replica was rebuilt with the change. Each replay carries
    a fingerprint of the code it ran (HEAD plus uncommitted changes and new files).
 3. The after replay's code is the code **as it stands now**: nothing was edited after the proof.

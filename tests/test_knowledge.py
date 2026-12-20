@@ -171,6 +171,12 @@ assert kn.proof({"before": ok["before"]}, "a")["result"] is None
 slow = {"production": {"latency_ms": {"p95": 100}}, "before": {"requests": 50, "error_rate": 0, "latency_ms": {"p95": 900}, "code": "a", "window_ns": [1, 2]},
         "after": {"requests": 50, "error_rate": 0, "latency_ms": {"p95": 120}, "code": "b", "window_ns": [3, 4]}}
 assert kn.proof(slow, "b")["result"] == "fixed"
+# a short "before" that missed the problem, then a longer one that showed it: the one that showed it is the evidence
+longer = {"before": {"requests": 360, "error_rate": 0.0, "code": "a", "window_ns": [1, 2]},
+          "before-long": {"requests": 1440, "error_rate": 0.001, "code": "a", "window_ns": [3, 4]},
+          "after-long": {"requests": 1440, "error_rate": 0.0, "code": "b", "window_ns": [5, 6]}}
+pr = kn.proof(longer, "b")
+assert pr["result"] == "fixed" and pr["before"] == "before-long" and pr["after"] == "after-long", pr
 k4 = kn.Knowledge(repo, root=tmp / "kb4")
 q = k4.record(title="Guessed fix", root_cause="maybe the cache", fix="bigger cache", files=["src/Store.java"],
               lessons=["The cache is too small"], outcome="fixed", proof=kn.proof(quiet, "b"))
