@@ -249,6 +249,15 @@ def draft(info: dict) -> tuple[dict, list[str]]:
         q.append(f"Logs are in {'Elasticsearch' if obs.get('elasticsearch') else 'Loki'}, which prodproxy doesn't read yet. Can you export a sample to a JSON-lines file?")
     else:
         q.append("Where are production's application logs (OpenSearch, a file, OpenObserve)? prodproxy needs a read-only way in.")
+        if not obs.get("jaeger"):
+            a["logs"] = {"mode": "stated", "rate_rps": "TODO: requests per second in production",
+                         "latency_ms": {"p50": "TODO", "p95": "TODO"},
+                         "payload_bytes": {"p50": "TODO: typical request size", "p99": "TODO", "max": "TODO: the biggest you know of"},
+                         "error_rate": "TODO", "symptoms": "TODO: what users see", "incidents": ["TODO: what happened, and when"]}
+            q.append("No production observability found here. If production has none, or you'd rather not connect prodproxy to it, "
+                     "describe production in logs (mode: stated): traffic, sizes, errors, what users see. prodproxy reproduces "
+                     "the bug under those conditions, and marks them as stated, not measured. The replica can get its own "
+                     "traces from otel-attach (replica.tracing.agent: otel-attach).")
     if obs.get("prometheus"):
         a["metrics"] = {"mode": "prometheus", "base_url": f"http://{port_of(obs['prometheus'][0], 9090)}",
                         "queries": [f'sum(rate(traces_span_metrics_calls_total{{service_name="{svc}"}}[5m])) by (span_name)']}

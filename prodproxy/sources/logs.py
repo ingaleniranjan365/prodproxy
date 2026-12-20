@@ -117,6 +117,18 @@ SIZE_KEYS = ("bytes", "request_bytes", "content_length", "body_bytes", "size", "
 LATENCY_KEYS = ("total_ms", "latency_ms", "duration_ms", "elapsed_ms", "response_time_ms", "took_ms")
 
 
+def stated_shape(cfg: dict) -> dict:
+    """Production's shape as the developer states it, for projects with no observability or teams that won't share it.
+    cfg (answers file, logs: mode: stated): rate_rps, latency_ms {p50, p95}, payload_bytes {p50, p90, p99, max},
+    error_rate, symptoms (what users see), incidents (what happened, when). Marked as stated everywhere it is shown."""
+    sizes = cfg.get("payload_bytes") or {}
+    return {"source": "stated by the developer, not measured", "stated": True, "events": None,
+            "mean_rps": cfg.get("rate_rps"), "latency_ms": cfg.get("latency_ms") or {},
+            **({"payload_size": {"field": "stated", **{k: sizes.get(k) for k in ("p10", "p50", "p90", "p99", "max")}}} if sizes else {}),
+            "error_rate": cfg.get("error_rate"), "status": {}, "degraded": {},
+            "symptoms": cfg.get("symptoms"), "incidents": cfg.get("incidents") or []}
+
+
 def traffic_shape(events: list[dict], ts_key="ts", path_key="path", latency_key=None, size_key=None, status_key="status") -> dict:
     """The shape of production traffic, from logs alone: rate, mix, latency, payload sizes, errors.
     size_key / latency_key: the fields holding each request's payload size and latency in ms; by default the first of

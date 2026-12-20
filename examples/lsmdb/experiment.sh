@@ -10,7 +10,8 @@
 # Settings (environment): SCENARIO (restart-loss; see examples/lsmdb/scenarios/), LSMDB_SRC (~/code/lsmdb),
 # EXP (~/lsmdb-exp), MODEL (claude-opus-5-5), WARMUP_S (the scenario's, else 900: production runs this long before
 # the agents start),
-# AGENT_LIMIT_S (4500), ARMS ("plain prodproxy").
+# AGENT_LIMIT_S (4500), ARMS ("plain prodproxy"; also memory, and stated: prodproxy with the scenario's STATED_FACTS
+# only, no production signals).
 set -euo pipefail
 
 PP="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -54,7 +55,7 @@ SIG="$EXP/signals"
 PROD_PIDS=()
 cleanup() {
   for p in "${PROD_PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done
-  for port in 8081 8082 8083 8090; do
+  for port in 8081 8082 8083 8084 8090; do
     for p in $(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null); do kill "$p" 2>/dev/null || true; done
   done
 }
@@ -63,9 +64,10 @@ trap cleanup EXIT
 # --- checks ---
 for c in claude java python3 uv rsync lsof git; do command -v "$c" >/dev/null || fail "$c is not installed"; done
 [ -d "$SRC/src/main/java/com/vertx" ] || fail "$SRC does not look like LSM-DB (no src/main/java/com/vertx)"
+case " $ARMS " in *" stated "*) [ -n "${STATED_FACTS:-}" ] || fail "the stated arm needs STATED_FACTS in scenario $SCENARIO" ;; esac
 case " $ARMS " in *" memory "*) [ -d "${MEMORY_FROM:-}/lsmdb/fixes" ] || fail "the memory arm needs MEMORY_FROM: a memory folder with lsmdb/fixes in it, recorded by an earlier run" ;; esac
 [ -z "${SIGNALS_FROM:-}" ] || [ -d "$SIGNALS_FROM" ] || fail "SIGNALS_FROM $SIGNALS_FROM does not exist"
-for port in 8081 8082 8083 8090 8095 9464; do
+for port in 8081 8082 8083 8084 8090 8095 9464; do
   lsof -nP -t -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 && fail "port $port is in use (lsof -i tcp:$port)"
 done
 free_gb=$(( $(df -k "$HOME" | awk 'NR==2 {print $4}') / 1024 / 1024 ))
@@ -73,7 +75,7 @@ free_gb=$(( $(df -k "$HOME" | awk 'NR==2 {print $4}') / 1024 / 1024 ))
 log "run: $RUN  model: $MODEL  arms: $ARMS  java: $("$JAVA_HOME/bin/java" -version 2>&1 | head -1)"
 
 # --- blind copies: no git history, no tests, no Claude or editor files ---
-rm -rf "$EXP/original" "$EXP/prod" "$EXP/trial-plain" "$EXP/trial-prodproxy" "$EXP/trial-memory" "$SIG"
+rm -rf "$EXP/original" "$EXP/prod" "$EXP"/trial-* "$SIG"
 mkdir -p "$EXP" "$SIG"
 rsync -a --exclude .git --exclude build --exclude .gradle --exclude out --exclude perf --exclude .idea --exclude .vscode \
   --exclude .claude --exclude CLAUDE.md --exclude AGENTS.md --exclude '*.log' --exclude '*.bak' --exclude .prodproxy \
@@ -85,7 +87,7 @@ c = json.load(open(p)); c.setdefault("http", {})["port"] = int(sys.argv[2]); jso
 PY
 }
 for d in prod $(for a in $ARMS; do echo "trial-$a"; done); do cp -R "$EXP/original" "$EXP/$d"; done
-port_of() { case "$1" in plain) echo 8081 ;; prodproxy) echo 8082 ;; memory) echo 8083 ;; *) fail "unknown arm $1 (plain, prodproxy, memory)" ;; esac; }
+port_of() { case "$1" in plain) echo 8081 ;; prodproxy) echo 8082 ;; memory) echo 8083 ;; stated) echo 8084 ;; *) fail "unknown arm $1 (plain, prodproxy, memory, stated)" ;; esac; }
 setport "$EXP/prod" 8090; for a in $ARMS; do setport "$EXP/trial-$a" "$(port_of "$a")"; done
 for d in $(for a in $ARMS; do echo "trial-$a"; done); do
   (cd "$EXP/$d" && git init -q -b main && git add -A && git -c user.name=trial -c user.email=trial@example.com commit -q -m "LSM-DB")
@@ -163,11 +165,23 @@ agent() {  # $1 = arm
     [ -d "${MEMORY_FROM:-}" ] || fail "the memory arm needs MEMORY_FROM: a project memory folder recorded by an earlier run"
     rm -rf "$T/.knowledge"; mkdir -p "$T/.knowledge"; cp -R "$MEMORY_FROM/." "$T/.knowledge/"
   fi
-  if [ "$arm" = prodproxy ] || [ "$arm" = memory ]; then
+  if [ "$arm" = prodproxy ] || [ "$arm" = memory ] || [ "$arm" = stated ]; then
     mkdir -p "$T/.prodproxy"
     mkdir -p "$EXP/harness/examples/lsmdb"
     cp "$PP/examples/lsmdb/supervisor.py" "$PP/examples/lsmdb/workload.py" "$EXP/harness/examples/lsmdb/"
     sed -e "s#SIGNALS#$SIG#g; s#TRIAL#$T#g; s#PP/#$EXP/harness/#g; s#PORT#$(port_of "$arm")#; s#REPLAY_RESTARTS#$REPLAY_RESTARTS#; s#REPLAY_KEYS#$REPLAY_KEYS#; s#REPLAY_BIG_SHARE#${REPLAY_BIG_SHARE:-0}#" "$PP/examples/lsmdb/lsmdb.answers.yaml" > "$T/.prodproxy/answers.yaml"
+    if [ "$arm" = stated ]; then  # no production signals: the team's own description, and traffic from it alone
+      STATED_FACTS="$STATED_FACTS" uv --directory "$PP" run -q python - "$T/.prodproxy/answers.yaml" <<'PY'
+import json, os, sys, yaml
+p = sys.argv[1]
+a = yaml.safe_load(open(p))
+for k in ("logs", "app_logs", "metrics"):
+    a.pop(k, None)
+a["logs"] = {"mode": "stated", **json.loads(os.environ["STATED_FACTS"])}
+a["load"]["env"]["BIG_SHARE"] = "0"  # production's payload mix is not known without its signals
+open(p, "w").write("# prodproxy with stated facts only: no production signals are read.\n" + yaml.safe_dump(a, sort_keys=False))
+PY
+    fi
     printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_ANSWERS": "%s", "PRODPROXY_OUT": "%s", "PRODPROXY_PLAIN_FIRST": "off", "PRODPROXY_KNOWLEDGE": "%s", "PRODPROXY_KNOWLEDGE_DIR": "%s", "PRODPROXY_PROJECT_ID": "lsmdb", "JAVA_HOME": "%s", "GRADLE_USER_HOME": "%s"}}}}\n' \
       "$PP" "$T/.prodproxy/answers.yaml" "$T/.prodproxy/mcp" "$([ "$arm" = memory ] || [ -n "${TRIAL_KNOWLEDGE_DIR:-}" ] && echo on || echo off)" \
       "$([ "$arm" = memory ] && echo "$T/.knowledge" || echo "${TRIAL_KNOWLEDGE_DIR:-$T/.knowledge}")" "$JAVA_HOME" "$HOME/.gradle" > "$OUT/mcp.json"
@@ -212,7 +226,7 @@ done
 log "both agents are working; first minute ok"
 for p in "${APIDS[@]}"; do wait "$p" || true; done
 blind
-for port in 8081 8082 8083; do for p in $(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null); do kill "$p" 2>/dev/null || true; done; done
+for port in 8081 8082 8083 8084; do for p in $(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null); do kill "$p" 2>/dev/null || true; done; done
 
 log "production at the end: $(curl -s http://127.0.0.1:9464/metrics | grep -E 'requests_total|missing_reads|stale_reads|restarts|wal_bytes' | tr '\n' ' ')"
 cp "$SIG/deploys.jsonl" "$SIG/events.jsonl" "$RUN/" 2>/dev/null || true

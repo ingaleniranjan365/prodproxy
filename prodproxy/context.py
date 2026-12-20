@@ -31,6 +31,9 @@ def app_logs_lines(app: dict) -> list[str]:
         return []
     if app.get("refused"):
         return ["## Application logs in production", f"- Not read: {app['refused']}", ""]
+    if app.get("stated"):
+        return ["## Application logs in production (stated by the developer, not read)",
+                *([f"- {n}" for n in app.get("notes") or []] or ["- (none stated)"]), ""]
     who = app.get("signed_in_as") or {}
     if app.get("source") == "file":
         out = ["## Application logs in production",
@@ -89,8 +92,11 @@ def write(store: Store, answers: dict, out: Path) -> Path:
         *[f"- Dependency: {d}" for d in svc.get("dependencies", [])],
         "",
         f"## Production traffic shape (from {shape.get('source', 'logs')})",
-        f"- {shape.get('events', 0)} requests between {shape.get('first', '?')} and {shape.get('last', '?')}",
-        f"- Mean rate {shape.get('mean_rps')} req/s, peak {shape.get('peak_rpm')} req/min",
+        *([f"- Stated, not measured: no production signals were read. Treat these as the developer's best knowledge."]
+          if shape.get("stated") else [f"- {shape.get('events', 0)} requests between {shape.get('first', '?')} and {shape.get('last', '?')}"]),
+        *([f"- What users see: {shape['symptoms']}"] if shape.get("symptoms") else []),
+        *[f"- Incident: {x}" for x in shape.get("incidents") or []],
+        f"- Mean rate {shape.get('mean_rps')} req/s" + ("" if shape.get("stated") else f", peak {shape.get('peak_rpm')} req/min"),
         f"- Latency p50 {shape.get('latency_ms', {}).get('p50')} ms, p95 {shape.get('latency_ms', {}).get('p95')} ms",
         *([f"- Payload size: {shape.get('payload_size') or shape.get('payload_chars')}"]
           if shape.get('payload_size') or shape.get('payload_chars') else []),

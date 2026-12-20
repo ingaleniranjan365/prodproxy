@@ -44,11 +44,20 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
         store.finding("logs", "traffic_shape", logsrc.traffic_shape(events, size_key=L.get("size_field"),
                                                                     latency_key=L.get("latency_field")))
         store.source("logs", "file", {"path": L["path"]}, f"{len(events)} events read")
+    elif L.get("mode") == "stated":  # no observability, or not shared: the developer's own description of production
+        store.finding("logs", "traffic_shape", logsrc.stated_shape(L))
+        store.source("logs", "stated", {"facts": sorted(k for k in L if k != "mode")}, "stated by the developer, not measured")
     elif L.get("mode") == "openobserve-api" and gate.ok("logs", "search OpenObserve", L["base_url"]):
         end = datetime.now(timezone.utc)
         hits = logsrc.openobserve_search(L["base_url"], L["org"], L["sql"], end - timedelta(hours=L.get("hours", 24)), end, L["token_env"])
         store.finding("logs", "traffic_shape", logsrc.traffic_shape(hits))
         store.source("logs", "openobserve-api", {"base_url": L["base_url"], "token_env": L["token_env"]}, f"{len(hits)} hits")
+
+    AL = a.get("app_logs", {})
+    if AL.get("mode") == "stated":  # what the developer has seen in the logs, in their words
+        store.finding("logs", "app_logs", {"source": "stated by the developer, not measured", "stated": True,
+                                           "notes": AL.get("notes") or []})
+        store.source("app_logs", "stated", {"notes": len(AL.get("notes") or [])}, "stated by the developer")
 
     # --- production traces (when there are no request logs: the traffic shape comes from Jaeger) ---
     P = a.get("production_traces", {})

@@ -47,6 +47,8 @@ class Replica:
                     "OTEL_METRICS_EXPORTER": "none", "OTEL_LOGS_EXPORTER": "none", "OTEL_BSP_SCHEDULE_DELAY": "1000"})
         if t.get("agent") in ("sdk", "none"):  # the service already has an OpenTelemetry SDK (Go, .NET, Rust...): env only
             return cmd
+        if t.get("agent") == "otel-attach":  # a project with no OpenTelemetry: otel-attach writes its wrapper, no code edits
+            return self._otel_attach(cmd, env, t)
         if t.get("agent") == "java":
             env["JAVA_TOOL_OPTIONS"] = (env.get("JAVA_TOOL_OPTIONS", "") + f" -javaagent:{t['jar']}").strip()
             return cmd
@@ -61,6 +63,25 @@ class Replica:
         if cmd.startswith("uv run "):  # add the agent without touching the project's own dependencies
             return "uv run " + " ".join(f"--with {p}" for p in pkgs) + " opentelemetry-instrument " + rest
         return "opentelemetry-instrument " + rest
+
+    def _otel_attach(self, cmd: str, env: dict, t: dict) -> str:
+        """Run otel-attach (github.com/ingaleniranjan365/otel-attach) on the replica's copy in host mode: it detects the
+        language and writes .observability/ with otel.env and run-with-otel.sh, which starts the usual command with
+        OpenTelemetry attached (Java agent, opentelemetry-instrument, Node's auto-instrumentations). Its default OTLP
+        endpoint, localhost:4318, is prodproxy's trace store. PRODPROXY_OTEL_ATTACH overrides the command."""
+        tool = os.environ.get("PRODPROXY_OTEL_ATTACH") or "uvx --from git+https://github.com/ingaleniranjan365/otel-attach otel-attach"
+        cwd = Path(self.spec["cwd"])
+        svc = f" --service {t['service']}" if t.get("service") else ""
+        r = subprocess.run(f"{tool} attach . --mode host --without jaeger,prometheus,opensearch,grafana --force{svc}",
+                           shell=True, cwd=cwd, capture_output=True, text=True, timeout=300)
+        wrappers = sorted(cwd.glob(".observability/**/run-with-otel.sh"))
+        wrapper = next((w for w in wrappers if t.get("service") and w.parent.name == t["service"]), wrappers[0] if wrappers else None)
+        if r.returncode != 0 or wrapper is None:
+            self.store.run(0, "otel-attach", {"ok": False, "detail": (r.stderr or r.stdout)[-600:]})
+            return cmd  # the replica still runs, without traces
+        self.store.run(0, "otel-attach", {"ok": True, "wrapper": str(wrapper.relative_to(cwd))})
+        env.setdefault("OTEL_SERVICE_NAME", t.get("service_name", "replica"))
+        return f"bash {wrapper} {cmd}"
 
     def _start(self) -> None:
         env = {**os.environ, **{k: str(v) for k, v in resolve(self.spec.get("env", {})).items()}}
