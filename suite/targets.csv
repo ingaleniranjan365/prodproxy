@@ -1,7 +1,7 @@
 kind,expected_fit,cases_target,cases_built,source_mix,why
 input size or shape (values bodies payloads),fits,500,1,generated + real,the trigger is in production data; a code-only fix guesses the size
 input-driven CPU (ReDoS slow paths),fits,400,1,generated + rebuilt outages,only production inputs hit the slow path
-timeouts and retries (storms backoff),fits,600,2,generated + rebuilt outages + SREGym-style faults,needs replayed traffic and a fault to show the loop
+timeouts and retries (storms backoff),fits,600,4,generated + rebuilt outages + SREGym-style faults,needs replayed traffic and a fault to show the loop
 configuration and pools (size limits flags),fits,500,2,generated + rebuilt outages,the bad value lives in production config
 resource growth (leaks unbounded caches queues),fits,500,0,generated + real,shows only after long production-shaped runs
 concurrency and timing (races merges ordering),mixed,500,1,generated + Go concurrency datasets,some show in code review; some only under load
