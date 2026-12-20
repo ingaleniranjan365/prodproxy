@@ -119,5 +119,10 @@ restarts. A hidden judge then scores both versions on reliability and performanc
 **Run 2 (20 Dec), a repeat** ([results](../examples/lsmdb/results/20261220-run2/README.md)): a tie. Both versions lost
 nothing and kept the speed; plain took 14 minutes and prodproxy 28.
 
-So in this scenario plain missed the speed requirement in one run of two. The scenario mostly sits within what a plain
-agent can fix, with an occasional costly miss. `merge-stale`, where the obvious fixes don't help, is next.
+**Run 3 (20 Dec), `merge-stale`** ([results](../examples/lsmdb/results/20261220-run3-merge-stale/README.md)): both
+fixed the merge completely. Plain's version was the faster one this time, and plain finished in half the time;
+prodproxy cost less.
+
+So far LSM-DB doesn't pass the filter: its bugs are visible in the code, and a plain agent finds them. The next
+candidates should be bugs whose cause isn't in the code: data only production has, deployment config, or load only
+real traffic produces.

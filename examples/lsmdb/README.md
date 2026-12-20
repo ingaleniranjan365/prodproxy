@@ -58,7 +58,7 @@ tail -f .prodproxy/lsmdb-experiments/latest/run.log
    The client is Python, so the requests-per-second figure is partly limited by the client. It's the same client
    for every version.
 
-Published runs: [run 1](results/20261219-run1/README.md), [run 2](results/20261220-run2/README.md) (a repeat of run 1).
+Published runs: [run 1](results/20261219-run1/README.md), [run 2](results/20261220-run2/README.md) (a repeat of run 1), [run 3](results/20261220-run3-merge-stale/README.md) (`merge-stale`).
 
 ### Scenarios and batches
 

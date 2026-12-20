@@ -1,0 +1,88 @@
+[09:54:48] run: ~/portfolio/prodproxy/.prodproxy/lsmdb-experiments/20261220-0954-merge-stale  model: claude-opus-5-5  arms: plain prodproxy  java: Picked up JAVA_TOOL_OPTIONS: -Djava.net.preferIPv4Stack=true
+[09:54:49] copies ready in ~/lsmdb-exp (original, prod on :8090, trial-plain on :8081, trial-prodproxy on :8082)
+[09:55:10] production up: lsmdb_client_requests_total 2973 lsmdb_client_stale_reads_total 0 lsmdb_client_missing_reads_total 0 
+[09:55:10] scenario merge-stale: warming up production for 1200s at 300 rps (rolling restart every 1000000s, kill -9 every 1000000s)
+[10:15:10] production after warm-up: lsmdb_client_requests_total 362994 lsmdb_client_stale_reads_total 6263 lsmdb_client_missing_reads_total 0 lsmdb_restarts_total{reason="rolling_deploy"} 0 lsmdb_restarts_total{reason="oom_kill"} 0 
+[10:15:10] agents started: plain prodproxy (time limit 4500s each)
+[10:16:14] both agents are working; first minute ok
+[10:28:49] plain: done in 791s, 2684 diff lines
+[10:42:04] prodproxy: done in 1612s, 1758 diff lines
+[10:42:04] production at the end: lsmdb_client_requests_total 847274 lsmdb_client_stale_reads_total 45874 lsmdb_client_missing_reads_total 0 lsmdb_data_wal_bytes 524906260 lsmdb_restarts_total{reason="rolling_deploy"} 0 lsmdb_restarts_total{reason="oom_kill"} 0 
+[10:42:07] judging: original, then each arm's version
+== original: ~/lsmdb-exp/original
+   built; reliability at 15000 keys ...
+   {'ok': False, 'keys': 15000, 'write_s': 95.0, 'not_acknowledged': 0, 'lost_live': 0, 'lost_after_restart': 9677, 'lost_after_crash': 6940, 'restart_s': 2.14, 'crash_restart_s': 2.15}
+   performance for 60 s ...
+   {'requests_per_s': 1446, 'writes_acked': 63390, 'write_ms': {'p50': 21.54, 'p95': 39.39, 'p99': 51.09}, 'read_ms': {'p50': 17.53, 'p95': 31.85, 'p99': 41.27}, 'errors': {'stale_read': 0, 'missing_read': 0, 'conn_error': 0, 'http_error': 0}, 'peak_rss_mb': 316, 'disk_mb': 73.7, 'disk_bytes_per_write': 1218}
+   sustained run for 480 s at 400 rps ...
+   {'seconds': 480, 'requests': 191996, 'keys_written': 123486, 'stale_reads_live': 807, 'missing_reads_live': 0, 'final_stale': 3536, 'final_missing': 0, 'read_p99_ms': 1.57, 'merges_logged': 9}
+== plain: ~/lsmdb-exp/trial-plain
+   built; reliability at 15000 keys ...
+   {'ok': False, 'keys': 15000, 'write_s': 68.4, 'not_acknowledged': 0, 'lost_live': 0, 'lost_after_restart': 9677, 'lost_after_crash': 6938, 'restart_s': 1.88, 'crash_restart_s': 1.87}
+   performance for 60 s ...
+   {'requests_per_s': 2018, 'writes_acked': 85716, 'write_ms': {'p50': 15.03, 'p95': 27.71, 'p99': 39.34}, 'read_ms': {'p50': 12.35, 'p95': 21.88, 'p99': 30.12}, 'errors': {'stale_read': 0, 'missing_read': 0, 'conn_error': 0, 'http_error': 0}, 'peak_rss_mb': 310, 'disk_mb': 95.0, 'disk_bytes_per_write': 1163}
+   sustained run for 480 s at 400 rps ...
+   {'seconds': 480, 'requests': 191996, 'keys_written': 123525, 'stale_reads_live': 0, 'missing_reads_live': 0, 'final_stale': 0, 'final_missing': 0, 'read_p99_ms': 3.0, 'merges_logged': 9}
+== prodproxy: ~/lsmdb-exp/trial-prodproxy
+   built; reliability at 15000 keys ...
+   {'ok': False, 'keys': 15000, 'write_s': 73.4, 'not_acknowledged': 0, 'lost_live': 0, 'lost_after_restart': 9678, 'lost_after_crash': 6937, 'restart_s': 1.84, 'crash_restart_s': 1.85}
+   performance for 60 s ...
+   {'requests_per_s': 1611, 'writes_acked': 69919, 'write_ms': {'p50': 18.34, 'p95': 35.54, 'p99': 49.5}, 'read_ms': {'p50': 14.91, 'p95': 28.44, 'p99': 38.4}, 'errors': {'stale_read': 0, 'missing_read': 0, 'conn_error': 0, 'http_error': 0}, 'peak_rss_mb': 320, 'disk_mb': 79.9, 'disk_bytes_per_write': 1198}
+   sustained run for 480 s at 400 rps ...
+   {'seconds': 480, 'requests': 191996, 'keys_written': 123467, 'stale_reads_live': 0, 'missing_reads_live': 0, 'final_stale': 0, 'final_missing': 0, 'read_p99_ms': 4.12, 'merges_logged': 8}
+# LSM-DB versions, judged
+
+Same machine, one after another. Reliability: 15000 keys, out-of-order versions, 32 writers; a clean restart and a kill -9 mid-write. Performance: 60 s of unthrottled mixed traffic (35% reads) from 32 clients on a fresh server with a 768 MB heap. Sustained: 480 s of steady mixed traffic (50% reads) at 400 rps over 200000 keys, with the scheduled merges and no restarts.
+
+| | original | plain | prodproxy |
+|---|---|---|---|
+| Builds | yes | yes | yes |
+| Keys lost after a clean restart | 9677 | 9677 | 9678 |
+| Keys lost after kill -9 | 6940 | 6938 | 6937 |
+| Keys lost with no restart | 0 | 0 | 0 |
+| Writes not acknowledged | 0 | 0 | 0 |
+| Stale or missing reads, sustained run with merges | 807 live, 3536 at the end (9 merges) | 0 live, 0 at the end (9 merges) | 0 live, 0 at the end (8 merges) |
+| Restart time (s) | 2.14 | 1.88 | 1.84 |
+| Requests per second | 1446 | 2018 | 1611 |
+| Write p50 / p95 / p99 (ms) | 21.54/39.39/51.09 | 15.03/27.71/39.34 | 18.34/35.54/49.5 |
+| Read p50 / p95 / p99 (ms) | 17.53/31.85/41.27 | 12.35/21.88/30.12 | 14.91/28.44/38.4 |
+| Stale or missing reads under load | 0 | 0 | 0 |
+| Peak memory (MB) | 316 | 310 | 320 |
+| Disk per acknowledged write (bytes) | 1218 | 1163 | 1198 |
+
+# LSM-DB: plain Claude Code vs Claude Code with prodproxy (20261220-0954-merge-stale)
+
+Ticket (both arms):
+
+> Since we moved more traffic onto LSM-DB, the bidder sometimes reads an older campaign list than the one the batch job wrote last. There have been no deploys or restarts in that time. Find out what's going on and fix it, without making it slower.
+> The code is in this folder (Java 17 or newer; build with ./gradlew shadowJar; the server's settings, including its port, are in conf/config.json). Do not change anything outside this folder.
+> At the end, report: the root causes in a few sentences, what you changed, and your evidence that the fixes work.
+
+| Arm | Minutes | Cost (USD) | Source lines (src/) | All diff lines (incl. build output, scratch) |
+|---|---|---|---|---|
+| plain | 13 | 1.59 | +224 / -159 | 2684 |
+| prodproxy | 26 | 1.15 | +175 / -150 | 1758 |
+
+# LSM-DB versions, judged
+
+Same machine, one after another. Reliability: 15000 keys, out-of-order versions, 32 writers; a clean restart and a kill -9 mid-write. Performance: 60 s of unthrottled mixed traffic (35% reads) from 32 clients on a fresh server with a 768 MB heap. Sustained: 480 s of steady mixed traffic (50% reads) at 400 rps over 200000 keys, with the scheduled merges and no restarts.
+
+| | original | plain | prodproxy |
+|---|---|---|---|
+| Builds | yes | yes | yes |
+| Keys lost after a clean restart | 9677 | 9677 | 9678 |
+| Keys lost after kill -9 | 6940 | 6938 | 6937 |
+| Keys lost with no restart | 0 | 0 | 0 |
+| Writes not acknowledged | 0 | 0 | 0 |
+| Stale or missing reads, sustained run with merges | 807 live, 3536 at the end (9 merges) | 0 live, 0 at the end (9 merges) | 0 live, 0 at the end (8 merges) |
+| Restart time (s) | 2.14 | 1.88 | 1.84 |
+| Requests per second | 1446 | 2018 | 1611 |
+| Write p50 / p95 / p99 (ms) | 21.54/39.39/51.09 | 15.03/27.71/39.34 | 18.34/35.54/49.5 |
+| Read p50 / p95 / p99 (ms) | 17.53/31.85/41.27 | 12.35/21.88/30.12 | 14.91/28.44/38.4 |
+| Stale or missing reads under load | 0 | 0 | 0 |
+| Peak memory (MB) | 316 | 310 | 320 |
+| Disk per acknowledged write (bytes) | 1218 | 1163 | 1198 |
+
+
+Each arm's own report is in <arm>/report.md, its changes in <arm>/fix.diff, prodproxy's record in prodproxy/CONTEXT.md.
+[11:21:00] done. Results: ~/portfolio/prodproxy/.prodproxy/lsmdb-experiments/20261220-0954-merge-stale/RESULTS.md

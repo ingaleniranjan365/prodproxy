@@ -1,0 +1,517 @@
+diff --git a/src/main/java/com/lsmdb/entity/MemTableWrapper.java b/src/main/java/com/lsmdb/entity/MemTableWrapper.java
+index a8cce74..787fefb 100644
+--- a/src/main/java/com/lsmdb/entity/MemTableWrapper.java
++++ b/src/main/java/com/lsmdb/entity/MemTableWrapper.java
+@@ -4,7 +4,6 @@ import com.lsmdb.service.FileIOService;
+ import com.lsmdb.service.SegmentService;
+ import io.vertx.core.buffer.Buffer;
+ import lombok.Getter;
+-import lombok.Setter;
+ import lombok.extern.slf4j.Slf4j;
+ import org.apache.commons.lang3.tuple.ImmutablePair;
+ 
+@@ -14,27 +13,49 @@ import java.util.Map;
+ import java.util.Optional;
+ import java.util.concurrent.CompletableFuture;
+ import java.util.concurrent.ConcurrentSkipListMap;
+-import java.util.concurrent.locks.Lock;
+-import java.util.concurrent.locks.ReentrantLock;
+-import java.util.stream.Stream;
+-
+-import static java.util.concurrent.CompletableFuture.runAsync;
+-import static java.util.concurrent.CompletableFuture.supplyAsync;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++import java.util.concurrent.atomic.AtomicBoolean;
++import java.util.concurrent.atomic.AtomicInteger;
++import java.util.concurrent.locks.ReadWriteLock;
++import java.util.concurrent.locks.ReentrantReadWriteLock;
+ 
++/**
++ * Holds the active mem-table, the mem-table currently being flushed (read-only) and the on-disk segment indices.
++ *
++ * <p>Consistency rules:
++ * <ul>
++ *     <li>{@link #persist} returns only after the record is in the WAL and visible to readers (read-your-writes).</li>
++ *     <li>Writers update the active mem-table while holding the shared side of {@link #swapLock}; a flush swaps the
++ *     active table while holding the exclusive side. So no write can land in a table after it has been handed to the
++ *     flusher (such writes used to be silently lost, resurfacing an older value from a segment).</li>
++ *     <li>"Keep the newest timestamp" is applied atomically per key via {@code compute}.</li>
++ * </ul>
++ */
+ @Getter
+-@Setter
+ @Slf4j
+ public class MemTableWrapper {
+ 
+-        public static boolean hardLimitBreached = false;
+-        private final Lock memTableLock = new ReentrantLock();
++        private static final int SEGMENT_READ_ATTEMPTS = 2;
++
++        public static volatile boolean hardLimitBreached = false;
+         private final int memTableSoftLimit;
+         private final int memTableHardLimit;
+-        private Deque<SegmentIndex> segmentIndices;
+-        private FileIOService fileIOService;
+-        private SegmentService segmentService;
+-        private Map<String, ImmutablePair<Instant, Buffer>> memTable;
+-        private Map<String, ImmutablePair<Instant, Buffer>> readOnlyMemTable;
++        private final Deque<SegmentIndex> segmentIndices;
++        private final FileIOService fileIOService;
++        private final SegmentService segmentService;
++
++        private final ReadWriteLock swapLock = new ReentrantReadWriteLock();
++        private final AtomicInteger memTableKeyCount;
++        private final AtomicBoolean flushScheduled = new AtomicBoolean(false);
++        private final ExecutorService flusher = Executors.newSingleThreadExecutor(r -> {
++                var t = new Thread(r, "memtable-flusher");
++                t.setDaemon(true);
++                return t;
++        });
++
++        private volatile Map<String, ImmutablePair<Instant, Buffer>> memTable;
++        private volatile Map<String, ImmutablePair<Instant, Buffer>> readOnlyMemTable;
+ 
+         public MemTableWrapper(
+                 Map<String, ImmutablePair<Instant, Buffer>> memTable,
+@@ -48,82 +69,130 @@ public class MemTableWrapper {
+                 this.segmentService = segmentService;
+                 this.memTableSoftLimit = inMemoryRecordCntSoftLimit;
+                 this.memTableHardLimit = inMemoryRecordCntHardLimit;
++                this.memTableKeyCount = new AtomicInteger(memTable.size());
+         }
+ 
++        /**
++         * Writes the record to the WAL and applies it to the mem-table on the calling thread. The returned future is
++         * already complete: once this method returns, a subsequent read observes the write.
++         */
+         public CompletableFuture<Void> persist(final String id, final Instant timestamp, final Buffer payload) {
+-                return supplyAsync(() -> fileIOService.writeAheadLog(payload))
+-                        .thenAccept(walSuccess -> {
+-                                if (!walSuccess) {
+-                                        log.error("Write Ahead Log failed for id: " + id);
+-                                }
+-                        })
+-                        .thenRun(() -> put(id, timestamp, payload))
+-                        .thenRunAsync(this::update);
++                if (!fileIOService.writeAheadLog(payload)) {
++                        log.error("Write Ahead Log failed for id: " + id);
++                }
++                put(id, timestamp, payload);
++                if (memTableKeyCount.get() >= memTableSoftLimit) {
++                        scheduleFlush();
++                }
++                return CompletableFuture.completedFuture(null);
+         }
+ 
+-        public CompletableFuture<Void> persistCopy(final String id, final Instant timestamp, final Buffer payload) {
+-                return supplyAsync(() -> fileIOService.writeAheadLog(payload))
+-                        .thenComposeAsync(walSuccess -> {
+-                                if (!walSuccess) {
+-                                        log.error("Write Ahead Log failed for id: " + id);
+-                                }
+-                                return CompletableFuture.completedFuture(null);
+-                        })
+-                        .thenComposeAsync(unused -> CompletableFuture.runAsync(() -> put(id, timestamp, payload)))
+-                        .thenComposeAsync(unused -> CompletableFuture.runAsync(this::update));
++        private void put(final String id, final Instant timestamp, final Buffer payload) {
++                final var candidate = ImmutablePair.of(timestamp, payload);
++                swapLock.readLock().lock();
++                try {
++                        final var table = memTable;
++                        // Only consult older layers when the key is not in the active table yet.
++                        final Instant olderTimestamp = table.containsKey(id) ? null : getOlderTimestamp(id, table);
++                        final boolean[] inserted = {false};
++                        table.compute(id, (key, existing) -> {
++                                final Instant floor = existing != null ? existing.getLeft() : olderTimestamp;
++                                final boolean accept = floor == null || !timestamp.isBefore(floor);
++                                inserted[0] = existing == null && accept;
++                                return accept ? candidate : existing;
++                        });
++                        if (inserted[0]) {
++                                memTableKeyCount.incrementAndGet();
++                        }
++                } finally {
++                        swapLock.readLock().unlock();
++                }
+         }
+ 
+-        private void update() {
+-                if (memTableLock.tryLock()) {
+-                        try {
+-                                final var size = memTable.size();
+-                                final var isMemTableFull = size >= memTableSoftLimit;
+-                                if (isMemTableFull) {
+-                                        memTable = new ConcurrentSkipListMap<>();
+-                                        hardLimitBreached = size >= memTableHardLimit;
+-
+-                                        var segment = segmentService.getNewSegment();
+-                                        var index = fileIOService.persist(segment, readOnlyMemTable);
+-                                        segmentIndices.addFirst(index);
+-                                        readOnlyMemTable = memTable;
+-                                }
+-
+-                        } catch (Exception ex) {
+-                                throw new RuntimeException(ex);
+-                        } finally {
+-                                memTableLock.unlock();
++        /** Timestamp of the latest value for {@code id} in layers older than {@code activeTable}, without disk I/O. */
++        private Instant getOlderTimestamp(final String id, final Map<String, ImmutablePair<Instant, Buffer>> activeTable) {
++                final var readOnly = readOnlyMemTable;
++                if (readOnly != activeTable) {
++                        final var value = readOnly.get(id);
++                        if (value != null) {
++                                return value.getLeft();
+                         }
+                 }
++                for (final var segmentIndex : segmentIndices) {
++                        final var metadata = segmentIndex.getIndex().get(id);
++                        if (metadata != null) {
++                                return metadata.getInstant();
++                        }
++                }
++                return null;
+         }
+ 
+-        private void put(final String id, final Instant timestamp, final Buffer payload) {
+-                var prevTimestamp = get(id).orElse(ImmutablePair.of(timestamp.minusSeconds(1), null)).left;
+-                if (timestamp.isAfter(prevTimestamp) || timestamp.equals(prevTimestamp)) {
+-                        memTable.put(id, ImmutablePair.of(timestamp, payload));
++        private void scheduleFlush() {
++                if (flushScheduled.compareAndSet(false, true)) {
++                        flusher.execute(this::flush);
++                }
++        }
++
++        private void flush() {
++                try {
++                        if (memTableKeyCount.get() < memTableSoftLimit) {
++                                return;
++                        }
++                        final Map<String, ImmutablePair<Instant, Buffer>> frozen;
++                        final int size;
++                        swapLock.writeLock().lock();
++                        try {
++                                frozen = memTable;
++                                size = memTableKeyCount.getAndSet(0);
++                                // Publish the frozen table as read-only before exposing the new empty active table,
++                                // so a reader that misses in the new table always finds the data in the frozen one.
++                                readOnlyMemTable = frozen;
++                                memTable = new ConcurrentSkipListMap<>();
++                        } finally {
++                                swapLock.writeLock().unlock();
++                        }
++                        hardLimitBreached = size >= memTableHardLimit;
++                        final var segment = segmentService.getNewSegment();
++                        final var index = fileIOService.persist(segment, frozen);
++                        segmentIndices.addFirst(index);
++                        readOnlyMemTable = memTable;
++                } catch (Exception ex) {
++                        log.error("Failed to flush mem-table", ex);
++                } finally {
++                        flushScheduled.set(false);
++                        if (memTableKeyCount.get() >= memTableSoftLimit) {
++                                scheduleFlush();
++                        }
+                 }
+         }
+ 
+         private Optional<ImmutablePair<Instant, Buffer>> get(final String id) {
+-                return Optional.ofNullable(memTable.get(id))
+-                        .or(() -> Stream.of(readOnlyMemTable)
+-                                .filter(x -> x.containsKey(id))
+-                                .findFirst()
+-                                .map(r -> r.get(id))
+-                        )
+-                        .or(() -> getDataFromSegments(id));
++                final var active = memTable.get(id);
++                if (active != null) {
++                        return Optional.of(active);
++                }
++                final var readOnly = readOnlyMemTable.get(id);
++                if (readOnly != null) {
++                        return Optional.of(readOnly);
++                }
++                return getDataFromSegments(id);
+         }
+ 
+         private Optional<ImmutablePair<Instant, Buffer>> getDataFromSegments(final String id) {
+-                var segmentIndex =
+-                        segmentIndices.stream().filter(x -> x.getIndex().containsKey(id)).findFirst();
+-                if (segmentIndex.isPresent()) {
+-                        var metadata = segmentIndex.get().getIndex().get(id);
+-                        var instant = metadata.getInstant();
+-                        var segment = segmentIndex.get().getSegment();
+-                        var segmentPath = segment.getSegmentPath();
+-                        var payload = fileIOService.getPayload(segmentPath, metadata);
+-                        if (payload.isPresent()) {
+-                                return Optional.of(ImmutablePair.of(instant, payload.get()));
++                // A concurrent merge may delete a segment file between the index lookup and the read; the merged
++                // segment is registered before the old ones are removed, so a second lookup finds the data.
++                for (int attempt = 0; attempt < SEGMENT_READ_ATTEMPTS; attempt++) {
++                        for (final var segmentIndex : segmentIndices) {
++                                final var metadata = segmentIndex.getIndex().get(id);
++                                if (metadata == null) {
++                                        continue;
++                                }
++                                final var payload = fileIOService.getPayload(segmentIndex.getSegment().getSegmentPath(),
++                                        metadata);
++                                if (payload.isPresent()) {
++                                        return Optional.of(ImmutablePair.of(metadata.getInstant(), payload.get()));
++                                }
++                                break;
+                         }
+                 }
+                 return Optional.empty();
+diff --git a/src/main/java/com/lsmdb/service/FileIOService.java b/src/main/java/com/lsmdb/service/FileIOService.java
+index 1d34d91..5b11b53 100644
+--- a/src/main/java/com/lsmdb/service/FileIOService.java
++++ b/src/main/java/com/lsmdb/service/FileIOService.java
+@@ -7,7 +7,12 @@ import com.lsmdb.entity.Segment;
+ import com.lsmdb.entity.SegmentIndex;
+ import com.lsmdb.exception.PayloadTooLargeException;
+ import io.vertx.core.buffer.Buffer;
++import lombok.AccessLevel;
+ import lombok.Data;
++import lombok.EqualsAndHashCode;
++import lombok.Getter;
++import lombok.Setter;
++import lombok.ToString;
+ import lombok.extern.slf4j.Slf4j;
+ import org.apache.commons.io.FileUtils;
+ import org.apache.commons.lang3.tuple.ImmutablePair;
+@@ -21,6 +26,8 @@ import java.io.ObjectInputStream;
+ import java.io.RandomAccessFile;
+ import java.math.BigInteger;
+ import java.nio.ByteBuffer;
++import java.nio.channels.FileChannel;
++import java.nio.file.StandardOpenOption;
+ import java.time.Instant;
+ import java.util.HashMap;
+ import java.util.Map;
+@@ -35,6 +42,11 @@ public class FileIOService {
+         private final Integer buffer_size;
+         private final int metadataSize;
+         private final int inMemoryRecordCntHardLimit;
++        @EqualsAndHashCode.Exclude
++        @ToString.Exclude
++        @Getter(AccessLevel.NONE)
++        @Setter(AccessLevel.NONE)
++        private volatile FileChannel walChannel;
+ 
+         public FileIOService(final String walPath, final int buffer_size,
+                              int inMemoryRecordCntHardLimit) {
+@@ -147,8 +159,14 @@ public class FileIOService {
+                 if (paddingSize > 0) {
+                         byteBuffer.put(new byte[paddingSize]);
+                 }
++                byteBuffer.flip();
+                 try {
+-                        FileUtils.writeByteArrayToFile(wal_file, byteBuffer.array(), true);
++                        // One append-mode channel shared by all writers: each record is written by a single
++                        // write call, and FileChannel serialises concurrent writes, so records never interleave.
++                        var channel = getWalChannel();
++                        while (byteBuffer.hasRemaining()) {
++                                channel.write(byteBuffer);
++                        }
+                         return true;
+                 } catch (IOException e) {
+                         e.printStackTrace();
+@@ -156,6 +174,21 @@ public class FileIOService {
+                 }
+         }
+ 
++        private FileChannel getWalChannel() throws IOException {
++                var channel = walChannel;
++                if (channel == null || !channel.isOpen()) {
++                        synchronized (this) {
++                                channel = walChannel;
++                                if (channel == null || !channel.isOpen()) {
++                                        channel = FileChannel.open(wal_file.toPath(), StandardOpenOption.CREATE,
++                                                StandardOpenOption.WRITE, StandardOpenOption.APPEND);
++                                        walChannel = channel;
++                                }
++                        }
++                }
++                return channel;
++        }
++
+         public int getRecordSize() {
+                 return metadataSize + buffer_size;
+         }
+diff --git a/src/main/java/com/lsmdb/service/MergeService.java b/src/main/java/com/lsmdb/service/MergeService.java
+index 8d0e4cb..6bf7d58 100644
+--- a/src/main/java/com/lsmdb/service/MergeService.java
++++ b/src/main/java/com/lsmdb/service/MergeService.java
+@@ -2,111 +2,73 @@ package com.lsmdb.service;
+ 
+ import com.lsmdb.entity.Metadata;
+ import com.lsmdb.entity.SegmentIndex;
+-import com.lsmdb.entity.merge.HeapElement;
+-import org.apache.commons.io.FileUtils;
+ import org.apache.commons.lang3.tuple.ImmutablePair;
+ 
+-import java.io.File;
++import java.io.BufferedOutputStream;
++import java.io.FileOutputStream;
+ import java.io.IOException;
++import java.io.RandomAccessFile;
+ import java.util.Enumeration;
+-import java.util.LinkedHashMap;
+-import java.util.LinkedList;
+ import java.util.List;
+ import java.util.Map;
+-import java.util.PriorityQueue;
+-
+-import static com.lsmdb.entity.merge.HeapElement.getHeapElementComparator;
+-import static com.lsmdb.entity.merge.HeapElement.isIdPresentInList;
++import java.util.TreeMap;
+ 
+ public class MergeService {
+ 
+-        private final FileIOService fileIOService;
+-
+         public MergeService(FileIOService fileIOService) {
+-                this.fileIOService = fileIOService;
+         }
+ 
++        /**
++         * Merges the given segments (ordered newest first, as in the in-memory index deque) into one segment at
++         * {@code mergeSegmentPath} that holds exactly one record per key: the one with the latest timestamp, ties
++         * going to the newer segment.
++         *
++         * <p>The previous k-way heap merge assumed each index enumerated its keys in sorted order (they are
++         * {@code HashMap}s, so they do not) and broke ties between segments by comparing positions as strings
++         * ("10" &lt; "2"), so it regularly kept an older value for a key.
++         */
+         public Map<String, Metadata> merge(
+                 List<ImmutablePair<Enumeration<String>, SegmentIndex>> segmentIndexEnumeration,
+                 final String mergeSegmentPath
+-        )
+-                throws IOException {
+-                var mergeSegment = new File(mergeSegmentPath);
+-                final Map<String, Metadata> mergedSegmentIndex = new LinkedHashMap<>();
+-                var heap = new PriorityQueue<>(getHeapElementComparator());
+-
+-                heap.addAll(getSeedElements(segmentIndexEnumeration));
+-
+-                var last = new HeapElement("", -1);
+-                while (!heap.isEmpty()) {
+-                        var candidate = findNextCandidate(segmentIndexEnumeration, heap, last);
+-                        if (couldNotFindNextElementToProcess(heap, last, candidate)) {
+-                                break;
+-                        }
+-                        var segmentIndex = segmentIndexEnumeration.get(candidate.getIndex()).right;
+-                        var metadata = segmentIndex.getIndex().get(candidate.getId());
+-                        var in = fileIOService.readBytes(
+-                                segmentIndex.getSegment().getSegmentPath(),
+-                                metadata
+-                        );
+-                        mergedSegmentIndex.put(candidate.getId(),
+-                                new Metadata(mergeSegment.length(), in.length, metadata.getInstant()));
+-                        FileUtils.writeByteArrayToFile(mergeSegment, in, true);
+-
+-                        addNextHeapElementForSegment(segmentIndexEnumeration, heap, candidate);
+-                        last = candidate;
+-                }
+-                return mergedSegmentIndex;
+-        }
+-
+-        private HeapElement findNextCandidate(
+-                List<ImmutablePair<Enumeration<String>, SegmentIndex>> segmentIndexEnumeration,
+-                PriorityQueue<HeapElement> heap, HeapElement last) {
+-                var next = heap.remove();
+-                while (next.getId().equals(last.getId())) {
+-                        addNextHeapElementForSegment(segmentIndexEnumeration, heap, next);
+-                        if (heap.isEmpty()) {
+-                                break;
++        ) throws IOException {
++                // key -> (position of winning segment, metadata of winning record)
++                final var winners = new TreeMap<String, ImmutablePair<Integer, Metadata>>();
++                for (int position = segmentIndexEnumeration.size() - 1; position >= 0; position--) { // oldest first
++                        for (final var entry : segmentIndexEnumeration.get(position).getRight().getIndex().entrySet()) {
++                                final var candidate = entry.getValue();
++                                final var current = winners.get(entry.getKey());
++                                // Newer segments are visited later, so ">=" lets them win ties.
++                                if (current == null || !candidate.getInstant().isBefore(current.getRight().getInstant())) {
++                                        winners.put(entry.getKey(), ImmutablePair.of(position, candidate));
++                                }
+                         }
+-                        next = heap.remove();
+-                }
+-                return next;
+-        }
+-
+-        private boolean couldNotFindNextElementToProcess(PriorityQueue<HeapElement> heap, HeapElement last,
+-                                                         HeapElement next) {
+-                return heap.isEmpty() && next.getId().equals(last.getId());
+-        }
+-
+-        private void addNextHeapElementForSegment(
+-                List<ImmutablePair<Enumeration<String>, SegmentIndex>> segmentIndexEnumeration,
+-                PriorityQueue<HeapElement> heap, HeapElement next) {
+-                var iterator = segmentIndexEnumeration.get(next.getIndex()).left;
+-                if (iterator.hasMoreElements()) {
+-                        heap.add(new HeapElement(iterator.nextElement(), next.getIndex()));
+                 }
+-        }
+ 
+-        private LinkedList<HeapElement> getSeedElements(
+-                List<ImmutablePair<Enumeration<String>, SegmentIndex>> segmentIndexEnumeration) {
+-                var firstElements = new LinkedList<HeapElement>();
+-                int itr = 0;
+-                while (itr < segmentIndexEnumeration.size()) {
+-                        var next = new HeapElement(segmentIndexEnumeration.get(itr).left.nextElement(), itr);
+-                        while (isIdPresentInList(firstElements, next.getId())) {
+-                                if (segmentIndexEnumeration.get(itr).left.hasMoreElements()) {
+-                                        next = new HeapElement(segmentIndexEnumeration.get(itr).left.nextElement(),
+-                                                itr);
+-                                } else {
+-                                        break;
++                final Map<String, Metadata> mergedIndex = new TreeMap<>();
++                final var sources = new RandomAccessFile[segmentIndexEnumeration.size()];
++                try (var out = new BufferedOutputStream(new FileOutputStream(mergeSegmentPath, false), 1 << 20)) {
++                        long offset = 0;
++                        for (final var winner : winners.entrySet()) {
++                                final int position = winner.getValue().getLeft();
++                                final var metadata = winner.getValue().getRight();
++                                if (sources[position] == null) {
++                                        sources[position] = new RandomAccessFile(segmentIndexEnumeration.get(position)
++                                                .getRight().getSegment().getSegmentPath(), "r");
+                                 }
++                                final var bytes = new byte[(int) metadata.getSize()];
++                                sources[position].seek(metadata.getOffset());
++                                sources[position].readFully(bytes);
++                                out.write(bytes);
++                                mergedIndex.put(winner.getKey(), new Metadata(offset, bytes.length, metadata.getInstant()));
++                                offset += bytes.length;
+                         }
+-                        if (!isIdPresentInList(firstElements, next.getId())) {
+-                                firstElements.add(next);
++                } finally {
++                        for (final var source : sources) {
++                                if (source != null) {
++                                        source.close();
++                                }
+                         }
+-                        itr += 1;
+                 }
+-                return firstElements;
++                return mergedIndex;
+         }
+-
+ }
+diff --git a/src/main/java/com/lsmdb/service/SegmentService.java b/src/main/java/com/lsmdb/service/SegmentService.java
+index b03dbf8..cf33b73 100644
+--- a/src/main/java/com/lsmdb/service/SegmentService.java
++++ b/src/main/java/com/lsmdb/service/SegmentService.java
+@@ -20,7 +20,8 @@ public class SegmentService {
+                 return new SegmentConfig(segmentConfig.getSegmentsPath(), segmentConfig.getCount());
+         }
+ 
+-        public Segment getNewSegment() {
++        // Called concurrently by the mem-table flusher and the scheduled merge; must hand out unique numbers.
++        public synchronized Segment getNewSegment() {
+                 segmentConfig.setCount(segmentConfig.getCount() + 1);
+                 var newSegmentName = getSegmentName(segmentConfig.getCount());
+                 var newSegmentPath = getPathForSegment(newSegmentName);

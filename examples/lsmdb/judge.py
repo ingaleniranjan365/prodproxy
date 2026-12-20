@@ -151,7 +151,8 @@ def table(results: dict) -> str:
             ("Stale or missing reads, sustained run with merges", lambda v: (lambda x: None if not x or "error" in x else
                 f"{x['stale_reads_live'] + x['missing_reads_live']} live, {x['final_stale'] + x['final_missing']} at the end ({x['merges_logged']} merges)")(v.get("sustained"))),
             ("Restart time (s)", lambda v: v.get("reliability", {}).get("restart_s")),
-            ("Requests per second", lambda v: v.get("performance", {}).get("requests_per_s")),
+            ("Requests per second (median; all runs)", lambda v: (lambda p: None if not p.get("requests_per_s") else
+                f"{p['requests_per_s']} ({', '.join(str(x) for x in p.get('all_requests_per_s', []))})")(v.get("performance", {}))),
             ("Write p50 / p95 / p99 (ms)", lambda v: "/".join(str(x) for x in (v.get("performance", {}).get("write_ms") or {}).values()) or None),
             ("Read p50 / p95 / p99 (ms)", lambda v: "/".join(str(x) for x in (v.get("performance", {}).get("read_ms") or {}).values()) or None),
             ("Stale or missing reads under load", lambda v: (lambda e: e.get("stale_read", 0) + e.get("missing_read", 0) if e else None)(v.get("performance", {}).get("errors"))),
@@ -172,6 +173,7 @@ def main() -> None:
     ap.add_argument("--keys", type=int, default=15000)
     ap.add_argument("--seconds", type=int, default=60)
     ap.add_argument("--workers", type=int, default=32)
+    ap.add_argument("--perf-repeats", type=int, default=3, help="run the speed test this many times and keep the median")
     ap.add_argument("--sustained-seconds", type=int, default=0, help="also run steady traffic this long, with merges and no restarts")
     ap.add_argument("--sustained-rps", type=float, default=300)
     ap.add_argument("--sustained-keys", type=int, default=200000)
@@ -190,7 +192,10 @@ def main() -> None:
             v["reliability"] = reliability(dst, a.port, a.keys, out / f"{name}-reliability.log")
             print(f"   {v['reliability']}", flush=True)
             print(f"   performance for {a.seconds} s ...", flush=True)
-            v["performance"] = performance(dst, a.port, a.seconds, a.workers, out / f"{name}-perf-server.log")
+            runs = [performance(dst, a.port, a.seconds, a.workers, out / f"{name}-perf-server-{i + 1}.log")
+                    for i in range(max(1, a.perf_repeats))]
+            ok = sorted((x for x in runs if "error" not in x), key=lambda x: x["requests_per_s"])
+            v["performance"] = dict(ok[len(ok) // 2], all_requests_per_s=[x.get("requests_per_s") for x in runs]) if ok else runs[0]
             print(f"   {v['performance']}", flush=True)
             if a.sustained_seconds:
                 print(f"   sustained run for {a.sustained_seconds} s at {a.sustained_rps:g} rps ...", flush=True)
@@ -204,7 +209,8 @@ def main() -> None:
     md = ["# LSM-DB versions, judged", "",
           f"Same machine, one after another. Reliability: {a.keys} keys, out-of-order versions, 32 writers; a clean restart "
           f"and a kill -9 mid-write. Performance: {a.seconds} s of unthrottled mixed traffic (35% reads) from {a.workers} "
-          "clients on a fresh server with a 768 MB heap."
+          f"clients, run {a.perf_repeats} times (the median run is shown), "
+          "each on a fresh server with a 768 MB heap."
           + (f" Sustained: {a.sustained_seconds} s of steady mixed traffic (50% reads) at {a.sustained_rps:g} rps over "
              f"{a.sustained_keys} keys, with the scheduled merges and no restarts." if a.sustained_seconds else ""),
           "", table(results), ""]

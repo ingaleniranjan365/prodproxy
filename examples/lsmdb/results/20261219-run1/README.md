@@ -75,7 +75,9 @@ after another. Neither agent saw it.
 ## Limits
 
 - **Not repeated.** In [run 2](../20261220-run2/README.md), a repeat, plain's version kept the original's speed. So
-  the speed regression here happened in one run of two.
+  the speed regression here happened in one run of two. The judge's speed test also proved noisy: the original
+  measured between 1,446 and 2,104 requests per second across runs 1 to 3, so it now repeats the test and reports the
+  median.
 
 - **One run per arm.** It shows what happened, not a rate. Another run could go differently.
 - **Judge client.** The judge's client is Python, and the original and prodproxy's version both hit 2,104 requests

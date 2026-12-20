@@ -12,9 +12,14 @@ explains that idea and how it picks the bugs.
 | [LSM-DB run 1](../examples/lsmdb/results/20261219-run1/README.md), 19 Dec | LSM-DB, a Java key-value store: stale and empty reads around restarts, and a disk that keeps growing | Fixed all data loss, but its version was **39% slower**, and its report claimed it was faster | Fixed all data loss and **kept the original's speed**; cost 30% more, in the same 31 minutes |
 | [LSM-DB run 2](../examples/lsmdb/results/20261220-run2/README.md), 20 Dec | the same, repeated | Fixed all data loss and kept the speed, in 14 minutes | Fixed all data loss and kept the speed, in 28 minutes; cost 7% more |
 
-So far, in this scenario, plain broke the speed requirement in one run of two, and prodproxy kept it in both. That's
-too few runs for a rate. The next scenario, `merge-stale`, is built so that the obvious code-visible fixes aren't
-enough.
+| [LSM-DB run 3](../examples/lsmdb/results/20261220-run3-merge-stale/README.md), 20 Dec | LSM-DB `merge-stale`: stale reads with no restarts, caused by the merge | Fixed it in 13 minutes; its version was the faster one (2,018 against 1,611 requests per second) | Fixed it in 26 minutes, for 28% less cost |
+
+**What three runs say.** Both arms fixed every bug they were given, and found much the same root causes. Plain was
+about twice as fast to finish. prodproxy kept the speed requirement in every run; plain missed it once (run 1) and was
+the faster version once (run 3). LSM-DB's bugs turned out to be visible in the code, so a plain agent can find them by
+reading, and these scenarios mostly don't separate the arms. The judge's speed test was also noisy: the original
+measured between 1,446 and 2,104 requests per second on the same code. From now on it runs three times and reports
+the median.
 
 The [Astronomy Shop demo](OTEL_DEMO_CHECKOUT.md) is a separate showcase, not a with/without comparison: Claude Code
 with prodproxy reproduced, fixed and proved a checkout bug on its own.
@@ -48,7 +53,8 @@ setups follow these rules:
 
 ## Next
 
-1. **LSM-DB `merge-stale`:** stale reads with no restarts, caused by the merge (running).
+1. **Bugs whose cause isn't visible in the code.** For example: data only production has, a limit set in deployment
+   config, or load that only real traffic produces. LSM-DB's bugs could all be found by reading the code.
 2. **More bugs from real outages.** [OUTAGES.md](OUTAGES.md) maps public postmortems to bugs the shop can host; the
    top three to build are a retry storm, a shrunken connection pool, and a production-only data row.
 3. **Other projects.** A good project has a real service with its own build and an HTTP or gRPC interface, a failure
