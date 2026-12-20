@@ -24,16 +24,18 @@ and incidents. prodproxy is **not another agent**. It's a **harness** around the
 
 ## Does it help?
 
-| | Plain Claude Code | Claude Code with prodproxy |
-|---|---|---|
-| **LSM-DB**: a Java key-value store loses data around restarts (runs [1](examples/lsmdb/results/20261219-run1/README.md), [2](examples/lsmdb/results/20261220-run2/README.md)) | Fixed the data loss both times. In run 1 its version was **39% slower**, though its report claimed it was faster; in run 2 it was as fast, in half the time | Fixed the data loss and **kept the original's speed** both times; 7–30% more cost |
-| **LSM-DB**: stale reads with no restarts, from the merge ([run 3](examples/lsmdb/results/20261220-run3-merge-stale/README.md)) | Fixed it in 13 minutes; its version was the faster one | Fixed it in 26 minutes, for 28% less cost |
-| **LSM-DB**: big frames acknowledged, then lost; only production knows their size (runs [4](examples/lsmdb/results/20261220-run4-big-values/README.md), [5](examples/lsmdb/results/20261220-run5-big-values/README.md)) | Guessed whether to store or reject big frames: rejected them in run 4 (**not fixed**), stored them in run 5 (fixed); 35–45 minutes | Saw production's frame sizes and stored them **both times** (fixed); 17–18 minutes, and cheaper |
-| **Astronomy Shop**: checkout stalls after a payment outage ([the run](docs/OTEL_DEMO_CHECKOUT.md)) | not compared | Reproduced, fixed and proved it alone in 19 minutes: p95 **8,034 → 478 ms** |
+The test: two copies of Claude Code get the same bug report, one with prodproxy and one without. A hidden judge then
+tests both fixes. Five runs so far, on a small key-value database written in Java
+([LSM-DB](examples/lsmdb/README.md)) running under production-like traffic:
 
-Early results from five runs. On bugs visible in the code, both arms fix what they're given. On the one bug whose
-trigger was outside the code, plain's fix depended on a guess and held once in two runs; prodproxy's held both times,
-in half the time. prodproxy also over-claimed once ([experiments](docs/EXPERIMENTS.md)).
+| The bug | Claude Code alone | Claude Code with prodproxy |
+|---|---|---|
+| **The cause is visible in the code**: data lost on restart, or old values returned after a background merge (3 runs) | Fixed it every time, usually in about half the time. But once its fix made the database **39% slower**, and its report said it was faster | Fixed it every time, and never made it slower |
+| **The cause shows only in production**: writes over 1 KB were silently dropped, and only production's traffic shows how big writes get (2 runs) | Had to guess whether big writes should be stored or rejected. **Fixed it 1 time out of 2** | Read the write sizes from production and stored them. **Fixed it 2 times out of 2**, in about half the time and for less money |
+
+That second kind of bug is what prodproxy is for: the trigger is in production's data, traffic or incidents, not in
+the code. It's early: five runs, and in one of them prodproxy claimed more than the judge confirmed. Every run, with
+its caveats, is in [the experiments](docs/EXPERIMENTS.md); more cases are queued ([status](suite/STATUS.md)).
 
 ## When to use it
 
