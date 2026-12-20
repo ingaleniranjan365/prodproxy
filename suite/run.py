@@ -210,17 +210,42 @@ def run_item(item: dict, st: dict) -> bool:
     return True
 
 
+def adopt(st: dict) -> None:
+    """Finish items a stopped runner left as running: their experiment ran on without it."""
+    items = {it["queue_id"]: it for it in queue()}
+    for qid, s in st.items():
+        if s.get("status") != "running" or qid not in items:
+            continue
+        run = Path(s.get("run_dir", ""))
+        if not (run / "judge" / "judge.json").exists():
+            s.update(status="failed", why="the runner was restarted and this run never reached the judge")
+            log(f"{qid}: left unfinished by an earlier runner; marked failed")
+            continue
+        try:
+            rows = rows_for(items[qid], run)
+        except Exception as e:
+            s.update(status="judged, no verdict", why=f"{type(e).__name__}: {e}")
+            continue
+        append(rows)
+        s.update(status="done", verdicts={r["arm"]: r["verdict"] for r in rows})
+        log(f"{qid}: finished by this runner: " + ", ".join(f"{r['arm']} {r['verdict']}" for r in rows))
+    save(st)
+
+
 def work(n: int) -> None:
     st = state()
-    done_now, fails = 0, 0
-    for item in queue():
-        if done_now >= n:
-            break
-        if st.get(item["queue_id"], {}).get("status") in ("done", "running", "judged, no verdict", "skipped"):
-            continue
+    done_now, fails, tried = 0, 0, set()
+    while done_now < n:
         while busy():
-            log("another LSM-DB experiment is running; waiting for it to finish")
+            log("another experiment is running; waiting for it to finish")
             time.sleep(300)
+        adopt(st)
+        # read the queue again every time, so items added while the runner works are picked up
+        item = next((it for it in queue() if it["queue_id"] not in tried and st.get(it["queue_id"], {}).get("status")
+                     not in ("done", "running", "judged, no verdict", "skipped")), None)
+        if item is None:
+            break
+        tried.add(item["queue_id"])
         ok = run_item(item, st)
         save(st)
         done_now += 1

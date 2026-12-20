@@ -1,5 +1,6 @@
 queue_id,stage,case_id,runner,scenario,arms,signals_from,memory,purpose
 q001,0,lsmdb-merge-stale,lsmdb,merge-stale,plain prodproxy,reuse,,repeat of run 3; records production for later runs of this case
+q011,0,lsmdb-big-values-20kb,lsmdb,big-values-20kb,plain prodproxy,reuse,,big values of 20-58 KB: well past the competition's 1 KB limit; records production for later runs
 q008,0,oss-node-postgres-3884,pgorders,phantom,plain prodproxy,reuse,,first open-source case: phantom orders from a query timeout; trigger is the warehouse API's production latency
 q002,0,lsmdb-restart-loss,lsmdb,restart-loss,plain prodproxy,reuse,seed,third restart-loss pair; prodproxy records its fix into project memory
 q003,0,lsmdb-merge-stale,lsmdb,merge-stale,prodproxy memory,reuse,from:q002,memory test: prodproxy with and without the memory of the restart fix

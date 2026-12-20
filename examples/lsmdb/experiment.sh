@@ -185,7 +185,7 @@ agent() {  # $1 = arm
     mkdir -p "$T/.prodproxy"
     mkdir -p "$EXP/harness/examples/lsmdb"
     cp "$PP/examples/lsmdb/supervisor.py" "$PP/examples/lsmdb/workload.py" "$EXP/harness/examples/lsmdb/"
-    sed -e "s#SIGNALS#$SIG#g; s#TRIAL#$T#g; s#PP/#$EXP/harness/#g; s#PORT#$(port_of "$arm")#; s#REPLAY_RESTARTS#$REPLAY_RESTARTS#; s#REPLAY_KEYS#$REPLAY_KEYS#; s#REPLAY_BIG_SHARE#${REPLAY_BIG_SHARE:-0}#" "$PP/examples/lsmdb/lsmdb.answers.yaml" > "$T/.prodproxy/answers.yaml"
+    sed -e "s#SIGNALS#$SIG#g; s#TRIAL#$T#g; s#PP/#$EXP/harness/#g; s#PORT#$(port_of "$arm")#; s#REPLAY_RESTARTS#$REPLAY_RESTARTS#; s#REPLAY_KEYS#$REPLAY_KEYS#; s#REPLAY_BIG_SHARE#${REPLAY_BIG_SHARE:-0}#; s#REPLAY_BIG_CAMPAIGNS#${BIG_CAMPAIGNS:-20-60}#" "$PP/examples/lsmdb/lsmdb.answers.yaml" > "$T/.prodproxy/answers.yaml"
     if [ "$arm" = stated ]; then  # no production signals: the team's own description, and traffic from it alone
       STATED_FACTS="$STATED_FACTS" uv --directory "$PP" run -q python - "$T/.prodproxy/answers.yaml" <<'PY'
 import json, os, sys, yaml

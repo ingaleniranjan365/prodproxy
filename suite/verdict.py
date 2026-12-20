@@ -29,6 +29,9 @@ TARGETS = {
                      lambda v: _r(v, "lost_after_restart") == 0 and _r(v, "lost_after_crash") == 0),
     "merge-stale": ("no stale or missing reads during or after merges",
                     lambda v: _s(v) is not None and _s(v) == 0),
+    "big-values-20kb": ("every big value acknowledged is stored and read back",
+                   lambda v: (v.get("big_values") or {}).get("big_lost") == 0
+                   and (v.get("big_values") or {}).get("big_rejected") == 0),
     "big-values": ("every big value acknowledged is stored and read back",
                    lambda v: (v.get("big_values") or {}).get("big_lost") == 0
                    and (v.get("big_values") or {}).get("big_rejected") == 0),

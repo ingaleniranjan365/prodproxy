@@ -12,6 +12,14 @@ the record between them.
 At about 2 hours per case (both arms side by side, then the judge), the Mac does up to about 12 cases a day, if the
 Max plan's usage allows. So 100 cases is weeks of evenings and weekends, not one sitting.
 
+## Queue notes
+
+- **q011, big values of 20-58 KB** (added 20 Dec): the big-values case again, with the long frames about 20-58 KB
+  instead of 1.5-4.5 KB (`scenarios/big-values-20kb.env`, `BIG_CAMPAIGNS=320-900`). LSM-DB's 1,000-byte record limit
+  came from its competition brief; this checks the result holds for values far past it. It runs right after q001.
+- The runner reads `queue.csv` again before every item, so items added while it works are picked up. A runner that
+  is stopped and started again finishes the item the old runner left running.
+
 ## Results so far
 
 | Case | Runs | Plain | prodproxy |

@@ -18,6 +18,7 @@ Settings come from environment variables (defaults in brackets):
   LSMDB_DATA                     the server's data folder (for disk metrics)
   KEYS [20000]  RPS [100]  READ_SHARE [0.35]  CONCURRENCY [16]
   BIG_SHARE [0]  share of frames whose campaign list is long (20-60 campaigns, about 1.5-4.5 KB instead of under 0.5 KB)
+  BIG_CAMPAIGNS [20-60]  campaigns in a long list (320-900 makes frames of about 20-58 KB)
   production: REQUEST_LOG, EVENTS, METRICS_PORT [9464], RESTART_EVERY_S [300], KILL_EVERY_S [720], LOG_SAMPLE [20]
   replay: RESTARTS [rolling@0.45,kill@0.75] (fractions of DURATION_S)
 """
@@ -63,6 +64,8 @@ class Traffic:
                        "writes": 0, "reads": 0}
         self.latencies: list[float] = []
         self.big_share = float(ENV("BIG_SHARE", "0"))
+        lo, hi = ENV("BIG_CAMPAIGNS", "20-60").split("-")
+        self.big_range = (int(lo), int(hi))
         self.by_path: dict[str, list[float]] = {}
 
     def _virtual_now(self) -> datetime:
@@ -83,7 +86,7 @@ class Traffic:
 
     def _body(self, key: str, t: str) -> bytes:
         with self.lock:
-            n = self.rnd.randint(20, 60) if self.is_big(key) else self.rnd.randint(2, 6)
+            n = self.rnd.randint(*self.big_range) if self.is_big(key) else self.rnd.randint(2, 6)
             camps = [{"campaign": f"c{self.rnd.randrange(5000):05d}", "format": self.rnd.choice(["video", "static"]),
                       "impressions": self.rnd.randrange(50, 5000)} for _ in range(n)]
         return json.dumps({"id": key, "timestamp": t, "campaigns": camps}).encode()

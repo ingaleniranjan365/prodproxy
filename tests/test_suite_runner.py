@@ -56,4 +56,18 @@ assert {r["arm"]: r["verdict"] for r in r1} == {"plain": "regressed", "prodproxy
 assert [r for r in r1 if r["arm"] == "prodproxy"][0]["reproduced"].startswith("yes")
 out = subprocess.run([sys.executable, str(ROOT / "suite/run.py"), "status"], capture_output=True, text=True, env=os.environ).stdout
 assert "q004" in out and "queued" in out and "score" in out, out
+
+# a runner restarted mid-run: the earlier runner's item is finished by the new one, and items added later are picked up
+orphan = tmp / "exps" / "orphan-restart-loss"
+orphan.mkdir(parents=True)
+subprocess.run(["bash", str(stub)], env=dict(os.environ, SCENARIO="restart-loss", RUN=str(orphan)), check=True)
+st = runner.state()
+st["q005"] = {"status": "running", "run_dir": str(orphan)}
+runner.save(st)
+queue.write_text(queue.read_text() + "q005,0,lsmdb-restart-loss,lsmdb,restart-loss,plain prodproxy,reuse,,e\n"
+                 + "q006,0,lsmdb-merge-stale,lsmdb,merge-stale,plain prodproxy,reuse,,f\n")
+runner.work(99)
+st = runner.state()
+assert st["q005"]["status"] == "done" and st["q005"]["verdicts"]["prodproxy"] == "fixed", st["q005"]
+assert st["q006"]["status"] == "done", st["q006"]
 print("ALL OK (suite runner)")

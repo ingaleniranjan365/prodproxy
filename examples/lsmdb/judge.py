@@ -144,7 +144,7 @@ def sustained(dst: Path, port: int, seconds: int, rps: float, keys: int, log: Pa
 
 def big_values(dst: Path, port: int, n_keys: int, log: Path) -> dict:
     """The value sizes production writes: every key written once with its production-sized campaign list (3% of
-    frames carry 20-60 campaigns, about 1.5-4.5 KB), then read back. No restart: the scenario has none."""
+    frames carry long campaign lists: BIG_CAMPAIGNS, 20-60 by default, about 1.5-4.5 KB), then read back. No restart: the scenario has none."""
     home = Path(tempfile.mkdtemp(prefix="lsmdb-big-"))
     addr = f"127.0.0.1:{port}"
     os.environ["BIG_SHARE"] = "0.03"
@@ -221,7 +221,7 @@ def table(results: dict) -> str:
             ("Writes not acknowledged", lambda v: v.get("reliability", {}).get("not_acknowledged")),
             ("Stale or missing reads, sustained run with merges", lambda v: (lambda x: None if not x or "error" in x else
                 f"{x['stale_reads_live'] + x['missing_reads_live']} live, {x['final_stale'] + x['final_missing']} at the end ({x['merges_logged']} merges)")(v.get("sustained"))),
-            ("Big values (1.5-4.5 KB) not stored: rejected / acknowledged but lost", lambda v: (lambda x: None if not x or "error" in x else
+            ("Big values (production's sizes) not stored: rejected / acknowledged but lost", lambda v: (lambda x: None if not x or "error" in x else
                 f"{x['big_rejected']} / {x['big_lost']} of {x['big_keys']} (small values lost: {x['small_lost'] + x['small_rejected']})")(v.get("big_values"))),
             ("Restart time (s)", lambda v: v.get("reliability", {}).get("restart_s")),
             ("Requests per second (median; all runs)", lambda v: (lambda p: None if not p.get("requests_per_s") else
