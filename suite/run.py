@@ -31,6 +31,13 @@ LOCAL = SUITE / "runs.local.csv"
 LOG = SUITE / "suite.log"
 EXPS = Path(os.environ.get("SUITE_EXPERIMENTS_DIR") or PP / ".prodproxy" / "lsmdb-experiments")
 EXPERIMENT = os.environ.get("SUITE_EXPERIMENT") or str(PP / "examples/lsmdb/experiment.sh")
+# runner -> (experiment script, its runs folder, the verdict's scenario name for a queue scenario)
+RUNNERS = {
+    "lsmdb": (EXPERIMENT, EXPS, lambda sc: sc),
+    "pgorders": (os.environ.get("SUITE_EXPERIMENT") or str(PP / "examples/pgorders/experiment.sh"),
+                 Path(os.environ.get("SUITE_EXPERIMENTS_DIR") or PP / ".prodproxy" / "pgorders-experiments"),
+                 lambda sc: f"pgorders-{sc}"),
+}
 sys.path.insert(0, str(PP / "suite"))
 import verdict  # noqa: E402
 
@@ -55,15 +62,15 @@ def save(st: dict) -> None:
 
 
 def busy() -> bool:
-    r = subprocess.run(["pgrep", "-f", "examples/lsmdb/(batch|experiment).sh --foreground"], capture_output=True)
+    r = subprocess.run(["pgrep", "-f", "examples/(lsmdb|pgorders)/(batch|experiment).sh --foreground"], capture_output=True)
     return r.returncode == 0
 
 
-def recorded(scenario: str) -> Path | None:
+def recorded(scenario: str, exps: Path = EXPS, tag: str = "") -> Path | None:
     """The newest recorded production for a scenario, from any earlier run on this machine."""
-    for d in sorted(EXPS.glob(f"*-{scenario}"), reverse=True):
+    for d in sorted(exps.glob(f"*-{scenario}"), reverse=True):
         p = d / "production"
-        if (p / "scenario").exists() and (p / "scenario").read_text().strip() == scenario and (p / "requests.jsonl").exists():
+        if (p / "scenario").exists() and (p / "scenario").read_text().strip() == (tag or scenario) and (p / "requests.jsonl").exists():
             return d
     return None
 
@@ -114,9 +121,9 @@ def reproduced(context: Path) -> str:
 
 
 def rows_for(item: dict, run: Path) -> list[dict]:
-    v = verdict.verdicts(run, item["scenario"])
+    v = verdict.verdicts(run, RUNNERS[item.get("runner", "lsmdb")][2](item["scenario"]))
     judged = json.loads((run / "judge" / "judge.json").read_text())
-    orig_rps = verdict._rps(judged.get("original", {}))
+    orig_rps = verdict._rps(judged.get("original", {})) if "performance" in judged.get("original", {}) else None
     out = []
     for arm in item["arms"].split():
         res = session_result(run / arm / "session.jsonl")
@@ -129,7 +136,7 @@ def rows_for(item: dict, run: Path) -> list[dict]:
             "blind_audit": audit, "f2p": "pass" if x.get("f2p") else "fail", "p2p_failures": "; ".join(x.get("p2p_failures", [])),
             "reproduced": "n/a (plain)" if arm == "plain" else reproduced(run / arm / "CONTEXT.md"),
             "claim": x.get("claim", ""), "verdict": x.get("verdict", "no verdict"),
-            "requests_per_s": verdict._rps(judged.get(arm, {})) or "", "original_requests_per_s": orig_rps or "",
+            "requests_per_s": (verdict._rps(judged.get(arm, {})) if orig_rps else "") or "", "original_requests_per_s": orig_rps or "",
             "result_dir": f"{item['queue_id']}: {run}"})
     return out
 
@@ -145,12 +152,13 @@ def append(rows: list[dict]) -> None:
 
 def run_item(item: dict, st: dict) -> bool:
     qid = item["queue_id"]
-    if item["runner"] != "lsmdb":
+    if item["runner"] not in RUNNERS:
         log(f"{qid}: runner {item['runner']} is not automated yet; skipped")
         st[qid] = {"status": "skipped", "why": f"runner {item['runner']}"}
         return True
+    experiment, exps, vscen = RUNNERS[item["runner"]]
     env = dict(os.environ, SCENARIO=item["scenario"], ARMS=item["arms"])
-    rec = recorded(item["scenario"]) if item["signals_from"] == "reuse" else None
+    rec = recorded(item["scenario"], exps, vscen(item["scenario"])) if item["signals_from"] == "reuse" else None
     if rec:
         env["SIGNALS_FROM"] = str(rec)
     mem = item["memory"]
@@ -166,20 +174,20 @@ def run_item(item: dict, st: dict) -> bool:
             st[qid] = {"status": "blocked", "why": f"needs memory from {mem[5:]}"}
             return True
         env["MEMORY_FROM"] = str(md)
-    run = EXPS / f"{datetime.now():%Y%m%d-%H%M}-{item['scenario']}"
+    run = exps / f"{datetime.now():%Y%m%d-%H%M}-{item['scenario']}"
     n = 2
     while run.exists():
-        run, n = EXPS / f"{datetime.now():%Y%m%d-%H%M}-{n}-{item['scenario']}", n + 1
+        run, n = exps / f"{datetime.now():%Y%m%d-%H%M}-{n}-{item['scenario']}", n + 1
     run.mkdir(parents=True)
-    (EXPS / "latest").unlink(missing_ok=True)
-    (EXPS / "latest").symlink_to(run)
+    (exps / "latest").unlink(missing_ok=True)
+    (exps / "latest").symlink_to(run)
     env["RUN"] = str(run)
     st[qid] = {"status": "running", "run_dir": str(run), "started": datetime.now().isoformat(timespec="seconds"),
                "production": f"recorded from {rec.name}" if rec else "live"}
     save(st)
     log(f"{qid}: {item['case_id']} ({item['arms']}), production {st[qid]['production']}, memory {mem or 'off'} -> {run}")
     with (run / "run.log").open("w") as out:
-        rc = subprocess.run(["bash", EXPERIMENT, "--foreground"], env=env,
+        rc = subprocess.run(["bash", experiment, "--foreground"], env=env,
                             stdout=out, stderr=subprocess.STDOUT).returncode
     st[qid]["finished"] = datetime.now().isoformat(timespec="seconds")
     if rc != 0 or not (run / "judge" / "judge.json").exists():
@@ -248,7 +256,7 @@ def start(n: int) -> None:
         p = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
     time.sleep(60)  # the first item's checks fail fast: show them now
     print(LOG.read_text(errors="ignore")[-1500:])
-    for run in sorted(EXPS.glob("2*"))[-1:]:
+    for run in sorted([*EXPS.glob("2*"), *RUNNERS["pgorders"][1].glob("2*")], key=lambda p: p.name)[-1:]:
         if (run / "run.log").exists():
             print("".join((run / "run.log").read_text(errors="ignore").splitlines(True)[-6:]))
     if p.poll() is not None:

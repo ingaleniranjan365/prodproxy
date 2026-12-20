@@ -15,6 +15,7 @@ Traffic: 30% of orders go to the three busiest SKUs (sku-0..sku-2), the rest spr
 import json
 import os
 import random
+import shlex
 import subprocess
 import sys
 import threading
@@ -24,10 +25,16 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
+def psql_base(db: str) -> list[str]:
+    """psql on this machine, or PSQL="podman exec -i <container> psql" when PostgreSQL runs in a container."""
+    if os.environ.get("PSQL"):
+        return [*shlex.split(os.environ["PSQL"]), "-U", os.environ.get("PGUSER", "postgres"), "-d", db]
+    return ["psql", "-h", os.environ.get("PGHOST", "127.0.0.1"), "-p", os.environ.get("PGPORT", "5432"),
+            "-U", os.environ.get("PGUSER", "postgres"), "-d", db]
+
+
 def psql(sql: str) -> str:
-    r = subprocess.run(["psql", "-h", os.environ.get("PGHOST", "127.0.0.1"), "-p", os.environ.get("PGPORT", "5432"),
-                        "-U", os.environ.get("PGUSER", "postgres"), "-d", os.environ.get("PGDATABASE", "orders"),
-                        "-tAc", sql], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([*psql_base(os.environ.get("PGDATABASE", "orders")), "-tAc", sql], capture_output=True, text=True, timeout=60)
     return r.stdout.strip()
 
 

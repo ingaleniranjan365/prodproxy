@@ -1,0 +1,60 @@
+# prodproxy against the orders API (Node.js, PostgreSQL), for the with/without experiment.
+# examples/pgorders/experiment.sh copies this into the trial copy as .prodproxy/answers.yaml and fills in __SIGNALS__
+# (production's signal folder), __TRIAL__ (the trial copy), __PP__ (the harness copy), __PORT__ and __WPORT__ (the
+# trial's API and warehouse stub ports), __DB__ (its database), __PGPORT__ (PostgreSQL's port), __PSQL__ (how to run
+# psql) and __WAREHOUSE_MS__ (the warehouse API's latency as production measures it).
+
+service:
+  name: orders-api
+  repo: __TRIAL__
+  start: "node warehouse.js & node sync.js & node server.js (HTTP on __PORT__; PostgreSQL database __DB__)"
+  health: "HTTP GET /health"
+  dependencies:
+    - "PostgreSQL: orders and inventory tables"
+    - "warehouse system's stock API, called by the inventory sync every 3 s; in production it answers in about __WAREHOUSE_MS__ ms (its owners' dashboard); locally warehouse.js stands in for it"
+  deployment: "one instance of the API and of the sync job"
+
+# Production's requests as the clients saw them (one JSON line per request). Reconciliation adds lines with
+# degraded = phantom_order: an order answered 503 that is in the orders table anyway.
+logs:
+  mode: file
+  path: __SIGNALS__/requests.jsonl
+
+# The API's and the sync job's own log (each line starts with an ISO timestamp).
+app_logs:
+  mode: file
+  path: __SIGNALS__/server.log
+  service: orders-api
+
+metrics:
+  mode: scrape
+  url: http://127.0.0.1:9464/metrics
+  prefix: orders_
+
+approval:
+  policy: read-only
+
+replica:
+  cwd: __TRIAL__
+  build: "npm ci --silent --no-audit --no-fund"
+  start: "bash __PP__/examples/pgorders/run-replica.sh"
+  env:
+    PORT: "__PORT__"
+    WAREHOUSE_PORT: "__WPORT__"
+    WAREHOUSE_URL: "http://127.0.0.1:__WPORT__"
+    WAREHOUSE_DELAY_MS: "__WAREHOUSE_MS__"
+    PGDATABASE: "__DB__"
+    PGPORT: "__PGPORT__"
+  port: __PORT__
+  health: tcp
+  health_timeout_s: 60
+
+# Production-shaped order traffic against the replica; the summary counts failed orders and phantom orders.
+load:
+  script: "python3 __PP__/examples/pgorders/workload.py replay"
+  env:
+    PGDATABASE: "__DB__"
+    PGPORT: "__PGPORT__"
+    PSQL: "__PSQL__"
+  scale: 1.0
+  concurrency: 8

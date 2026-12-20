@@ -92,7 +92,8 @@ def write(store: Store, answers: dict, out: Path) -> Path:
         f"- {shape.get('events', 0)} requests between {shape.get('first', '?')} and {shape.get('last', '?')}",
         f"- Mean rate {shape.get('mean_rps')} req/s, peak {shape.get('peak_rpm')} req/min",
         f"- Latency p50 {shape.get('latency_ms', {}).get('p50')} ms, p95 {shape.get('latency_ms', {}).get('p95')} ms",
-        f"- Payload size: {shape.get('payload_size') or shape.get('payload_chars')}",
+        *([f"- Payload size: {shape.get('payload_size') or shape.get('payload_chars')}"]
+          if shape.get('payload_size') or shape.get('payload_chars') else []),
         f"- Status codes {shape.get('status')}, error rate {shape.get('error_rate')}",
         f"- Degraded responses: {shape.get('degraded') or 'none'}",
         *([f"- Downstream calls per request (from production traces):", _j(shape["downstream_ms"])] if shape.get("downstream_ms") else []),

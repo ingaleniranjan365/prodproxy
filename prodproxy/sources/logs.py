@@ -114,20 +114,25 @@ def _pct(xs: list[float], p: float) -> float | None:
 
 
 SIZE_KEYS = ("bytes", "request_bytes", "content_length", "body_bytes", "size", "jd_chars")
+LATENCY_KEYS = ("total_ms", "latency_ms", "duration_ms", "elapsed_ms", "response_time_ms", "took_ms")
 
 
-def traffic_shape(events: list[dict], ts_key="ts", path_key="path", latency_key="total_ms", size_key=None, status_key="status") -> dict:
+def traffic_shape(events: list[dict], ts_key="ts", path_key="path", latency_key=None, size_key=None, status_key="status") -> dict:
     """The shape of production traffic, from logs alone: rate, mix, latency, payload sizes, errors.
-    size_key: the field holding each request's payload size; by default the first of SIZE_KEYS the log has."""
+    size_key / latency_key: the fields holding each request's payload size and latency in ms; by default the first of
+    SIZE_KEYS / LATENCY_KEYS the log has. A log with no size field gets no payload_size."""
+    head = events[:5000]
     if size_key is None:
-        size_key = next((k for k in SIZE_KEYS if any(e.get(k) is not None for e in events[:5000])), "bytes")
+        size_key = next((k for k in SIZE_KEYS if any(e.get(k) is not None for e in head)), None)
+    if latency_key is None:
+        latency_key = next((k for k in LATENCY_KEYS if any(e.get(k) is not None for e in head)), "total_ms")
     ts = sorted(datetime.fromisoformat(e[ts_key]) for e in events if e.get(ts_key))
     if not ts:
         return {"events": 0}
     per_min = Counter(t.replace(second=0, microsecond=0) for t in ts)
     span_s = max((ts[-1] - ts[0]).total_seconds(), 1.0)
     lat = [float(e[latency_key]) for e in events if e.get(latency_key) is not None]
-    sizes = [float(e[size_key]) for e in events if e.get(size_key) is not None]
+    sizes = [float(e[size_key]) for e in events if e.get(size_key) is not None] if size_key else []
     statuses = Counter(str(e.get(status_key, "?")) for e in events)
     gaps = [(b - a).total_seconds() for a, b in zip(ts, ts[1:])]
     return {
@@ -136,8 +141,8 @@ def traffic_shape(events: list[dict], ts_key="ts", path_key="path", latency_key=
         "mean_gap_s": round(statistics.mean(gaps), 3) if gaps else None,
         "paths": dict(Counter(e.get(path_key, "?") for e in events).most_common(10)),
         "latency_ms": {"p50": _pct(lat, .5), "p95": _pct(lat, .95), "max": max(lat) if lat else None},
-        "payload_size": {"field": size_key, "p10": _pct(sizes, .1), "p50": _pct(sizes, .5), "p90": _pct(sizes, .9),
-                         "p99": _pct(sizes, .99), "max": max(sizes) if sizes else None},
+        **({"payload_size": {"field": size_key, "p10": _pct(sizes, .1), "p50": _pct(sizes, .5), "p90": _pct(sizes, .9),
+                             "p99": _pct(sizes, .99), "max": max(sizes)}} if sizes else {}),
         "status": dict(statuses), "error_rate": round(sum(v for k, v in statuses.items() if k.startswith("5")) / len(events), 4),
         "degraded": dict(Counter(d for e in events for d in str(e.get("degraded") or "").split(",") if d and not d.startswith("why"))),
     }

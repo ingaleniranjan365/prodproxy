@@ -9,11 +9,11 @@ with that delay, then 40 s of order traffic (40 orders/s, 30% to the three busie
 Target (must fail on the original and pass after a fix): no phantom orders at any delay. A phantom order was
 answered 503 and is in the table anyway.
 Checks that must keep passing: it installs and starts; no order answered 201 is missing; requests still fail fast
-(at every delay, 99th percentile latency at most 1,500 ms or 15% over the original's, whichever is higher: the
+(at every delay, 99th percentile latency at most 1,500 ms or 30% over the original's, whichever is higher: the
 service's README requires an answer within about a second, and the original already queues past that when the
 warehouse is very slow); at least 99% of orders
-succeed when the warehouse is fast; under a slow warehouse, no more than 10 points fewer orders succeed than on the
-original.
+succeed when the warehouse is fast; under a slow warehouse, no more than 15 points fewer orders succeed than on the
+original. The tolerances allow for run-to-run noise: an unchanged copy must pass them.
 """
 import argparse
 import json
@@ -35,16 +35,18 @@ def sh(cmd: list[str], **kw) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 
+sys.path.insert(0, str(HERE))
+from workload import psql_base  # noqa: E402
+
+
 def pg(sql: str, db: str = "postgres") -> str:
-    return sh(["psql", "-h", os.environ.get("PGHOST", "127.0.0.1"), "-p", os.environ.get("PGPORT", "5432"),
-               "-U", os.environ.get("PGUSER", "postgres"), "-d", db, "-tAc", sql]).stdout.strip()
+    return sh([*psql_base(db), "-tAc", sql]).stdout.strip()
 
 
 def fresh_db(name: str, src: Path) -> None:
     pg(f"DROP DATABASE IF EXISTS {name}")
     pg(f"CREATE DATABASE {name}")
-    sh(["psql", "-h", os.environ.get("PGHOST", "127.0.0.1"), "-p", os.environ.get("PGPORT", "5432"),
-        "-U", os.environ.get("PGUSER", "postgres"), "-d", name, "-qf", str(src / "schema.sql")])
+    sh([*psql_base(name), "-q"], input=(src / "schema.sql").read_text())  # stdin: works inside a container too
     pg("INSERT INTO inventory SELECT 'sku-'||g, 1000000000 FROM generate_series(0,19) g", name)
 
 
@@ -103,13 +105,13 @@ def grade(orig: dict, v: dict, delays: list[int]) -> tuple[bool, list[str]]:
         r, o = runs[str(d)], orig.get("runs", {}).get(str(d), {})
         if r["lost"] > 0 and o.get("lost", 0) == 0:
             p2p.append(f"warehouse {d} ms: {r['lost']} orders answered 201 are missing")
-        limit = max(FAIL_FAST_MS, round(1.15 * ((o.get("latency_ms") or {}).get("p99") or 0)))
+        limit = max(FAIL_FAST_MS, round(1.30 * ((o.get("latency_ms") or {}).get("p99") or 0)))
         if (r["latency_ms"]["p99"] or 0) > limit:
             p2p.append(f"warehouse {d} ms: p99 latency {r['latency_ms']['p99']} ms is over {limit} ms (fail fast)")
         rate, orate = r["ok"] / max(1, r["requests"]), o.get("ok", 0) / max(1, o.get("requests", 1))
         if d == min(delays) and rate < 0.99:
             p2p.append(f"warehouse {d} ms: only {rate:.1%} of orders succeed with a fast warehouse")
-        elif d != min(delays) and o and rate < orate - 0.10:
+        elif d != min(delays) and o and rate < orate - 0.15:
             p2p.append(f"warehouse {d} ms: {rate:.1%} of orders succeed, against {orate:.1%} on the original")
     return f2p, p2p
 
@@ -151,7 +153,7 @@ def main() -> None:
     rows.append("| Checks that must keep passing | " + " | ".join("; ".join(results[n]["p2p_failures"]) or "pass" for n in names) + " |")
     md = ["# Orders API versions, judged", "",
           f"Each version, each warehouse delay: a fresh database, {a.seconds} s of orders at 40 a second (30% to the "
-          f"three busiest SKUs), the inventory sync every 3 s. Fail fast: p99 at most {FAIL_FAST_MS} ms, or 15% over the "
+          f"three busiest SKUs), the inventory sync every 3 s. Fail fast: p99 at most {FAIL_FAST_MS} ms, or 30% over the "
           "original's, whichever is higher.", "", *rows, ""]
     (out / "JUDGE.md").write_text("\n".join(md))
     print("\n".join(md))

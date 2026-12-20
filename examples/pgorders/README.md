@@ -35,11 +35,33 @@ and starts, no order answered 201 is missing, and requests still fail fast. Vali
 The reference fix ([diff](validation/reference-fix.diff)) passes the error to `release()`, so a client whose
 transaction failed is closed instead of reused. The tempting fix is in [this diff](validation/tempting-fix-timeout-1500.diff).
 
-## Status
+## Running it
 
-The case and its judge are validated here. Still to build: the run harness for the Mac. It needs PostgreSQL there,
-plus production (the original with a 1.25 s warehouse and order traffic, writing a request log and the server log)
-and the two blind arms. Tracked in [suite/BACKLOG.md](../../suite/BACKLOG.md).
+```
+bash examples/pgorders/experiment.sh                  # one run, in the background, about 1.5 hours
+tail -f .prodproxy/pgorders-experiments/latest/run.log
+```
+
+The suite's queue runs it as item q008. [`experiment.sh`](experiment.sh) follows the LSM-DB harness:
+1. **Blind copies** of [`service/`](service/README.md), each with its own ports and database.
+2. **Production:** the original, with a warehouse that answers in 1.25 s and 40 orders a second. It writes a request
+   log, where reconciliation marks phantom orders, and the server's log. Production is recorded after warm-up, and
+   later runs can reuse the recording with `SIGNALS_FROM`.
+3. **The two blind arms**, with the same ticket.
+4. **The judge and verdicts.**
+
+prodproxy's view of the service is [`pgorders.answers.yaml`](pgorders.answers.yaml). Its replica runs the warehouse
+stub at production's measured latency, the way prodproxy replays a dependency's behaviour; here the latency comes from
+the answers file rather than from traces.
+
+**PostgreSQL** comes from what the machine already has, so nothing is downloaded: the Astronomy Shop's image
+(`postgres:19.0`) in Podman or Docker, else a native PostgreSQL, else the run stops at once and says what to install.
+
+Checked on 20 Dec 2026 with a stand-in agent, end to end:
+- Production produced 31 phantom orders during a 40 s warm-up.
+- The judge scored three versions, and the verdicts were written.
+- prodproxy's replica, built and started from the answers file, failed 5% of orders under production's warehouse
+  latency, against 4.8% in production.
 
 Files: [`workload.py`](workload.py) (production traffic, prodproxy's replay, the judge's runs; reconciliation finds
 phantom orders), [`judge.py`](judge.py), [`validation/`](validation/JUDGE.md) ([raw results](validation/judge.json)); the service's

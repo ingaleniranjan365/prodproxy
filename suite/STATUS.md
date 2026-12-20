@@ -29,7 +29,8 @@ mean much. Bugs visible in the code didn't separate the arms. The first bug whos
 - On the Mac: the big-values batch. Run 4 finished at 13:36 ([results](../examples/lsmdb/results/20261220-run4-big-values/README.md));
   run 5 started at 13:36 and should end around 15:40.
 - Waiting on the Mac: a command that, once the batch ends, pulls the code and starts the queue
-  ([`queue.csv`](queue.csv), 7 LSM-DB runs, about 14 hours). It includes the memory test (q002–q004).
+  ([`queue.csv`](queue.csv), 8 runs, about 16 hours). It includes the first open-source case, phantom orders from
+  node-postgres #3884 (q008, second in line), and the memory test (q002–q004).
 
 ## To pick it up again
 
