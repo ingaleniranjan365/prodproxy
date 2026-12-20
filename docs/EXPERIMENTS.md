@@ -17,12 +17,13 @@ explains that idea and how it picks the bugs.
 | [LSM-DB run 6](../examples/lsmdb/results/20261220-run6-merge-stale/README.md), 20 Dec | `merge-stale`, repeated | **Fixed** in 17 minutes; its version was 11% slower (1,512 against the original's 1,692 requests per second), inside the judge's tolerance | **Fixed** in 27 minutes, for 24% less cost; reproduced it first (237 stale reads during a 9-minute replay, 0 after) and kept the original's speed |
 | [LSM-DB run 7](../examples/lsmdb/results/20261220-run7-big-values-20kb/README.md), 20 Dec | `big-values` with frames of 20–58 KB | **Not fixed**: kept the 1,000-byte limit as "the documented API limit" and rejected big frames with 413, in 24 minutes | **Fixed**: read production's sizes (up to 58 KB) and stored them, in 27 minutes; also 0 keys lost on restart and crash, and 23% faster than the original |
 | [Orders run 8](../examples/pgorders/results/20261220-run8-phantom/README.md), 20 Dec | node-postgres #3884: orders committed after the API answered 503 | **Fixed** in 9 minutes: inferred the slow warehouse from the code and reproduced it with a slowed stub | **Fixed** in 5 minutes, for 16% less cost: replayed production's warehouse latency, 39 phantom orders before, 0 after |
+| [LSM-DB run 9](../examples/lsmdb/results/20261220-run9-restart-loss/README.md), 20 Dec | `restart-loss`, repeated (memory on for prodproxy) | **Fixed** in 26 minutes, no slowdown | **Fixed** in 35 minutes, 7% cheaper, no slowdown; its fix seeds the memory test |
 
 **What runs 4 and 5 add.** The first case whose trigger was outside the code. The key decision, whether to store or
 reject big frames, can't be made from the code. Plain guessed, and guessed differently in the two runs: not fixed,
 then fixed. prodproxy read production's frame sizes and stored the frames both times, in about half the time and for
-less money. Score so far, with runs 6–8 (Konwinski Prize formula, [suite/STATUS.md](../suite/STATUS.md)): plain 0.25 (5 fixed,
-3 wrong), prodproxy 1.0 (8 fixed). Run 7 repeated the big-values case with frames of 20–58 KB: plain kept the 1 KB
+less money. Score so far, with runs 6–9 (Konwinski Prize formula, [suite/STATUS.md](../suite/STATUS.md)): plain 0.33 (6 fixed,
+3 wrong), prodproxy 1.0 (9 fixed). Run 7 repeated the big-values case with frames of 20–58 KB: plain kept the 1 KB
 limit again. Run 8, the first open-source case, didn't separate the arms: its trigger can be read from the code.
 
 **What the first three runs said.** Both arms fixed every bug they were given, and found much the same root causes. Plain was

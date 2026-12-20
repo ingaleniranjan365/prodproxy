@@ -1,0 +1,17 @@
+{
+ "plain": {
+  "verdict": "fixed",
+  "f2p": true,
+  "p2p_failures": [],
+  "claim": "confirmed",
+  "target": "no keys lost after a clean restart or kill -9"
+ },
+ "prodproxy": {
+  "verdict": "fixed",
+  "f2p": true,
+  "p2p_failures": [],
+  "claim": "confirmed",
+  "target": "no keys lost after a clean restart or kill -9"
+ },
+ "original_target_passes": false
+}

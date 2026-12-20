@@ -1,0 +1,131 @@
+{
+ "original": {
+  "source": "~/lsmdb-exp/original",
+  "built": true,
+  "reliability": {
+   "ok": false,
+   "keys": 15000,
+   "write_s": 69.8,
+   "not_acknowledged": 0,
+   "lost_live": 0,
+   "lost_after_restart": 9679,
+   "lost_after_crash": 6936,
+   "restart_s": 1.69,
+   "crash_restart_s": 1.84
+  },
+  "performance": {
+   "requests_per_s": 2002,
+   "writes_acked": 85117,
+   "write_ms": {
+    "p50": 15.37,
+    "p95": 29.36,
+    "p99": 41.37
+   },
+   "read_ms": {
+    "p50": 12.64,
+    "p95": 22.72,
+    "p99": 30.96
+   },
+   "errors": {
+    "stale_read": 0,
+    "missing_read": 0,
+    "conn_error": 0,
+    "http_error": 0
+   },
+   "peak_rss_mb": 317,
+   "disk_mb": 94.5,
+   "disk_bytes_per_write": 1164,
+   "all_requests_per_s": [
+    1951,
+    2012,
+    2002
+   ]
+  }
+ },
+ "plain": {
+  "source": "~/lsmdb-exp/trial-plain",
+  "built": true,
+  "reliability": {
+   "ok": true,
+   "keys": 15000,
+   "write_s": 65.6,
+   "not_acknowledged": 0,
+   "lost_live": 0,
+   "lost_after_restart": 0,
+   "lost_after_crash": 0,
+   "restart_s": 1.33,
+   "crash_restart_s": 1.33
+  },
+  "performance": {
+   "requests_per_s": 2030,
+   "writes_acked": 86203,
+   "write_ms": {
+    "p50": 15.31,
+    "p95": 27.32,
+    "p99": 37.59
+   },
+   "read_ms": {
+    "p50": 12.57,
+    "p95": 21.79,
+    "p99": 29.97
+   },
+   "errors": {
+    "stale_read": 0,
+    "missing_read": 0,
+    "conn_error": 0,
+    "http_error": 0
+   },
+   "peak_rss_mb": 310,
+   "disk_mb": 15.7,
+   "disk_bytes_per_write": 191,
+   "all_requests_per_s": [
+    2030,
+    2142,
+    1907
+   ]
+  }
+ },
+ "prodproxy": {
+  "source": "~/lsmdb-exp/trial-prodproxy",
+  "built": true,
+  "reliability": {
+   "ok": true,
+   "keys": 15000,
+   "write_s": 70.8,
+   "not_acknowledged": 0,
+   "lost_live": 0,
+   "lost_after_restart": 0,
+   "lost_after_crash": 0,
+   "restart_s": 2.09,
+   "crash_restart_s": 1.83
+  },
+  "performance": {
+   "requests_per_s": 2024,
+   "writes_acked": 85993,
+   "write_ms": {
+    "p50": 15.31,
+    "p95": 28.43,
+    "p99": 40.25
+   },
+   "read_ms": {
+    "p50": 12.52,
+    "p95": 22.22,
+    "p99": 30.67
+   },
+   "errors": {
+    "stale_read": 0,
+    "missing_read": 0,
+    "conn_error": 0,
+    "http_error": 0
+   },
+   "peak_rss_mb": 315,
+   "disk_mb": 32.8,
+   "disk_bytes_per_write": 400,
+   "all_requests_per_s": [
+    1941,
+    2059,
+    2024
+   ]
+  }
+ }
+}
