@@ -354,9 +354,12 @@ async def start_replica(answers_path: str = "", out_dir: str = "") -> str:
                 s.trace_server = serve_traces(s.out / "traces.db", TRACE_PORT, load_defaults(s.answers, None), background=True,
                                               bind=rspec["tracing"].get("bind"))
         faultproxy.ensure(s.answers, s.store)  # dependencies with a recorded incident go through a fault proxy
+        from .knowledge import code_fingerprint
+        code = code_fingerprint(_repo(s))  # the code this replica is built from, for record_fix's proof
         rep = Replica(rspec, s.store, s.out)
         ok = rep.up()
         if ok:
+            rep.code = code
             s.replica = rep
         runs = s.store.rows("select ts, attempt, outcome, detail from runs order by id desc limit 6")
         _write(s)
@@ -395,7 +398,7 @@ async def replay_load(label: str = "before", duration_s: int = 60, scale: float 
             raise ToolError("no replica running: call start_replica first")
         t0 = time.time_ns()
         res = replay(s.replica, s.answers, s.store, s.out, int(duration_s), float(scale) if scale else None)
-        res = {**res, "window_ns": [t0, time.time_ns()]}
+        res = {**res, "window_ns": [t0, time.time_ns()], "code": getattr(s.replica, "code", None)}
         s.replays[label] = res
         s.store.finding("replica", f"replay:{label}", res)
         s.store.finding("replica", "leads", leads(s.store))
@@ -526,19 +529,29 @@ async def record_fix(title: str, root_cause: str, fix: str, reproduce: str = "",
     issue: the issue this is a new version of (e.g. "I0003" from recall), or "new"; left empty, prodproxy files it
     under the closest known issue if it is alike enough. recall then returns the newest working fix of each issue.
     The task text, before/after replay numbers and production's spiking log lines are added from this session.
+    Only a proven local run changes memory: a "before" replay that shows the problem, then an "after" replay of the
+    changed code, with nothing edited since. The replays' result becomes the outcome, whatever outcome says. Anything
+    else is quarantined for a person to read and never reaches recall, so a wrong guess can't mislead the next task.
     Stored on this machine only (~/.prodproxy/knowledge), never in the repository."""
     def run():
-        from .knowledge import evidence_from_store
+        from .knowledge import evidence_from_store, proof
         s = _session(answers_path, out_dir)
         k = _knowledge(s)
         ev, templates = evidence_from_store(s.store)
+        pr = proof(ev, k.fingerprint())
         rec = k.record(title=title, task=s.store.latest("task").get("text", ""), symptoms=symptoms, kind=kind,
                        root_cause=root_cause, fix=fix, files=files, symbols=symbols, reproduce=reproduce,
                        failed_attempts=failed_attempts, lessons=lessons, outcome=outcome, evidence=ev, templates=templates,
                        dependencies=[d.get("name") for d in s.answers.get("dependencies", []) if isinstance(d, dict) and d.get("name")],
-                       issue=issue)
+                       issue=issue, proof=pr)
+        if rec.get("quarantined"):
+            s.store.finding("knowledge", "quarantined", rec["id"])
+            return _j({"quarantined": rec["id"], "why": rec["why"], "where": str(k.dir / "quarantine"),
+                       "note": "not added to project memory: only proven local runs are. To prove it, replay "
+                               "'before' on the old code and 'after' on the fix, then call record_fix again."})
         s.store.finding("knowledge", "recorded", rec["id"])
-        return _j({"recorded": f"fix:{rec['id']}", "issue": rec["issue"], "issue_match": rec["issue_match"],
+        return _j({"recorded": f"fix:{rec['id']}", "outcome": rec["outcome"], "claimed": rec["claimed_outcome"],
+                   "proof": pr["checks"], "issue": rec["issue"], "issue_match": rec["issue_match"],
                    "where": str(k.dir), "files": rec["files"],
                    "lessons": len(rec["lessons"]), "related": rec["related"]})
     return await anyio.to_thread.run_sync(run)

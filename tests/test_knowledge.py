@@ -35,6 +35,7 @@ assert kn.project_id(repo) == kn.project_id(repo)
 assert kn.project_id(repo).startswith("svc-")
 
 k = kn.Knowledge(repo)
+P = {"result": "fixed", "checks": []}  # a proven run, as proof() reports one
 assert str(k.dir).startswith(str(tmp / "kb")) and not str(k.dir).startswith(str(repo))  # never inside the repository
 
 (repo / "src" / "Merge.java").write_text("class Merge { /* fixed */ }\n")
@@ -44,14 +45,14 @@ f1 = k.record(title="Stale reads after merge", task="bidder reads an older campa
               failed_attempts=["a 2-minute replay showed nothing: merges had not started"],
               lessons=["Merges start about 2 minutes in; replay at least 9 minutes to see stale reads"],
               symbols=["Merge.swap"], templates=["merge done segment <id> in <n> ms"],
-              evidence={"before": {"error_rate": 0.002}, "after": {"error_rate": 0.0}})
+              evidence={"before": {"error_rate": 0.002}, "after": {"error_rate": 0.0}}, proof=P)
 assert f1["files"] == ["src/Merge.java"], f1["files"]  # defaults to the working tree's changes
 git("commit", "-qam", "fix merge")
 
 f2 = k.record(title="Keys lost after restart", task="keys written before a restart are missing", kind="durability and restarts",
               root_cause="memtable not flushed on SIGTERM", fix="flush on shutdown and replay the WAL on start",
               files=["src/Store.java"], lessons=["Kill -9 and clean restarts lose different keys; test both"],
-              outcome="fixed")
+              outcome="fixed", proof=P)
 
 # recall by symptom words and by files
 r = k.recall("old values come back after merges")
@@ -80,7 +81,7 @@ r = k.recall("stale reads merges")
 assert r[0]["changed_since"] == 1 and r[0]["note"], r
 
 # a lesson that turned out wrong is superseded, not deleted
-new = k.supersede("L0001", "Merges now start at 30 s; a 3-minute replay is enough", reason="merge schedule changed")
+new = k.supersede("L0001", "Merges now start at 30 s; a 3-minute replay is enough", reason="merge schedule changed", proof=P)
 lessons = {x["id"]: x for x in k.lessons()}
 assert lessons["L0001"]["superseded_by"] == new["id"] and lessons[new["id"]]["replaces"] == "L0001"
 assert "a 3-minute replay" not in json.dumps(k.recall("stale reads merges")[0]["lessons"])  # only the fix's own live lessons
@@ -112,12 +113,13 @@ async def main():
     r = json.loads(await m.start_task("stale reads after merges again", answers_path=str(answers), out_dir=out))
     assert r["past_fixes"] and r["past_fixes"][0]["id"] == f1["id"], r["past_fixes"]
     s = m._session(str(answers), out)
-    s.store.finding("replica", "replay:before", {"requests": 100, "ok": 90, "error_rate": 0.1})
-    s.store.finding("replica", "replay:after", {"requests": 100, "ok": 100, "error_rate": 0.0})
+    now = kn.code_fingerprint(repo)
+    s.store.finding("replica", "replay:before", {"requests": 100, "ok": 90, "error_rate": 0.1, "code": "old", "window_ns": [1, 2]})
+    s.store.finding("replica", "replay:after", {"requests": 100, "ok": 100, "error_rate": 0.0, "code": now, "window_ns": [3, 4]})
     r = json.loads(await m.record_fix("Stale reads again", "index swap raced the flush", "lock the swap",
                                       kind="concurrency and timing", files=["src/Merge.java"],
                                       lessons=["The swap needs the merge lock"], answers_path=str(answers), out_dir=out))
-    assert r["recorded"].startswith("fix:") and f1["id"] in r["related"], r
+    assert r["recorded"].startswith("fix:") and f1["id"] in r["related"] and r["outcome"] == "fixed", r
     rec = m._knowledge(s).node(r["recorded"])["record"]
     assert rec["task"] == "stale reads after merges again" and rec["evidence"]["before"]["error_rate"] == 0.1, rec
     idx = await m.knowledge_map(answers_path=str(answers), out_dir=out)
@@ -131,26 +133,54 @@ asyncio.run(main())
 k3 = kn.Knowledge(repo, root=tmp / "kb3")
 a = k3.record(title="Stale reads after merge", task="bidder reads an older campaign list after merges",
               kind="concurrency and timing", root_cause="index swapped before flush", fix="flush, then swap",
-              files=["src/Merge.java"])
+              files=["src/Merge.java"], proof=P)
 b = k3.record(title="Keys lost after restart", task="keys written before a restart are missing",
-              kind="durability and restarts", root_cause="no flush on SIGTERM", fix="flush on shutdown", files=["src/Store.java"])
+              kind="durability and restarts", root_cause="no flush on SIGTERM", fix="flush on shutdown", files=["src/Store.java"], proof=P)
 assert (a["issue"], b["issue"]) == ("I0001", "I0002"), (a["issue"], b["issue"])
 c = k3.record(title="Stale reads after merge are back", task="older campaign list read again after merges",
               kind="concurrency and timing", root_cause="swap raced a second merge", fix="hold the merge lock during the swap",
-              files=["src/Merge.java"])
+              files=["src/Merge.java"], proof=P)
 assert c["issue"] == "I0001" and c["issue_match"] >= kn.ISSUE_MATCH, c
 d = k3.record(title="Stale reads after merge, more threads", task="stale campaign list after merges",
               kind="concurrency and timing", root_cause="thought merges were too slow", fix="more merge threads",
-              files=["src/Merge.java"], outcome="not_fixed", failed_attempts=["more merge threads made stale reads more frequent"])
+              files=["src/Merge.java"], outcome="not_fixed", failed_attempts=["more merge threads made stale reads more frequent"], proof={"result": "not_fixed"})
 assert d["issue"] == "I0001"
 r = k3.recall("old campaign list after merges")
 assert r[0]["issue"] == "I0001" and r[0]["id"] == c["id"] and r[0]["versions"] == 3, r[0]
 assert r[0]["older_versions"] == [d["id"], a["id"]] and r[0]["newer_attempt_failed"]["id"] == d["id"], r[0]
 assert len([x for x in r if x["issue"] == "I0001"]) == 1  # one answer per issue, not one per version
 e = k3.record(title="Stale reads after merge", task="stale reads after merges", kind="concurrency and timing",
-              root_cause="x", fix="y", files=["src/Merge.java"], issue="new")
+              root_cause="x", fix="y", files=["src/Merge.java"], issue="new", proof=P)
 assert e["issue"] == "I0003"  # the agent can say it is a different issue
 n = k3.node("issue:I0001")
 assert n["versions"] == 3 and n["current"] == f"fix:{c['id']}" and len(n["links"]["version of (from)"]) == 3, n
 assert "## Issues (newest working fix of each)" in (k3.dir / "INDEX.md").read_text()
+
+# only proven local runs change memory
+ok = {"before": {"requests": 100, "error_rate": 0.08, "code": "a", "window_ns": [1, 2]},
+      "after": {"requests": 100, "error_rate": 0.0, "code": "b", "window_ns": [3, 4]}}
+assert kn.proof(ok, "b")["result"] == "fixed"
+assert kn.proof(ok, "c")["result"] is None and "changed after" in kn.proof(ok, "c")["why"]  # edited since the proof
+same = {**ok, "after": {**ok["after"], "code": "a"}}
+assert kn.proof(same, "a")["result"] is None and "same code" in kn.proof(same, "a")["why"]  # replica not rebuilt
+quiet = {**ok, "before": {**ok["before"], "error_rate": 0.0}}
+assert kn.proof(quiet, "b")["result"] is None and "did not show" in kn.proof(quiet, "b")["why"]  # not reproduced
+still = {**ok, "after": {**ok["after"], "error_rate": 0.07}}
+assert kn.proof(still, "b")["result"] == "not_fixed"  # a proven failed attempt
+assert kn.proof({"before": ok["before"]}, "a")["result"] is None
+slow = {"production": {"latency_ms": {"p95": 100}}, "before": {"requests": 50, "error_rate": 0, "latency_ms": {"p95": 900}, "code": "a", "window_ns": [1, 2]},
+        "after": {"requests": 50, "error_rate": 0, "latency_ms": {"p95": 120}, "code": "b", "window_ns": [3, 4]}}
+assert kn.proof(slow, "b")["result"] == "fixed"
+k4 = kn.Knowledge(repo, root=tmp / "kb4")
+q = k4.record(title="Guessed fix", root_cause="maybe the cache", fix="bigger cache", files=["src/Store.java"],
+              lessons=["The cache is too small"], outcome="fixed", proof=kn.proof(quiet, "b"))
+assert q["quarantined"] and not k4.fixes() and not k4.lessons() and k4.recall("cache too small") == [], q
+assert len(k4.quarantined()) == 1
+w = k4.record(title="Claimed fixed", root_cause="x", fix="y", files=["src/Store.java"], outcome="fixed", proof=kn.proof(still, "b"))
+assert w["outcome"] == "not_fixed" and w["claimed_outcome"] == "fixed"  # the replays decide, not the claim
+try:
+    k4.supersede("L0001", "anything")
+    raise AssertionError("supersede without proof")
+except ValueError:
+    pass
 print("ALL OK (knowledge)")

@@ -49,6 +49,75 @@ def _git(repo: Path, *args: str) -> str:
         return ""
 
 
+_SKIP = (".prodproxy/", "build/", ".gradle/", "node_modules/", "target/", "__pycache__/", ".observability/")
+
+
+def code_fingerprint(repo: Path) -> str:
+    """The code as it is now: HEAD plus uncommitted changes and new files. Two replays with the same fingerprint ran
+    the same code; memory uses it to check that a fix was replayed after it was made."""
+    repo = Path(repo)
+    h = hashlib.sha1(_git(repo, "rev-parse", "HEAD").encode())
+    h.update(_git(repo, "diff", "HEAD", "--", ".", *[f":(exclude){x}" for x in _SKIP]).encode())
+    for line in _git(repo, "ls-files", "--others", "--exclude-standard").splitlines():
+        if line.startswith(_SKIP):
+            continue
+        f = repo / line
+        if f.is_file() and f.stat().st_size < 5_000_000:
+            h.update(line.encode() + b"\0" + f.read_bytes())
+    return h.hexdigest()[:12]
+
+
+# What a replay must show for memory to take a run's word for it (see docs/KNOWLEDGE.md, "Only proven runs")
+REPRODUCED_ERROR_RATE = 0.001  # the before replay had errors
+FIXED_ERROR_SHARE = 0.5        # the after replay has at most half the before replay's error rate...
+FIXED_ERROR_CEILING = 0.005    # ...and no more than production's error rate (or 0.5% when production's is unknown)
+FIXED_LATENCY_SHARE = 0.7      # or, for a latency problem, p95 at most 70% of the before replay's
+
+
+def proof(evidence: dict, code_now: str) -> dict:
+    """Whether this session's replays prove the outcome: a before replay that shows the problem, then an after replay
+    of different code that is the code as it stands now. result: "fixed", "not_fixed" (the problem is still there
+    after a code change: a proven failed attempt) or None (nothing proven; the record is quarantined)."""
+    runs = {k: v for k, v in (evidence or {}).items() if k != "production" and isinstance(v, dict) and v.get("requests")}
+    out = {"result": None, "before": None, "after": None, "checks": []}
+    if len(runs) < 2:
+        out["why"] = "needs a before and an after replay in this session"
+        return out
+    order = sorted(runs, key=lambda k: (runs[k].get("window_ns") or [0])[0])
+    b = "before" if "before" in runs else order[0]
+    a = "after" if "after" in runs and "after" != b else next(k for k in reversed(order) if k != b)
+    B, A = runs[b], runs[a]
+    out.update(before=b, after=a)
+    if (B.get("window_ns") or [0])[0] > (A.get("window_ns") or [0])[0]:
+        out["why"] = f"the {a!r} replay ran before the {b!r} replay"
+        return out
+    if not B.get("code") or not A.get("code") or B["code"] == A["code"]:
+        out["why"] = f"the {b!r} and {a!r} replays ran the same code: the replica was not rebuilt with the change"
+        return out
+    if A["code"] != code_now:
+        out["why"] = f"the code changed after the {a!r} replay: replay it again before recording"
+        return out
+    prod = (evidence or {}).get("production") or {}
+    be, ae = float(B.get("error_rate") or 0), float(A.get("error_rate") or 0)
+    bp = (B.get("latency_ms") or {}).get("p95")
+    ap = (A.get("latency_ms") or {}).get("p95")
+    pp = (prod.get("latency_ms") or {}).get("p95")
+    err_repro = be >= REPRODUCED_ERROR_RATE
+    lat_repro = bool(bp and pp and bp > 1.5 * pp)
+    if not (err_repro or lat_repro):
+        out["why"] = f"the {b!r} replay did not show the problem (error rate {be:.2%}" + (f", p95 {bp} ms vs production's {pp} ms)" if bp and pp else ")")
+        return out
+    ceiling = max(FIXED_ERROR_CEILING, 1.2 * float(prod.get("error_rate") or 0))
+    err_fixed = err_repro and ae <= FIXED_ERROR_SHARE * be and ae <= ceiling
+    lat_fixed = lat_repro and ap is not None and ap <= FIXED_LATENCY_SHARE * bp
+    out["checks"] = [f"{b}: error rate {be:.2%}" + (f", p95 {bp} ms" if bp else ""),
+                     f"{a}: error rate {ae:.2%}" + (f", p95 {ap} ms" if ap is not None else "")]
+    out["result"] = "fixed" if (err_fixed or lat_fixed) else "not_fixed"
+    out["why"] = ("the after replay no longer shows the problem" if out["result"] == "fixed"
+                  else "the problem is still there after the change")
+    return out
+
+
 def project_id(repo: Path) -> str:
     """Same project, same memory, wherever it is cloned on this machine: keyed by the origin URL when there is one.
     PRODPROXY_PROJECT_ID names it outright (copies with no origin, such as experiment trials)."""
@@ -110,6 +179,9 @@ class Knowledge:
         self.dir = (root or home()) / project_id(self.repo)
         (self.dir / "fixes").mkdir(parents=True, exist_ok=True)
 
+    def fingerprint(self) -> str:
+        return code_fingerprint(self.repo)
+
     # ---- storage ----
     def fixes(self) -> list[dict]:
         recs = [json.loads(p.read_text()) for p in (self.dir / "fixes").glob("*.json")]
@@ -135,10 +207,20 @@ class Knowledge:
                fix: str = "", files: list[str] | None = None, symbols: list[str] | None = None, reproduce: str = "",
                failed_attempts: list[str] | None = None, lessons: list[str] | None = None, outcome: str = "fixed",
                evidence: dict | None = None, templates: list[str] | None = None, dependencies: list[str] | None = None,
-               issue: str = "") -> dict:
+               issue: str = "", proof: dict | None = None) -> dict:
         """Write one fix record (and its lessons) as the newest version of an issue. files default to what changed in
         the working tree. issue: an issue id to file it under, or "new"; by default the closest known issue if it is
-        alike enough (ISSUE_MATCH), else a new one."""
+        alike enough (ISSUE_MATCH), else a new one.
+
+        proof: what this session's replays proved (knowledge.proof). Only a proven run changes memory: its measured
+        result replaces the outcome the agent claimed. Without one, the record goes to quarantine/: kept for a person
+        to read, never returned by recall, never in the graph, and its lessons are not added."""
+        measured = (proof or {}).get("result")
+        if not measured:
+            return self._quarantine(title=title, task=task, root_cause=root_cause, fix=fix, outcome=outcome,
+                                    lessons=lessons or [], failed_attempts=failed_attempts or [], evidence=evidence or {},
+                                    files=files, why=(proof or {}).get("why", "no proof from a local replay"))
+        claimed, outcome = outcome, measured
         commit = _git(self.repo, "rev-parse", "--short", "HEAD")
         changed = files if files is not None else self.changed_files()
         date = _now()
@@ -150,7 +232,8 @@ class Knowledge:
                "kind": kind, "root_cause": root_cause, "fix": fix, "files": sorted(set(changed)),
                "symbols": sorted(set(symbols or [])), "reproduce": reproduce, "failed_attempts": failed_attempts or [],
                "evidence": evidence or {}, "templates": (templates or [])[:20], "dependencies": dependencies or [],
-               "commit": commit, "file_hashes": self.hashes(sorted(set(changed))), "lessons": []}
+               "commit": commit, "file_hashes": self.hashes(sorted(set(changed))), "lessons": [],
+               "claimed_outcome": claimed, "proof": proof}
         all_lessons = self.lessons()
         for text in lessons or []:
             lid = f"L{len(all_lessons) + 1:04d}"
@@ -183,8 +266,29 @@ class Knowledge:
         self.rebuild()
         return rec
 
-    def supersede(self, lesson_id: str, new_text: str, reason: str = "") -> dict:
-        """A lesson turned out wrong or out of date: keep it, point it at its replacement (history stays)."""
+    def _quarantine(self, *, title: str, why: str, files: list[str] | None, **rest) -> dict:
+        date = _now()
+        q = self.dir / "quarantine"
+        q.mkdir(exist_ok=True)
+        fid = f"{date[:10]}-{_slug(title)}"
+        n = 2
+        while (q / f"{fid}.json").exists():
+            fid, n = f"{date[:10]}-{_slug(title)}-{n}", n + 1
+        rec = {"id": fid, "date": date, "title": title, "quarantined": True, "why": why,
+               "files": sorted(set(files if files is not None else self.changed_files())),
+               "commit": _git(self.repo, "rev-parse", "--short", "HEAD"), **rest}
+        (q / f"{fid}.json").write_text(json.dumps(rec, indent=1))
+        return rec
+
+    def quarantined(self) -> list[dict]:
+        return sorted((json.loads(p.read_text()) for p in (self.dir / "quarantine").glob("*.json")),
+                      key=lambda r: r.get("date", "")) if (self.dir / "quarantine").exists() else []
+
+    def supersede(self, lesson_id: str, new_text: str, reason: str = "", proof: dict | None = None) -> dict:
+        """A lesson turned out wrong or out of date: keep it, point it at its replacement (history stays).
+        Like a fix, a replacement needs a proven run (proof with a result)."""
+        if not (proof or {}).get("result"):
+            raise ValueError("a lesson is replaced only on the strength of a proven local run (proof with a result)")
         lessons = self.lessons()
         old = next((x for x in lessons if x["id"] == lesson_id), None)
         if old is None:
@@ -436,7 +540,8 @@ class Knowledge:
 def evidence_from_store(store) -> tuple[dict, list[str]]:
     """Before/after numbers from the session's replays, and production's log templates, for the fix record."""
     replays = {k.split(":", 1)[1]: v for k, v in store.latest("replica").items() if k.startswith("replay:")}
-    ev = {label: {k: v.get(k) for k in ("requests", "ok", "error_rate", "latency_ms", "target_rps", "duration_s", "scale")
+    ev = {label: {k: v.get(k) for k in ("requests", "ok", "error_rate", "latency_ms", "target_rps", "duration_s", "scale",
+                                        "code", "window_ns")
                   if v.get(k) is not None} for label, v in replays.items()}
     shape = store.latest("logs").get("traffic_shape", {})
     if shape:

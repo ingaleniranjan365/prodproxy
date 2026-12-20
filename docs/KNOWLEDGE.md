@@ -55,6 +55,25 @@ fix, is a *version of* an issue. Lessons *replace* older lessons.
 | `recall(text, files)` | to search | issues ranked by how well they match a symptom, a log line or the files in play; each with its newest working fix |
 | `record_fix(...)` | last call of every task | stores the record. The task text, replay numbers and log lines come from the session; the agent adds the cause, fix, reproduction, failed attempts and lessons |
 
+## Only proven runs change memory
+
+Memory will be used by agents of every size, and a smaller model can be confidently wrong. A wrong lesson in memory
+misleads every later task. So nothing reaches memory on an agent's word. `record_fix` checks this session's replays
+first (`knowledge.proof`):
+
+1. A **before** replay shows the problem: errors (at least 0.1%), or p95 latency over 1.5 times production's.
+2. An **after** replay ran later, on **different code**: the replica was rebuilt with the change. Each replay carries
+   a fingerprint of the code it ran (HEAD plus uncommitted changes and new files).
+3. The after replay's code is the code **as it stands now**: nothing was edited after the proof.
+
+Then the replays, not the agent, decide the outcome. It's **fixed** when the after replay's error rate is at most half
+the before replay's and no higher than production's (or 0.5% when production's is unknown), or when p95 dropped to 70%
+or less. It's **not fixed** when the problem is still there; that's a proven failed attempt, and it's kept because it
+saves the next agent a dead end. The agent's own claim is stored next to it (`claimed_outcome`).
+
+Anything that isn't proven goes to `quarantine/`, beside the fixes: a person can read it, but `recall` never returns
+it, it isn't in the graph, and its lessons aren't added. Replacing a lesson (`supersede`) needs a proven run too.
+
 ## Keeping it honest as the code changes
 
 Each fix and lesson stores a hash of every file it involved, taken when it was recorded. If those files have changed
