@@ -142,6 +142,77 @@ def sustained(dst: Path, port: int, seconds: int, rps: float, keys: int, log: Pa
         shutil.rmtree(home, ignore_errors=True)
 
 
+def big_values(dst: Path, port: int, n_keys: int, log: Path) -> dict:
+    """The value sizes production writes: every key written once with its production-sized campaign list (3% of
+    frames carry 20-60 campaigns, about 1.5-4.5 KB), then read back. No restart: the scenario has none."""
+    home = Path(tempfile.mkdtemp(prefix="lsmdb-big-"))
+    addr = f"127.0.0.1:{port}"
+    os.environ["BIG_SHARE"] = "0.03"
+    tr = workload.Traffic(addr, n_keys, 0.0, 13)
+    del os.environ["BIG_SHARE"]
+    keys = [f"frame{i:06d}" for i in range(n_keys)]
+    big = {k for k in keys if tr.is_big(k)}
+    sizes: dict[str, int] = {}
+    rejected = {"big": 0, "small": 0}
+
+    def write(k: str):
+        t = workload.iso(workload.BASE + workload.timedelta(days=1))
+        body = tr._body(k, t)
+        req = workload.urllib.request.Request(f"http://{addr}/element/{k}/timestamp/{t}", data=body, method="PUT",
+                                              headers={"Content-Type": "application/json"})
+        try:
+            with workload.urllib.request.urlopen(req, timeout=10) as r:
+                ok = r.status == 200
+        except (workload.urllib.error.HTTPError, OSError):
+            ok = False
+        return k, len(body), ok, t
+
+    def start():
+        return subprocess.Popen(["java", f"-Duser.home={home}", "-Xmx768m", "-jar", JAR], cwd=dst,
+                                stdout=log.open("a"), stderr=subprocess.STDOUT)
+
+    def check(acked: dict) -> dict:
+        out = {"big_lost": 0, "small_lost": 0}
+        tr.acked = dict(acked)
+        snap = {k: v for k, v in acked.items()}
+        for k, want in snap.items():
+            try:
+                with workload.urllib.request.urlopen(f"http://{addr}/latest/element/{k}", timeout=10) as r:
+                    got = json.loads(r.read() or b"{}").get("timestamp", "")
+                    bad = got < want
+            except (workload.urllib.error.HTTPError, OSError, ValueError):
+                bad = True
+            if bad:
+                out["big_lost" if k in big else "small_lost"] += 1
+        return out
+
+    proc = start()
+    try:
+        if workload.wait_up(addr, 90) < 0:
+            return {"error": "server did not start"}
+        from concurrent.futures import ThreadPoolExecutor
+        acked = {}
+        with ThreadPoolExecutor(16) as pool:
+            for k, size, ok, t in pool.map(write, keys):
+                sizes[k] = size
+                if ok:
+                    acked[k] = t
+                else:
+                    rejected["big" if k in big else "small"] += 1
+        time.sleep(2)
+        live = check(acked)
+        return {"keys": n_keys, "big_keys": len(big), "max_bytes": max(sizes.values()),
+                "big_rejected": rejected["big"], "small_rejected": rejected["small"],
+                "big_lost": live["big_lost"], "small_lost": live["small_lost"]}
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def table(results: dict) -> str:
     rows = [("Builds", lambda v: "yes" if v.get("built") else "**no**"),
             ("Keys lost after a clean restart", lambda v: v.get("reliability", {}).get("lost_after_restart")),
@@ -150,6 +221,8 @@ def table(results: dict) -> str:
             ("Writes not acknowledged", lambda v: v.get("reliability", {}).get("not_acknowledged")),
             ("Stale or missing reads, sustained run with merges", lambda v: (lambda x: None if not x or "error" in x else
                 f"{x['stale_reads_live'] + x['missing_reads_live']} live, {x['final_stale'] + x['final_missing']} at the end ({x['merges_logged']} merges)")(v.get("sustained"))),
+            ("Big values (1.5-4.5 KB) not stored: rejected / acknowledged but lost", lambda v: (lambda x: None if not x or "error" in x else
+                f"{x['big_rejected']} / {x['big_lost']} of {x['big_keys']} (small values lost: {x['small_lost'] + x['small_rejected']})")(v.get("big_values"))),
             ("Restart time (s)", lambda v: v.get("reliability", {}).get("restart_s")),
             ("Requests per second (median; all runs)", lambda v: (lambda p: None if not p.get("requests_per_s") else
                 f"{p['requests_per_s']} ({', '.join(str(x) for x in p.get('all_requests_per_s', []))})")(v.get("performance", {}))),
@@ -177,6 +250,7 @@ def main() -> None:
     ap.add_argument("--sustained-seconds", type=int, default=0, help="also run steady traffic this long, with merges and no restarts")
     ap.add_argument("--sustained-rps", type=float, default=300)
     ap.add_argument("--sustained-keys", type=int, default=200000)
+    ap.add_argument("--big-values", type=int, default=0, help="also write this many keys with production's value sizes and read them back")
     a = ap.parse_args()
     out = Path(a.out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
@@ -197,6 +271,10 @@ def main() -> None:
             ok = sorted((x for x in runs if "error" not in x), key=lambda x: x["requests_per_s"])
             v["performance"] = dict(ok[len(ok) // 2], all_requests_per_s=[x.get("requests_per_s") for x in runs]) if ok else runs[0]
             print(f"   {v['performance']}", flush=True)
+            if a.big_values:
+                print(f"   big values: {a.big_values} keys ...", flush=True)
+                v["big_values"] = big_values(dst, a.port, a.big_values, out / f"{name}-big-server.log")
+                print(f"   {v['big_values']}", flush=True)
             if a.sustained_seconds:
                 print(f"   sustained run for {a.sustained_seconds} s at {a.sustained_rps:g} rps ...", flush=True)
                 v["sustained"] = sustained(dst, a.port, a.sustained_seconds, a.sustained_rps, a.sustained_keys,

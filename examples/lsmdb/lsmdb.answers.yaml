@@ -52,5 +52,6 @@ load:
     LSMDB_PIDFILE: TRIAL/.prodproxy/replica.pid
     RESTARTS: "REPLAY_RESTARTS"
     KEYS: "REPLAY_KEYS"
+    BIG_SHARE: "REPLAY_BIG_SHARE"
   scale: 1.0
   concurrency: 16

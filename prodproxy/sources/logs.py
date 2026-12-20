@@ -113,8 +113,14 @@ def _pct(xs: list[float], p: float) -> float | None:
     return xs[min(len(xs) - 1, int(round(p * (len(xs) - 1))))]
 
 
-def traffic_shape(events: list[dict], ts_key="ts", path_key="path", latency_key="total_ms", size_key="jd_chars", status_key="status") -> dict:
-    """The shape of production traffic, from logs alone: rate, mix, latency, payload sizes, errors."""
+SIZE_KEYS = ("bytes", "request_bytes", "content_length", "body_bytes", "size", "jd_chars")
+
+
+def traffic_shape(events: list[dict], ts_key="ts", path_key="path", latency_key="total_ms", size_key=None, status_key="status") -> dict:
+    """The shape of production traffic, from logs alone: rate, mix, latency, payload sizes, errors.
+    size_key: the field holding each request's payload size; by default the first of SIZE_KEYS the log has."""
+    if size_key is None:
+        size_key = next((k for k in SIZE_KEYS if any(e.get(k) is not None for e in events[:5000])), "bytes")
     ts = sorted(datetime.fromisoformat(e[ts_key]) for e in events if e.get(ts_key))
     if not ts:
         return {"events": 0}
@@ -130,7 +136,8 @@ def traffic_shape(events: list[dict], ts_key="ts", path_key="path", latency_key=
         "mean_gap_s": round(statistics.mean(gaps), 3) if gaps else None,
         "paths": dict(Counter(e.get(path_key, "?") for e in events).most_common(10)),
         "latency_ms": {"p50": _pct(lat, .5), "p95": _pct(lat, .95), "max": max(lat) if lat else None},
-        "payload_chars": {"p10": _pct(sizes, .1), "p50": _pct(sizes, .5), "p90": _pct(sizes, .9)},
+        "payload_size": {"field": size_key, "p10": _pct(sizes, .1), "p50": _pct(sizes, .5), "p90": _pct(sizes, .9),
+                         "p99": _pct(sizes, .99), "max": max(sizes) if sizes else None},
         "status": dict(statuses), "error_rate": round(sum(v for k, v in statuses.items() if k.startswith("5")) / len(events), 4),
         "degraded": dict(Counter(d for e in events for d in str(e.get("degraded") or "").split(",") if d and not d.startswith("why"))),
     }

@@ -97,7 +97,7 @@ log "copies ready in $EXP (original, prod on :8090, trial-plain on :8081, trial-
 PROD_PIDS+=($!)
 sleep 5
 LSMDB_ADDR=127.0.0.1:8090 LSMDB_PIDFILE="$SIG/server.pid" LSMDB_DATA="$EXP/prod-home/data" REQUEST_LOG="$SIG/requests.jsonl" \
-  EVENTS="$SIG/deploys.jsonl" RPS="$PROD_RPS" KEYS="$PROD_KEYS" READ_SHARE="$PROD_READ_SHARE" RESTART_EVERY_S="$RESTART_EVERY_S" KILL_EVERY_S="$KILL_EVERY_S" CONCURRENCY=32 \
+  EVENTS="$SIG/deploys.jsonl" RPS="$PROD_RPS" KEYS="$PROD_KEYS" READ_SHARE="$PROD_READ_SHARE" BIG_SHARE="${PROD_BIG_SHARE:-0}" RESTART_EVERY_S="$RESTART_EVERY_S" KILL_EVERY_S="$KILL_EVERY_S" CONCURRENCY=32 \
   python3 "$PP/examples/lsmdb/workload.py" production > "$SIG/workload.out" 2>&1 &
 PROD_PIDS+=($!)
 sleep 10
@@ -125,7 +125,7 @@ agent() {  # $1 = arm
     mkdir -p "$T/.prodproxy"
     mkdir -p "$EXP/harness/examples/lsmdb"
     cp "$PP/examples/lsmdb/supervisor.py" "$PP/examples/lsmdb/workload.py" "$EXP/harness/examples/lsmdb/"
-    sed -e "s#SIGNALS#$SIG#g; s#TRIAL#$T#g; s#PP/#$EXP/harness/#g; s#PORT#8082#; s#REPLAY_RESTARTS#$REPLAY_RESTARTS#; s#REPLAY_KEYS#$REPLAY_KEYS#" "$PP/examples/lsmdb/lsmdb.answers.yaml" > "$T/.prodproxy/answers.yaml"
+    sed -e "s#SIGNALS#$SIG#g; s#TRIAL#$T#g; s#PP/#$EXP/harness/#g; s#PORT#8082#; s#REPLAY_RESTARTS#$REPLAY_RESTARTS#; s#REPLAY_KEYS#$REPLAY_KEYS#; s#REPLAY_BIG_SHARE#${REPLAY_BIG_SHARE:-0}#" "$PP/examples/lsmdb/lsmdb.answers.yaml" > "$T/.prodproxy/answers.yaml"
     printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_ANSWERS": "%s", "PRODPROXY_OUT": "%s", "PRODPROXY_PLAIN_FIRST": "off", "JAVA_HOME": "%s", "GRADLE_USER_HOME": "%s"}}}}\n' \
       "$PP" "$T/.prodproxy/answers.yaml" "$T/.prodproxy/mcp" "$JAVA_HOME" "$HOME/.gradle" > "$OUT/mcp.json"
     prompt="$prompt

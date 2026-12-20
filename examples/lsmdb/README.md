@@ -68,6 +68,7 @@ judging:
 | Scenario | Production | Ticket says | Extra judging |
 |---|---|---|---|
 | `restart-loss` (run 1) | 100 rps over 20,000 keys; a rolling restart every 5 min, a kill -9 every 12 min | reads come back stale or empty, and the disk keeps growing | none |
+| `big-values` | 100 rps over 20,000 keys; 3% of frames carry long campaign lists (1.5–4.5 KB); no restarts | a few frames always read back empty, right after an acknowledged write | every key written once with production's value sizes, then read back: big values rejected, or acknowledged but lost |
 | `merge-stale` | 300 rps over 200,000 keys, half of them reads; no restarts at all | the bidder sometimes reads an older campaign list than the last one written; no deploys or restarts | 8 minutes of steady traffic with the scheduled merges, counting stale reads live and at the end |
 
 In `merge-stale` the stale reads come from the merge, which picks versions by position, not by timestamp. Nothing
@@ -75,7 +76,7 @@ restarts, so a fix aimed at recovery or the write-ahead log doesn't help. Checke
 stale reads live and 3,536 stale keys at the end of an 8-minute sustained run (9 merges).
 
 ```bash
-bash examples/lsmdb/batch.sh                                   # restart-loss again, then merge-stale (about 4 hours)
+SCENARIOS="big-values big-values" bash examples/lsmdb/batch.sh   # two runs of one scenario (about 4 hours)
 SCENARIO=merge-stale bash examples/lsmdb/experiment.sh         # one run
 tail -f .prodproxy/lsmdb-experiments/batch.log
 ```

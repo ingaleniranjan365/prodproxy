@@ -157,7 +157,7 @@ class Replica:
 def load_bodies(load: dict, shape: dict, n: int) -> list[dict]:
     """Synthetic requests shaped like production: payload sizes follow the observed distribution."""
     corpus = [c[load["corpus_field"]] for c in yaml.safe_load(Path(load["corpus"]).read_text())]
-    sizes = shape.get("payload_chars") or {}
+    sizes = shape.get("payload_size") or shape.get("payload_chars") or {}
     lo, mid, hi = sizes.get("p10") or 200, sizes.get("p50") or 400, sizes.get("p90") or 800
     out = []
     for _ in range(n):

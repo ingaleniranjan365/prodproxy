@@ -41,7 +41,7 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
         store.source("logs", "openobserve-links", {"base": tpl["base"], "org": tpl["org"], "stream": tpl["stream"]}, "pattern learned")
     if L.get("mode") == "file" and gate.ok("logs", "read log file", L["path"]):
         events = logsrc.read_jsonl(Path(L["path"]))
-        store.finding("logs", "traffic_shape", logsrc.traffic_shape(events))
+        store.finding("logs", "traffic_shape", logsrc.traffic_shape(events, size_key=L.get("size_field")))
         store.source("logs", "file", {"path": L["path"]}, f"{len(events)} events read")
     elif L.get("mode") == "openobserve-api" and gate.ok("logs", "search OpenObserve", L["base_url"]):
         end = datetime.now(timezone.utc)

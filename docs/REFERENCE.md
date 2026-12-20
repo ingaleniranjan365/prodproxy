@@ -5,7 +5,7 @@
 | Signal | Programmatic | Manual |
 |---|---|---|
 | **Traces** | production traces from Jaeger (internal or v3 API): traffic shape and per-dependency incidents. It also detects existing tracing (code, `OTEL_*` env, OTLP/Jaeger ports) and recommends the cheapest way to get more | n/a |
-| **Logs** | application logs from OpenSearch through a read-only, index-scoped login, proven read-only before every read; a service's stdout log file, with process restarts as incidents; request logs from a file or the OpenObserve search API (token via env var name) | share a few OpenObserve links: prodproxy learns the pattern and generates its own links for you to approve and open |
+| **Logs** | application logs from OpenSearch through a read-only, index-scoped login, proven read-only before every read; a service's stdout log file, with process restarts as incidents; request logs from a file (rate, paths, latency, statuses and payload sizes, read from a `bytes`-style field or `logs.size_field`) or the OpenObserve search API (token via env var name) | share a few OpenObserve links: prodproxy learns the pattern and generates its own links for you to approve and open |
 | **Metrics** | `/metrics` scrape, or Prometheus/Promxy PromQL | prodproxy lists the PromQL it needs; you approve, run and paste the results |
 | **Database** | a non-production read-only login, **proven** read-only (a write must fail); profiles the data shape with stats only, never row values | n/a |
 

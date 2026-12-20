@@ -17,6 +17,7 @@ Settings come from environment variables (defaults in brackets):
   LSMDB_PIDFILE                  the supervisor's pidfile, to send the server SIGTERM / SIGKILL
   LSMDB_DATA                     the server's data folder (for disk metrics)
   KEYS [20000]  RPS [100]  READ_SHARE [0.35]  CONCURRENCY [16]
+  BIG_SHARE [0]  share of frames whose campaign list is long (20-60 campaigns, about 1.5-4.5 KB instead of under 0.5 KB)
   production: REQUEST_LOG, EVENTS, METRICS_PORT [9464], RESTART_EVERY_S [300], KILL_EVERY_S [720], LOG_SAMPLE [20]
   replay: RESTARTS [rolling@0.45,kill@0.75] (fractions of DURATION_S)
 """
@@ -61,6 +62,7 @@ class Traffic:
         self.counts = {"requests": 0, "ok": 0, "stale_read": 0, "missing_read": 0, "conn_error": 0, "http_error": 0,
                        "writes": 0, "reads": 0}
         self.latencies: list[float] = []
+        self.big_share = float(ENV("BIG_SHARE", "0"))
         self.by_path: dict[str, list[float]] = {}
 
     def _virtual_now(self) -> datetime:
@@ -76,9 +78,12 @@ class Traffic:
             lag = self.rnd.randrange(0, 3 * 3600)  # versions arrive up to three hours out of order
         return iso(self._virtual_now() - timedelta(seconds=lag))
 
+    def is_big(self, key: str) -> bool:
+        return (int(key[-6:]) * 7919) % 1000 < self.big_share * 1000
+
     def _body(self, key: str, t: str) -> bytes:
         with self.lock:
-            n = self.rnd.randint(2, 6)
+            n = self.rnd.randint(20, 60) if self.is_big(key) else self.rnd.randint(2, 6)
             camps = [{"campaign": f"c{self.rnd.randrange(5000):05d}", "format": self.rnd.choice(["video", "static"]),
                       "impressions": self.rnd.randrange(50, 5000)} for _ in range(n)]
         return json.dumps({"id": key, "timestamp": t, "campaigns": camps}).encode()
@@ -104,8 +109,9 @@ class Traffic:
                 rec["status"], rec["degraded"] = 0, "conn_error"
         else:
             t = self._write_ts()
-            rec = {"path": "PUT /element", "key": key}
-            req = urllib.request.Request(f"http://{self.addr}/element/{key}/timestamp/{t}", data=self._body(key, t),
+            body = self._body(key, t)
+            rec = {"path": "PUT /element", "key": key, "bytes": len(body)}
+            req = urllib.request.Request(f"http://{self.addr}/element/{key}/timestamp/{t}", data=body,
                                          method="PUT", headers={"Content-Type": "application/json"})
             try:
                 with urllib.request.urlopen(req, timeout=10) as r:
@@ -254,7 +260,8 @@ def production() -> None:
     def on_rec(rec: dict) -> None:
         n[0] += 1
         if rec["degraded"] or rec["status"] not in (200, 404) or n[0] % sample == 0:
-            reqlog.write(json.dumps({k: rec[k] for k in ("ts", "path", "status", "total_ms", "degraded")} |
+            reqlog.write(json.dumps({k: rec[k] for k in ("ts", "path", "status", "total_ms", "degraded") if k in rec}
+                                    | {"id": rec["key"]} | ({"bytes": rec["bytes"]} if "bytes" in rec else {}) |
                                     ({"sampled_1_in": sample} if not rec["degraded"] else {})) + "\n")
         with lock:
             window.append((time.time(), rec["path"], rec["total_ms"]))
