@@ -1,0 +1,46 @@
+{
+ "before": {
+  "requests": 415,
+  "target_rps": 4.952,
+  "ok": 408,
+  "error_rate": 0.017,
+  "latency_ms": {
+   "p50": 2,
+   "p95": 3,
+   "max": 21
+  },
+  "errors": {
+   "Connection terminated unexpectedly": 7
+  },
+  "code": "1428170c06d7"
+ },
+ "after": {
+  "requests": 415,
+  "target_rps": 4.952,
+  "ok": 415,
+  "error_rate": 0.0,
+  "latency_ms": {
+   "p50": 2,
+   "p95": 3,
+   "max": 18
+  },
+  "code": "f612caca5bc7"
+ },
+ "record": {
+  "recorded": "fix:2026-12-20-dead-idle-clients-handed-out-after-a-network-idl",
+  "outcome": "fixed",
+  "claimed": "fixed",
+  "proof": [
+   "before: error rate 1.70%, p95 3 ms",
+   "after: error rate 0.00%, p95 3 ms"
+  ],
+  "issue": "I0001",
+  "issue_match": 0.0,
+  "where": "<work>/run2/knowledge/node-postgres-f886ed85",
+  "files": [
+   "packages/pg-pool/index.js"
+  ],
+  "lessons": 1,
+  "related": []
+ }
+}

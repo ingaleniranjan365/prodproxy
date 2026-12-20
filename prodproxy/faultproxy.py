@@ -5,12 +5,16 @@ it instead of the real dependency. It forwards traffic normally, except during t
   down: existing connections are closed and new ones are closed right after they connect (optionally after
         fail_after_ms), so gRPC/HTTP clients see the dependency as unavailable;
   slow: every chunk the client sends is delayed by latency_ms before it reaches the dependency.
+It can also stand in for the network itself: with idle_timeout_s, it forgets a connection that has carried nothing for
+that long, as a cloud load balancer or NAT gateway does, and answers the next packet on it with a reset (both sides).
 The schedule clock starts when production-shaped load starts (begin_all), not when the replica starts, so a slow build
 never makes the replica miss the incident. The schedule comes from the incident recorded in production traces
 (schedule: from_production) or is written out explicitly."""
 from __future__ import annotations
 
 import asyncio
+import socket
+import struct
 import threading
 import time
 from datetime import datetime, timezone
@@ -25,8 +29,10 @@ def _now() -> str:
 
 
 class FaultProxy:
-    def __init__(self, name: str, listen_host: str, listen_port: int, upstream: str):
+    def __init__(self, name: str, listen_host: str, listen_port: int, upstream: str, idle_timeout_s: float = 0):
         self.name, self.listen_host, self.listen_port = name, listen_host, listen_port
+        self.idle_timeout_s = float(idle_timeout_s or 0)
+        self.idle_resets = 0
         host, port = upstream.rsplit(":", 1)
         self.upstream = (host, int(port))
         self.phases: list[dict] = []
@@ -100,10 +106,28 @@ class FaultProxy:
             writer.transport.abort()
             return
         self._conns.update({writer, uw})
+        last = [time.monotonic()]
+
+        def reset() -> None:  # an idle-timed-out connection: the next packet gets a TCP reset, on both sides
+            for w in (writer, uw):
+                sock = w.get_extra_info("socket")
+                if sock is not None:
+                    try:
+                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                    except OSError:
+                        pass
+                w.transport.abort()
 
         async def pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter, delay: bool) -> None:
             try:
                 while data := await src.read(65536):
+                    if self.idle_timeout_s and time.monotonic() - last[0] > self.idle_timeout_s:
+                        self.idle_resets += 1
+                        self.events.append(f"{_now()} {self.name}: reset a connection idle for "
+                                           f"{time.monotonic() - last[0]:.0f}s (idle timeout {self.idle_timeout_s:g}s)")
+                        reset()
+                        return
+                    last[0] = time.monotonic()
                     ph = self.phase()
                     if delay and ph and ph["mode"] == "slow":
                         await asyncio.sleep(ph.get("latency_ms", 0) / 1000)
@@ -151,9 +175,10 @@ def ensure(answers: dict, store) -> list[FaultProxy]:
         fp = _proxies.get(port)
         if fp is None:
             upstream = resolve(f["upstream"])
-            fp = FaultProxy(f["dependency"], f.get("listen_host", "0.0.0.0"), port, upstream)
+            fp = FaultProxy(f["dependency"], f.get("listen_host", "0.0.0.0"), port, upstream, f.get("idle_timeout_s", 0))
             _proxies[port] = fp
-            store.run(0, "fault-proxy", f"{f['dependency']}: listening on {fp.listen_host}:{port}, forwarding to {upstream}")
+            store.run(0, "fault-proxy", f"{f['dependency']}: listening on {fp.listen_host}:{port}, forwarding to {upstream}"
+                      + (f"; connections idle over {fp.idle_timeout_s:g}s are reset" if fp.idle_timeout_s else ""))
         out.append(fp)
     return out
 

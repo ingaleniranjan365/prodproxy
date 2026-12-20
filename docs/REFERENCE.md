@@ -29,6 +29,10 @@ a new project it drafts this file itself from the repository (`discover_project`
   command. prodproxy retries with fixes, and port placeholders survive container restarts.
 - **Load:** production-shaped traffic from a corpus, or a script for any protocol, such as the gRPC order generator in
   the demo. Steady, ramp or spike profiles come from `prodproxy load`.
+- **Faults** (`replica.faults`): a TCP proxy in front of a dependency. It replays an outage recorded in production
+  (`schedule: from_production`) or an explicit one (`[{at_s, for_s, mode: down|slow}]`), on the load's clock. With
+  `idle_timeout_s` it also stands in for the network: a connection that carried nothing for that long gets a reset on
+  its next packet, as with a cloud load balancer or NAT gateway ([example](../examples/pgidle/README.md)).
 - **Tracing with no code changes:** for Python and the JVM, the replica runs under the OpenTelemetry agent. Services
   that already use an OpenTelemetry SDK (Go, .NET, Rust) are pointed at prodproxy's store.
 - **Trace store and UI** (`prodproxy traces`, then http://127.0.0.1:4318): OTLP/HTTP into SQLite; search by service,

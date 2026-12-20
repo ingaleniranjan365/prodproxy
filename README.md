@@ -38,6 +38,13 @@ That second kind of bug is what prodproxy is for: the trigger is in production's
 the code. It's early: five runs, and in one of them prodproxy claimed more than the judge confirmed. Every run, with
 its caveats, is in [the experiments](docs/EXPERIMENTS.md); more cases are queued ([status](suite/STATUS.md)).
 
+**On a well-known open bug:** prodproxy reproduced node-postgres
+[#2112](https://github.com/brianc/node-postgres/issues/2112), "Connection terminated unexpectedly" after idle (open
+since 2020, 69 comments). It did that by replaying production's traffic gaps through a network that forgets idle
+connections, as cloud load balancers do. Then it proved a fix in `pg-pool`: 2.3% and 1.7% failed requests before the
+fix, 0 after, in two runs. Production was simulated on one machine, and the fix hasn't been reviewed upstream yet
+([the example](examples/pgidle/README.md)).
+
 ## When to use it
 
 prodproxy's loop takes longer and uses more tokens than a normal fix. So at the start of a task your agent asks

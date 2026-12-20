@@ -1,0 +1,21 @@
+2026-12-20T10:58:43.770Z INFO accounts API on 8071
+2026-12-20T10:58:58.280Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T10:58:58.327Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T10:59:11.373Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T10:59:24.381Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T10:59:37.424Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T10:59:37.444Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T10:59:50.463Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T10:59:50.615Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T11:00:03.470Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T11:00:03.677Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T11:00:16.483Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T11:00:16.500Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T11:00:29.486Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T11:00:29.569Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T11:00:42.502Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T11:00:42.523Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T11:00:55.519Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T11:00:55.544Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T11:01:08.542Z ERROR GET /accounts failed: Connection terminated unexpectedly
+2026-12-20T11:01:08.633Z ERROR GET /accounts failed: Connection terminated unexpectedly

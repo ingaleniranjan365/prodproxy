@@ -1,0 +1,13 @@
+{
+  "name": "accounts-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reads account balances from PostgreSQL through a node-postgres pool.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "pg": "8.16.3"
+  }
+}
