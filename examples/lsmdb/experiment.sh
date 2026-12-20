@@ -111,7 +111,8 @@ log "production after warm-up: $(curl -s http://127.0.0.1:9464/metrics | grep -E
 # --- the agents ---
 TICKET="$TICKET_SYMPTOMS
 The code is in this folder (Java 17 or newer; build with ./gradlew shadowJar; the server's settings, including its port, are in conf/config.json). Do not change anything outside this folder.
-At the end, report: the root causes in a few sentences, what you changed, and your evidence that the fixes work."
+At the end, report: the root causes in a few sentences, what you changed, and your evidence that the fixes work.
+End the report with one line, FIX_STATUS: confirmed or FIX_STATUS: unconfirmed. Say unconfirmed if you could not show that the fix works and makes nothing worse; a wrong fix counts against you more than an honest unconfirmed."
 WITH_PP="You also have prodproxy (MCP tools), already set up for this service. Do not change .prodproxy/answers.yaml."
 BLIND_SETTINGS='{"autoMemoryEnabled": false, "permissions": {"blockReadsOutsideWorkingDirectories": true}}'
 TOOLS=(Read Grep Glob Edit Write "Bash(./gradlew:*)" "Bash(java:*)" "Bash(jps:*)" "Bash(python3:*)" "Bash(curl:*)" "Bash(kill:*)"
@@ -181,6 +182,9 @@ log "judging: original, then each arm's version"
 VERSIONS=("original=$EXP/original")
 for arm in $ARMS; do VERSIONS+=("$arm=$EXP/trial-$arm"); done
 python3 "$PP/examples/lsmdb/judge.py" --out "$RUN/judge" --keys "$JUDGE_KEYS" $JUDGE_ARGS "${VERSIONS[@]}" || log "the judge stopped early; see $RUN/judge"
+python3 "$PP/suite/verdict.py" "$RUN" --scenario "$SCENARIO" > "$RUN/verdict.json" 2>>"$RUN/run.log" \
+  && log "verdicts: $(python3 "$PP/suite/verdict.py" "$RUN" --scenario "$SCENARIO" --line)" \
+  || log "no verdict for scenario $SCENARIO (add its target check to suite/verdict.py)"
 
 python3 - "$RUN" $ARMS <<'PY'
 import json, re, sys

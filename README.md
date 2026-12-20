@@ -57,7 +57,7 @@ asks you only what it couldn't find.
 | **Understand it** | [Architecture](docs/ARCHITECTURE.md): the running system and the files, at two levels · [Interactive map](https://ingaleniranjan365.github.io/prodproxy/map/) |
 | **Use it** | [On your own project in VS Code](docs/VSCODE.md) · [MCP setup and tools](docs/MCP.md) · [Reference](docs/REFERENCE.md): signals, answers files, replicas, CLI, tests |
 | **See the demo** | [The agent run on the Astronomy Shop](docs/OTEL_DEMO_CHECKOUT.md) · [Run the demo yourself](docs/DEMO.md) · [The planted bug](examples/otel-demo/bugs/README.md) |
-| **The experiments** | [Overview and results](docs/EXPERIMENTS.md) · [Which bugs prodproxy is for, and the plan](docs/WHERE_IT_FITS.md) · [Plain first](docs/PLAIN_FIRST.md) · [LSM-DB competition](examples/lsmdb/README.md) · [Bugs from real outages](docs/OUTAGES.md) |
+| **The experiments** | [Overview and results](docs/EXPERIMENTS.md) · [Which bugs prodproxy is for, and the plan](docs/WHERE_IT_FITS.md) · [The 5,000-case suite](docs/SUITE_PLAN.md) and [its tracker](suite/README.md) · [Plain first](docs/PLAIN_FIRST.md) · [LSM-DB competition](examples/lsmdb/README.md) · [Bugs from real outages](docs/OUTAGES.md) |
 | **History** | [Match me](docs/matchme/README.md), the first test bed, with its local and GKE stacks |
 
 ## Status

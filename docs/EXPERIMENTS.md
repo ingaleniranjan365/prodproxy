@@ -53,9 +53,10 @@ setups follow these rules:
 
 ## Next
 
+The scaled-up version, 5,000 cases scored the way the Konwinski Prize scores patches, is planned in [SUITE_PLAN.md](SUITE_PLAN.md) and tracked in [`suite/`](../suite/README.md).
+
 The full plan, with the evidence on which kinds of bugs are common and which suit prodproxy, is in
 [WHERE_IT_FITS.md](WHERE_IT_FITS.md). In short:
-
 
 1. **Bugs whose cause isn't visible in the code.** For example: data only production has, a limit set in deployment
    config, or load that only real traffic produces. LSM-DB's bugs could all be found by reading the code.
