@@ -44,13 +44,13 @@ replica:
   health: tcp
   health_timeout_s: 120
 
-# Production-shaped load against the replica, with a rolling deploy (SIGTERM) and an OOM kill (SIGKILL) during the
-# run, then a read of every acknowledged key. The summary counts stale and missing reads.
+# Production-shaped load against the replica, with the restarts production sees (a rolling deploy, SIGTERM, and an
+# OOM kill, SIGKILL, in the restart scenario; none in others), then a read of every acknowledged key. The summary counts stale and missing reads.
 load:
   script: "python3 PP/examples/lsmdb/workload.py replay"
   env:
     LSMDB_PIDFILE: TRIAL/.prodproxy/replica.pid
-    RESTARTS: "rolling@0.45,kill@0.75"
-    KEYS: "20000"
+    RESTARTS: "REPLAY_RESTARTS"
+    KEYS: "REPLAY_KEYS"
   scale: 1.0
   concurrency: 16

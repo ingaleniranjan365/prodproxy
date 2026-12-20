@@ -88,6 +88,11 @@ are the rules every run follows (`examples/otel-demo/experiment/run.sh` enforces
    ([results](../examples/lsmdb/results/20261219-run1/README.md)). Both arms fixed the data loss. Plain's version
    was 39% slower, though its report claimed it was faster. prodproxy's version kept the original's speed, at 30%
    more cost.
-5. **Run 3, plain first** ([PLAIN_FIRST.md](PLAIN_FIRST.md)): plain runs on every candidate first; prodproxy runs only
+5. **LSM-DB, next:** a repeat of `restart-loss` to see whether run 1 holds, and a new scenario, `merge-stale`
+   (stale reads with no restarts, from the merge), with `examples/lsmdb/batch.sh`. After LSM-DB, the same
+   competition on other projects. A good project has a real service with its own build and an HTTP or gRPC
+   interface, a failure that shows only under production-shaped traffic, faults or data, and a judge that
+   measures it without the agents seeing it.
+6. **Run 3, plain first** ([PLAIN_FIRST.md](PLAIN_FIRST.md)): plain runs on every candidate first; prodproxy runs only
    on the bugs where plain fixes fail the grader, and its ticket includes the failed fix and its grade. The first candidate from a
    real project is LSM-DB's restart loss.

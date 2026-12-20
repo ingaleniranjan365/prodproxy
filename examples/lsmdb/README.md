@@ -60,6 +60,26 @@ tail -f .prodproxy/lsmdb-experiments/latest/run.log
 
 Published runs: [results/20261219-run1](results/20261219-run1/README.md).
 
+### Scenarios and batches
+
+A scenario ([scenarios/](scenarios/)) sets the ticket, production's traffic and restarts, the replay, and any extra
+judging:
+
+| Scenario | Production | Ticket says | Extra judging |
+|---|---|---|---|
+| `restart-loss` (run 1) | 100 rps over 20,000 keys; a rolling restart every 5 min, a kill -9 every 12 min | reads come back stale or empty, and the disk keeps growing | none |
+| `merge-stale` | 300 rps over 200,000 keys, half of them reads; no restarts at all | the bidder sometimes reads an older campaign list than the last one written; no deploys or restarts | 8 minutes of steady traffic with the scheduled merges, counting stale reads live and at the end |
+
+In `merge-stale` the stale reads come from the merge, which picks versions by position, not by timestamp. Nothing
+restarts, so a fix aimed at recovery or the write-ahead log doesn't help. Checked here: the original returned 844
+stale reads live and 3,536 stale keys at the end of an 8-minute sustained run (9 merges).
+
+```bash
+bash examples/lsmdb/batch.sh                                   # restart-loss again, then merge-stale (about 4 hours)
+SCENARIO=merge-stale bash examples/lsmdb/experiment.sh         # one run
+tail -f .prodproxy/lsmdb-experiments/batch.log
+```
+
 Results go in `.prodproxy/lsmdb-experiments/<run>/RESULTS.md`, with each arm's report, diff and session, and
 prodproxy's CONTEXT.md. A dry run with a stand-in agent checked the whole pipeline. The real numbers come from a run
 on a Mac with Claude Code.

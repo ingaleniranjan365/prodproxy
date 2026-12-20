@@ -7,18 +7,26 @@
 #   bash examples/lsmdb/experiment.sh           # from the prodproxy checkout; starts in the background
 #   tail -f .prodproxy/lsmdb-experiments/latest/run.log
 #
-# Settings (environment): LSMDB_SRC (~/code/lsmdb), EXP (~/lsmdb-exp), MODEL (claude-opus-5-5),
-# WARMUP_S (900: production runs this long before the agents start), AGENT_LIMIT_S (4500), ARMS ("plain prodproxy").
+# Settings (environment): SCENARIO (restart-loss; see examples/lsmdb/scenarios/), LSMDB_SRC (~/code/lsmdb),
+# EXP (~/lsmdb-exp), MODEL (claude-opus-5-5), WARMUP_S (the scenario's, else 900: production runs this long before
+# the agents start),
+# AGENT_LIMIT_S (4500), ARMS ("plain prodproxy").
 set -euo pipefail
 
 PP="$(cd "$(dirname "$0")/../.." && pwd)"
 SRC="${LSMDB_SRC:-$HOME/code/lsmdb}"
 EXP="${EXP:-$HOME/lsmdb-exp}"
 MODEL="${MODEL:-claude-opus-5-5}"
-WARMUP_S="${WARMUP_S:-900}"
+WARMUP_S_SET="${WARMUP_S:-}"
 AGENT_LIMIT_S="${AGENT_LIMIT_S:-4500}"
 ARMS="${ARMS:-plain prodproxy}"
 JUDGE_KEYS="${JUDGE_KEYS:-15000}"
+SCENARIO="${SCENARIO:-restart-loss}"
+[ -f "$PP/examples/lsmdb/scenarios/$SCENARIO.env" ] || { echo "no scenario $SCENARIO in examples/lsmdb/scenarios"; exit 1; }
+# shellcheck disable=SC1090
+source "$PP/examples/lsmdb/scenarios/$SCENARIO.env"
+JUDGE_ARGS="${JUDGE_ARGS_OVERRIDE:-$JUDGE_ARGS}"
+WARMUP_S="${WARMUP_S_SET:-${SCENARIO_WARMUP_S:-900}}"
 [ -n "${JAVA_HOME:-}" ] || JAVA_HOME="$(/usr/libexec/java_home 2>/dev/null || true)"
 export JAVA_HOME
 
@@ -26,7 +34,7 @@ if [ "${1:-}" != "--foreground" ]; then
   if pgrep -f "examples/lsmdb/experiment.sh --foreground" >/dev/null; then
     echo "an LSM-DB experiment is already running: pkill -f examples/lsmdb/ to stop it"; exit 1
   fi
-  RUN="$PP/.prodproxy/lsmdb-experiments/$(date +%Y%m%d-%H%M)"
+  RUN="$PP/.prodproxy/lsmdb-experiments/$(date +%Y%m%d-%H%M)-$SCENARIO"
   mkdir -p "$RUN"
   ln -sfn "$RUN" "$PP/.prodproxy/lsmdb-experiments/latest"
   RUN="$RUN" nohup caffeinate -i -s bash "$0" --foreground > "$RUN/run.log" 2>&1 &
@@ -38,7 +46,7 @@ if [ "${1:-}" != "--foreground" ]; then
   exit 0
 fi
 
-RUN="${RUN:-$PP/.prodproxy/lsmdb-experiments/$(date +%Y%m%d-%H%M)}"
+RUN="${RUN:-$PP/.prodproxy/lsmdb-experiments/$(date +%Y%m%d-%H%M)-$SCENARIO}"
 mkdir -p "$RUN"
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 fail() { log "STOPPED: $*"; exit 1; }
@@ -89,19 +97,19 @@ log "copies ready in $EXP (original, prod on :8090, trial-plain on :8081, trial-
 PROD_PIDS+=($!)
 sleep 5
 LSMDB_ADDR=127.0.0.1:8090 LSMDB_PIDFILE="$SIG/server.pid" LSMDB_DATA="$EXP/prod-home/data" REQUEST_LOG="$SIG/requests.jsonl" \
-  EVENTS="$SIG/deploys.jsonl" RPS="${PROD_RPS:-100}" RESTART_EVERY_S="${RESTART_EVERY_S:-300}" KILL_EVERY_S="${KILL_EVERY_S:-720}" \
+  EVENTS="$SIG/deploys.jsonl" RPS="$PROD_RPS" KEYS="$PROD_KEYS" READ_SHARE="$PROD_READ_SHARE" RESTART_EVERY_S="$RESTART_EVERY_S" KILL_EVERY_S="$KILL_EVERY_S" CONCURRENCY=32 \
   python3 "$PP/examples/lsmdb/workload.py" production > "$SIG/workload.out" 2>&1 &
 PROD_PIDS+=($!)
 sleep 10
 curl -sf --max-time 5 http://127.0.0.1:9464/metrics | grep -q lsmdb_client_requests_total || { tail "$SIG/workload.out"; fail "production metrics not answering"; }
 [ "$(wc -l < "$SIG/requests.jsonl")" -gt 100 ] || { tail "$SIG/workload.out" "$SIG/server.log"; fail "production is not serving requests"; }
 log "production up: $(curl -s http://127.0.0.1:9464/metrics | grep -E 'requests_total|missing_reads|stale_reads' | tr '\n' ' ')"
-log "warming up production for ${WARMUP_S}s (rolling restart every ${RESTART_EVERY_S:-300}s, kill -9 every ${KILL_EVERY_S:-720}s)"
+log "scenario $SCENARIO: warming up production for ${WARMUP_S}s at ${PROD_RPS} rps (rolling restart every ${RESTART_EVERY_S}s, kill -9 every ${KILL_EVERY_S}s)"
 sleep "$WARMUP_S"
 log "production after warm-up: $(curl -s http://127.0.0.1:9464/metrics | grep -E 'requests_total|missing_reads|stale_reads|restarts' | tr '\n' ' ')"
 
 # --- the agents ---
-TICKET="Some reads from LSM-DB in production come back stale or empty, and its disk keeps growing. Find out what's going on and fix it, without making it slower.
+TICKET="$TICKET_SYMPTOMS
 The code is in this folder (Java 17 or newer; build with ./gradlew shadowJar; the server's settings, including its port, are in conf/config.json). Do not change anything outside this folder.
 At the end, report: the root causes in a few sentences, what you changed, and your evidence that the fixes work."
 WITH_PP="You also have prodproxy (MCP tools), already set up for this service. Do not change .prodproxy/answers.yaml."
@@ -115,7 +123,7 @@ agent() {  # $1 = arm
   mkdir -p "$OUT" "$T/.home"
   if [ "$arm" = prodproxy ]; then
     mkdir -p "$T/.prodproxy"
-    sed -e "s#SIGNALS#$SIG#g; s#TRIAL#$T#g; s#PP/#$PP/#g; s#PORT#8082#" "$PP/examples/lsmdb/lsmdb.answers.yaml" > "$T/.prodproxy/answers.yaml"
+    sed -e "s#SIGNALS#$SIG#g; s#TRIAL#$T#g; s#PP/#$PP/#g; s#PORT#8082#; s#REPLAY_RESTARTS#$REPLAY_RESTARTS#; s#REPLAY_KEYS#$REPLAY_KEYS#" "$PP/examples/lsmdb/lsmdb.answers.yaml" > "$T/.prodproxy/answers.yaml"
     printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_ANSWERS": "%s", "PRODPROXY_OUT": "%s", "PRODPROXY_PLAIN_FIRST": "off", "JAVA_HOME": "%s", "GRADLE_USER_HOME": "%s"}}}}\n' \
       "$PP" "$T/.prodproxy/answers.yaml" "$T/.prodproxy/mcp" "$JAVA_HOME" "$HOME/.gradle" > "$OUT/mcp.json"
     prompt="$prompt
@@ -170,13 +178,13 @@ sleep 3
 log "judging: original, then each arm's version"
 VERSIONS=("original=$EXP/original")
 for arm in $ARMS; do VERSIONS+=("$arm=$EXP/trial-$arm"); done
-python3 "$PP/examples/lsmdb/judge.py" --out "$RUN/judge" --keys "$JUDGE_KEYS" "${VERSIONS[@]}" || log "the judge stopped early; see $RUN/judge"
+python3 "$PP/examples/lsmdb/judge.py" --out "$RUN/judge" --keys "$JUDGE_KEYS" $JUDGE_ARGS "${VERSIONS[@]}" || log "the judge stopped early; see $RUN/judge"
 
 python3 - "$RUN" $ARMS <<'PY'
 import json, sys
 from pathlib import Path
 run, arms = Path(sys.argv[1]), sys.argv[2:]
-lines = ["# LSM-DB: plain Claude Code vs Claude Code with prodproxy", "", "Ticket (both arms):", "",
+lines = [f"# LSM-DB: plain Claude Code vs Claude Code with prodproxy ({run.name})", "", "Ticket (both arms):", "",
          *["> " + l for l in (run / arms[0] / "ticket.txt").read_text().splitlines()], ""]
 lines += ["| Arm | Minutes | Cost (USD) | Source lines (src/) | All diff lines (incl. build output, scratch) |", "|---|---|---|---|---|"]
 for a in arms:

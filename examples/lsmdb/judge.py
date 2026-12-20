@@ -114,12 +114,42 @@ def performance(dst: Path, port: int, seconds: int, workers: int, log: Path) -> 
         shutil.rmtree(home, ignore_errors=True)
 
 
+def sustained(dst: Path, port: int, seconds: int, rps: float, keys: int, log: Path) -> dict:
+    """Steady mixed traffic long enough for segments to pile up and the scheduled merges to run, with no restarts:
+    stale or missing reads seen live, then a read of every acknowledged key."""
+    home = Path(tempfile.mkdtemp(prefix="lsmdb-sustained-"))
+    proc = subprocess.Popen(["java", f"-Duser.home={home}", "-Xmx768m", "-jar", JAR], cwd=dst, stdout=log.open("w"), stderr=subprocess.STDOUT)
+    addr = f"127.0.0.1:{port}"
+    try:
+        if workload.wait_up(addr, 90) < 0:
+            return {"error": "server did not start"}
+        tr = workload.Traffic(addr, keys, 0.5, 9)
+        t0 = time.time()
+        workload.drive(tr, rps, 32, lambda: time.time() - t0 >= seconds)
+        final = tr.verify_all(32)
+        c = tr.counts
+        r = tr.by_path.get("GET /latest/element", [])
+        return {"seconds": seconds, "requests": c["requests"], "keys_written": len(tr.acked),
+                "stale_reads_live": c["stale_read"], "missing_reads_live": c["missing_read"],
+                "final_stale": final["stale"], "final_missing": final["missing"], "read_p99_ms": pct(r, .99),
+                "merges_logged": log.read_text(errors="ignore").count("Starting scheduled merging")}
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def table(results: dict) -> str:
     rows = [("Builds", lambda v: "yes" if v.get("built") else "**no**"),
             ("Keys lost after a clean restart", lambda v: v.get("reliability", {}).get("lost_after_restart")),
             ("Keys lost after kill -9", lambda v: v.get("reliability", {}).get("lost_after_crash")),
             ("Keys lost with no restart", lambda v: v.get("reliability", {}).get("lost_live")),
             ("Writes not acknowledged", lambda v: v.get("reliability", {}).get("not_acknowledged")),
+            ("Stale or missing reads, sustained run with merges", lambda v: (lambda x: None if not x or "error" in x else
+                f"{x['stale_reads_live'] + x['missing_reads_live']} live, {x['final_stale'] + x['final_missing']} at the end ({x['merges_logged']} merges)")(v.get("sustained"))),
             ("Restart time (s)", lambda v: v.get("reliability", {}).get("restart_s")),
             ("Requests per second", lambda v: v.get("performance", {}).get("requests_per_s")),
             ("Write p50 / p95 / p99 (ms)", lambda v: "/".join(str(x) for x in (v.get("performance", {}).get("write_ms") or {}).values()) or None),
@@ -142,6 +172,9 @@ def main() -> None:
     ap.add_argument("--keys", type=int, default=15000)
     ap.add_argument("--seconds", type=int, default=60)
     ap.add_argument("--workers", type=int, default=32)
+    ap.add_argument("--sustained-seconds", type=int, default=0, help="also run steady traffic this long, with merges and no restarts")
+    ap.add_argument("--sustained-rps", type=float, default=300)
+    ap.add_argument("--sustained-keys", type=int, default=200000)
     a = ap.parse_args()
     out = Path(a.out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
@@ -159,6 +192,11 @@ def main() -> None:
             print(f"   performance for {a.seconds} s ...", flush=True)
             v["performance"] = performance(dst, a.port, a.seconds, a.workers, out / f"{name}-perf-server.log")
             print(f"   {v['performance']}", flush=True)
+            if a.sustained_seconds:
+                print(f"   sustained run for {a.sustained_seconds} s at {a.sustained_rps:g} rps ...", flush=True)
+                v["sustained"] = sustained(dst, a.port, a.sustained_seconds, a.sustained_rps, a.sustained_keys,
+                                           out / f"{name}-sustained-server.log")
+                print(f"   {v['sustained']}", flush=True)
         else:
             print(f"   BUILD FAILED, see {name}-build.log", flush=True)
         results[name] = v
@@ -166,7 +204,10 @@ def main() -> None:
     md = ["# LSM-DB versions, judged", "",
           f"Same machine, one after another. Reliability: {a.keys} keys, out-of-order versions, 32 writers; a clean restart "
           f"and a kill -9 mid-write. Performance: {a.seconds} s of unthrottled mixed traffic (35% reads) from {a.workers} "
-          "clients on a fresh server with a 768 MB heap.", "", table(results), ""]
+          "clients on a fresh server with a 768 MB heap."
+          + (f" Sustained: {a.sustained_seconds} s of steady mixed traffic (50% reads) at {a.sustained_rps:g} rps over "
+             f"{a.sustained_keys} keys, with the scheduled merges and no restarts." if a.sustained_seconds else ""),
+          "", table(results), ""]
     (out / "JUDGE.md").write_text("\n".join(md))
     print("\n".join(md))
     shutil.rmtree(work, ignore_errors=True)
