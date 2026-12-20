@@ -6,7 +6,7 @@ The plan is [docs/SUITE_PLAN.md](../docs/SUITE_PLAN.md). These files track it.
 |---|---|---|
 | [`targets.csv`](targets.csv) | kind of bug | how many cases each kind should get (5,000 in all), how many exist, where they come from, and whether prodproxy is expected to fit |
 | [`cases.csv`](cases.csv) | case | project, kind, source, whether the trigger is outside the code, the ticket, the target check, and status (`planned`, `built`, `validated`, `retired`) |
-| [`runs.csv`](runs.csv) | arm of a run | time, cost, blindness audit, fail-to-pass result, pass-to-pass failures, the agent's claim, and the verdict |
+| [`runs.csv`](runs.csv) | arm of a run | time, cost, blindness audit, whether the bug was reproduced before the fix, fail-to-pass result, pass-to-pass failures, the agent's claim, and the verdict |
 | [`verdict.py`](verdict.py) | — | turns a judged run into verdicts, and scores each arm over `runs.csv` |
 
 ## Verdicts

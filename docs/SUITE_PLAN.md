@@ -74,7 +74,7 @@ collected its test issues only after the submission deadline, so no model could 
 | Skipping was allowed and cheap | Agents may end with `FIX_STATUS: unconfirmed`. Both arms get the same instruction | LSM-DB ticket |
 | A patch is judged by hidden tests: fail-to-pass (the issue's tests) and pass-to-pass (tests that already passed) | Every case's judge reports a target check (fail-to-pass) and the checks the original already passed (pass-to-pass: no data lost, still builds, speed within 15%). A fail-to-pass miss is `not_fixed`; a pass-to-pass miss is `regressed` | `verdict.py`; run 1's plain arm comes out `regressed` |
 | Test issues collected after a cutoff, so there is no contamination | The control cases come from GitHub issues fixed after Opus 5.5's knowledge cutoff (June 2026), each with a test added by its fix | planned |
-| The 2nd-place team called reproduction tests the most important part, and tracked how often their tests reproduced the issue | prodproxy's replay is a reproduction at production's shape. A prodproxy run should show the replay failing on the original before it claims a fix. Track `reproduced` per run | harness change, next |
+| The 2nd-place team called reproduction tests the most important part, and tracked how often their tests reproduced the issue | prodproxy already works this way: its playbook replays production-shaped traffic on the unfixed code first (the "before" replay), then fixes and replays "after". In LSM-DB runs 1–3 the "before" replay showed the bug every time (error rate 8.2% → 3.5%, 6.5% → 1.5%, 0.2% → 0). What's new is recording it: `runs.csv` gets a `reproduced` column, so a fix claimed without a failing "before" replay stands out | tracked |
 | The 3rd-place team guessed each issue's difficulty first and skipped the hard ones | The plain-first choice is the same decision: is this bug worth prodproxy? The suite's results, per kind of bug, can turn that choice into a recommendation | after stage 1 |
 | Teams tracked each stage: correct file found, test reproduced, patch applied | `runs.csv` gets diagnostic columns: signals read, replay reproduced the problem, fix in the reference fix's files | stage 0 |
 | One solution's 10 reruns scored 0.028 – 0.070 | Single runs are noisy. One run per arm per case is fine for totals per kind; a single case's comparison is not a result | — |
@@ -100,5 +100,4 @@ collected its test issues only after the submission deadline, so no model could 
 - Running on the Mac: LSM-DB `big-values`, twice. These runs started before the `FIX_STATUS` line existed, so both arms
   count as claiming a fix.
 - Next to build: the recorded-signals runner, so that warm-up isn't repeated for every run; the `case.yaml` format for
-  the cases that already exist (stage 0); and the reproduction check in prodproxy (the replay must fail on the original
-  before a fix is claimed).
+  the cases that already exist (stage 0);.

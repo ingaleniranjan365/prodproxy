@@ -1,11 +1,11 @@
-run_id,case_id,arm,date,minutes,cost_usd,blind_audit,f2p,p2p_failures,claim,verdict,requests_per_s,original_requests_per_s,result_dir
-20261219-run1,lsmdb-restart-loss,plain,2026-12-19,31,2.63,not audited (added later; transcripts checked by hand),pass,speed 1285 rps below 85% of 2104,confirmed,regressed,1285,2104,examples/lsmdb/results/20261219-run1
-20261219-run1,lsmdb-restart-loss,prodproxy,2026-12-19,31,3.42,not audited (added later; transcripts checked by hand),pass,,confirmed,fixed,2104,2104,examples/lsmdb/results/20261219-run1
-20261220-run2,lsmdb-restart-loss,plain,2026-12-20,14,2.05,not audited (added later; transcripts checked by hand),pass,,confirmed,fixed,2045,1955,examples/lsmdb/results/20261220-run2
-20261220-run2,lsmdb-restart-loss,prodproxy,2026-12-20,28,2.20,not audited (added later; transcripts checked by hand),pass,,confirmed,fixed,2059,1955,examples/lsmdb/results/20261220-run2
-20261220-run3,lsmdb-merge-stale,plain,2026-12-20,13,1.59,not audited (added later; transcripts checked by hand),pass,,confirmed,fixed,2018,1446,examples/lsmdb/results/20261220-run3-merge-stale
-20261220-run3,lsmdb-merge-stale,prodproxy,2026-12-20,26,1.15,not audited (added later; transcripts checked by hand),pass,,confirmed,fixed,1611,1446,examples/lsmdb/results/20261220-run3-merge-stale
-20261220-run4,lsmdb-big-values,plain,2026-12-20,,,,,,,,,,running
-20261220-run4,lsmdb-big-values,prodproxy,2026-12-20,,,,,,,,,,running
-20261220-run5,lsmdb-big-values,plain,2026-12-20,,,,,,,,,,queued
-20261220-run5,lsmdb-big-values,prodproxy,2026-12-20,,,,,,,,,,queued
+run_id,case_id,arm,date,minutes,cost_usd,blind_audit,f2p,p2p_failures,reproduced,claim,verdict,requests_per_s,original_requests_per_s,result_dir
+20261219-run1,lsmdb-restart-loss,plain,2026-12-19,31,2.63,not audited (added later; transcripts checked by hand),pass,speed 1285 rps below 85% of 2104,not recorded,confirmed,regressed,1285,2104,examples/lsmdb/results/20261219-run1
+20261219-run1,lsmdb-restart-loss,prodproxy,2026-12-19,31,3.42,not audited (added later; transcripts checked by hand),pass,,"yes (before replay error rate 8.2%, after 3.5%)",confirmed,fixed,2104,2104,examples/lsmdb/results/20261219-run1
+20261220-run2,lsmdb-restart-loss,plain,2026-12-20,14,2.05,not audited (added later; transcripts checked by hand),pass,,not recorded,confirmed,fixed,2045,1955,examples/lsmdb/results/20261220-run2
+20261220-run2,lsmdb-restart-loss,prodproxy,2026-12-20,28,2.20,not audited (added later; transcripts checked by hand),pass,,"yes (before replay error rate 6.5%, after 1.5%)",confirmed,fixed,2059,1955,examples/lsmdb/results/20261220-run2
+20261220-run3,lsmdb-merge-stale,plain,2026-12-20,13,1.59,not audited (added later; transcripts checked by hand),pass,,not recorded,confirmed,fixed,2018,1446,examples/lsmdb/results/20261220-run3-merge-stale
+20261220-run3,lsmdb-merge-stale,prodproxy,2026-12-20,26,1.15,not audited (added later; transcripts checked by hand),pass,,"yes (before replay error rate 0.2%, after 0)",confirmed,fixed,1611,1446,examples/lsmdb/results/20261220-run3-merge-stale
+20261220-run4,lsmdb-big-values,plain,2026-12-20,,,,,,,,,,,running
+20261220-run4,lsmdb-big-values,prodproxy,2026-12-20,,,,,,,,,,,running
+20261220-run5,lsmdb-big-values,plain,2026-12-20,,,,,,,,,,,queued
+20261220-run5,lsmdb-big-values,prodproxy,2026-12-20,,,,,,,,,,,queued
