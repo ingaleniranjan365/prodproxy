@@ -8,7 +8,7 @@ cards into place, so you can see which file belongs to which part.
 
 | Idea | What it means here | Where |
 |---|---|---|
-| **Agent harness over MCP** | Works with Claude Code, VS Code, Cursor or any MCP client: 11 tools and a playbook prompt for the loop. The agent decides what to call next. | [`mcp_server.py`](../prodproxy/mcp_server.py) |
+| **Agent harness over MCP** | Works with Claude Code, VS Code, Cursor or any MCP client: 14 tools and a playbook prompt for the loop. The agent decides what to call next. | [`mcp_server.py`](../prodproxy/mcp_server.py) |
 | **Closed-loop verification** | "Fixed" means the same incident, replayed under the same load, now measures healthy. | `compare_with_production` |
 | **Time-shifted incident replay** | An outage found in production traces is replayed through a fault proxy in front of the replica, on the load's clock, even if it happened last week. | [`faultproxy.py`](../prodproxy/faultproxy.py), [`jaeger.py`](../prodproxy/sources/jaeger.py) |
 | **Production twin** | The service is built from the code being changed and runs next to its real non-production neighbours, with production-shaped HTTP or gRPC traffic. | [`replica.py`](../prodproxy/replica.py) |
@@ -17,6 +17,7 @@ cards into place, so you can see which file belongs to which part.
 | **Logs as evidence, not dumps** | Logs come back as templates with counts, with ids masked and errors first, plus the lines that spiked around an incident or a restart. | [`opensearch.py`](../prodproxy/sources/opensearch.py), [`textlogs.py`](../prodproxy/sources/textlogs.py), [`logtemplates.py`](../prodproxy/logtemplates.py) |
 | **Guardrails and consent** | Every production read is approved and logged. Logins are proven read-only before use, secrets are never stored, and the agent gets a tool allowlist. | [`approve.py`](../prodproxy/approve.py), [`db.py`](../prodproxy/sources/db.py) |
 | **The developer chooses** | The heavy loop starts only after the developer chooses it over a normal fix. See [PLAIN_FIRST.md](PLAIN_FIRST.md). | `start_task(go_ahead=…)` |
+| **Project memory** | Each fix is recorded on the developer's machine (cause, reproduction, failed attempts, lessons) and linked into a graph of files, log lines and kinds of bug; the next task starts from it. See [KNOWLEDGE.md](KNOWLEDGE.md). | [`knowledge.py`](../prodproxy/knowledge.py) |
 | **Stateful tools** | One replica stays alive across tool calls, so the agent can edit, rebuild and replay without starting over. | [`mcp_server.py`](../prodproxy/mcp_server.py) |
 
 ## Level 1: the running system

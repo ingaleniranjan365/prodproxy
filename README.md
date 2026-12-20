@@ -17,6 +17,8 @@ and incidents. prodproxy is **not another agent**. It's a **harness** around the
 2. It builds a **replica** of the service on your laptop, from the code being changed.
 3. It replays production-shaped traffic and **recorded incidents** against the replica.
 4. The agent gets the evidence, fixes the code, and replays again: **reproduce → diagnose → fix → prove**.
+5. It **remembers** each fix (cause, how it was reproduced, what didn't work) on your machine, so the next task on
+   the project starts from what earlier ones learned ([project memory](docs/KNOWLEDGE.md)).
 
 ![The agent loop: the coding agent reads evidence and fixes code; prodproxy reads production, starts a replica, replays the incident and measures](docs/img/agent-loop.svg)
 
@@ -55,7 +57,7 @@ asks you only what it couldn't find.
 | | |
 |---|---|
 | **Understand it** | [Architecture](docs/ARCHITECTURE.md): the running system and the files, at two levels · [Interactive map](https://ingaleniranjan365.github.io/prodproxy/map/) |
-| **Use it** | [On your own project in VS Code](docs/VSCODE.md) · [MCP setup and tools](docs/MCP.md) · [Reference](docs/REFERENCE.md): signals, answers files, replicas, CLI, tests |
+| **Use it** | [On your own project in VS Code](docs/VSCODE.md) · [MCP setup and tools](docs/MCP.md) · [Project memory](docs/KNOWLEDGE.md) · [Reference](docs/REFERENCE.md): signals, answers files, replicas, CLI, tests |
 | **See the demo** | [The agent run on the Astronomy Shop](docs/OTEL_DEMO_CHECKOUT.md) · [Run the demo yourself](docs/DEMO.md) · [The planted bug](examples/otel-demo/bugs/README.md) |
 | **The experiments** | [Overview and results](docs/EXPERIMENTS.md) · [Which bugs prodproxy is for, and the plan](docs/WHERE_IT_FITS.md) · [The 5,000-case suite](docs/SUITE_PLAN.md) and [its tracker](suite/README.md) · [Plain first](docs/PLAIN_FIRST.md) · [LSM-DB competition](examples/lsmdb/README.md) · [Bugs from real outages](docs/OUTAGES.md) |
 | **History** | [Match me](docs/matchme/README.md), the first test bed, with its local and GKE stacks |

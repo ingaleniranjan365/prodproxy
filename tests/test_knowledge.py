@@ -1,0 +1,129 @@
+"""prodproxy's project memory: record, recall, graph, staleness, superseding, backup, and the MCP tools."""
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+tmp = Path(tempfile.mkdtemp())
+os.environ["PRODPROXY_KNOWLEDGE_DIR"] = str(tmp / "kb")
+from prodproxy import knowledge as kn  # noqa: E402
+
+repo = tmp / "svc"
+(repo / "src").mkdir(parents=True)
+
+
+def git(*a):
+    subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True,
+                   env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+                        "GIT_COMMITTER_EMAIL": "t@t"})
+
+
+(repo / "src" / "Store.java").write_text("class Store {}\n")
+(repo / "src" / "Merge.java").write_text("class Merge {}\n")
+git("init", "-q")
+git("remote", "add", "origin", "git@github.com:someone/svc.git")
+git("add", ".")
+git("commit", "-qm", "init")
+
+# same project id for the same origin, wherever it is cloned
+assert kn.project_id(repo) == kn.project_id(repo)
+assert kn.project_id(repo).startswith("svc-")
+
+k = kn.Knowledge(repo)
+assert str(k.dir).startswith(str(tmp / "kb")) and not str(k.dir).startswith(str(repo))  # never inside the repository
+
+(repo / "src" / "Merge.java").write_text("class Merge { /* fixed */ }\n")
+f1 = k.record(title="Stale reads after merge", task="bidder reads an older campaign list after merges",
+              kind="concurrency and timing", root_cause="merge swapped the index before the new segment was flushed",
+              fix="flush the segment, then swap the index", reproduce="replay 540 s at 300 rps; merges start ~2 min in",
+              failed_attempts=["a 2-minute replay showed nothing: merges had not started"],
+              lessons=["Merges start about 2 minutes in; replay at least 9 minutes to see stale reads"],
+              symbols=["Merge.swap"], templates=["merge done segment <id> in <n> ms"],
+              evidence={"before": {"error_rate": 0.002}, "after": {"error_rate": 0.0}})
+assert f1["files"] == ["src/Merge.java"], f1["files"]  # defaults to the working tree's changes
+git("commit", "-qam", "fix merge")
+
+f2 = k.record(title="Keys lost after restart", task="keys written before a restart are missing", kind="durability and restarts",
+              root_cause="memtable not flushed on SIGTERM", fix="flush on shutdown and replay the WAL on start",
+              files=["src/Store.java"], lessons=["Kill -9 and clean restarts lose different keys; test both"],
+              outcome="fixed")
+
+# recall by symptom words and by files
+r = k.recall("old values come back after merges")
+assert r and r[0]["id"] == f1["id"], r
+assert r[0]["lessons"] == ["Merges start about 2 minutes in; replay at least 9 minutes to see stale reads"]
+assert r[0]["changed_since"] == 0
+r = k.recall("", files=["src/Store.java"])
+assert r and r[0]["id"] == f2["id"], r
+assert k.recall("payment latency regex") == []
+
+# graph: index, nodes, links both ways
+g = k.graph()
+assert f"fix:{f1['id']}" in g["nodes"] and "file:src/Merge.java" in g["nodes"] and "kind:durability and restarts" in g["nodes"]
+n = k.node("file:src/Merge.java")
+assert f"fix:{f1['id']}" in n["links"]["changed (from)"], n
+n = k.node(f"fix:{f1['id']}")
+assert n["record"]["reproduce"].startswith("replay 540 s") and n["links"]["taught"] == ["lesson:L0001"]
+assert "did_you_mean" in k.node("Merge")
+index = (k.dir / "INDEX.md").read_text()
+assert "2 fixes, 2 current lessons" in index and "`file:src/Merge.java`: 1" in index, index
+
+# a later commit touching the files marks the fix as possibly stale
+(repo / "src" / "Merge.java").write_text("class Merge { /* rewritten */ }\n")
+git("commit", "-qam", "rewrite merge")
+r = k.recall("stale reads merges")
+assert r[0]["changed_since"] == 1 and r[0]["note"], r
+
+# a lesson that turned out wrong is superseded, not deleted
+new = k.supersede("L0001", "Merges now start at 30 s; a 3-minute replay is enough", reason="merge schedule changed")
+lessons = {x["id"]: x for x in k.lessons()}
+assert lessons["L0001"]["superseded_by"] == new["id"] and lessons[new["id"]]["replaces"] == "L0001"
+assert "a 3-minute replay" not in json.dumps(k.recall("stale reads merges")[0]["lessons"])  # only the fix's own live lessons
+assert "superseded" in (k.dir / "INDEX.md").read_text()
+
+# backup: export, then import into another machine's (empty) memory
+tar = k.export(tmp)
+other = kn.Knowledge(repo, root=tmp / "kb2")
+assert other.import_(tar) == 2 and len(other.fixes()) == 2 and len(other.lessons()) == 3
+assert other.import_(tar) == 0 and len(other.lessons()) == 3  # importing twice adds nothing
+
+# switched off for blind experiments
+os.environ["PRODPROXY_KNOWLEDGE"] = "off"
+assert not kn.enabled()
+del os.environ["PRODPROXY_KNOWLEDGE"]
+
+# the MCP tools: start_task returns past fixes; record_fix adds the session's replays
+(repo / ".prodproxy").mkdir()
+answers = repo / ".prodproxy" / "answers.yaml"
+answers.write_text("service: {name: svc, repo: .}\nreplica: {cwd: ., build: 'true', port: 1}\nload: {}\n")
+os.environ["PRODPROXY_PLAIN_FIRST"] = "off"
+import importlib  # noqa: E402
+from prodproxy import mcp_server as m  # noqa: E402
+importlib.reload(m)
+out = str(tmp / "mcp")
+
+
+async def main():
+    r = json.loads(await m.start_task("stale reads after merges again", answers_path=str(answers), out_dir=out))
+    assert r["past_fixes"] and r["past_fixes"][0]["id"] == f1["id"], r["past_fixes"]
+    s = m._session(str(answers), out)
+    s.store.finding("replica", "replay:before", {"requests": 100, "ok": 90, "error_rate": 0.1})
+    s.store.finding("replica", "replay:after", {"requests": 100, "ok": 100, "error_rate": 0.0})
+    r = json.loads(await m.record_fix("Stale reads again", "index swap raced the flush", "lock the swap",
+                                      kind="concurrency and timing", files=["src/Merge.java"],
+                                      lessons=["The swap needs the merge lock"], answers_path=str(answers), out_dir=out))
+    assert r["recorded"].startswith("fix:") and f1["id"] in r["related"], r
+    rec = m._knowledge(s).node(r["recorded"])["record"]
+    assert rec["task"] == "stale reads after merges again" and rec["evidence"]["before"]["error_rate"] == 0.1, rec
+    idx = await m.knowledge_map(answers_path=str(answers), out_dir=out)
+    assert "3 fixes" in idx, idx
+    hits = json.loads(await m.recall("swap lock", answers_path=str(answers), out_dir=out))
+    assert hits[0]["title"] == "Stale reads again", hits
+
+asyncio.run(main())
+print("ALL OK (knowledge)")

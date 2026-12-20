@@ -84,8 +84,11 @@ wording, and how the same idea picks the bugs prodproxy is tested on: [PLAIN_FIR
 | `replica_logs` | The replica's own log lines (full text: it is your replica): by trace, text, level, or replay label |
 | `compare_with_production` | Production vs every labelled replay, side by side, including each replay's log lines by level and top templates |
 | `read_context` | CONTEXT.md: task, production shape, replica traces, replays, harness log, approvals |
+| `recall` | Past fixes on this project that match a symptom, a log line or the files in play ([project memory](KNOWLEDGE.md)) |
+| `knowledge_map` | prodproxy's memory of the project as a graph: the index, or one node (a fix, lesson, file, log line, kind of bug) and its links |
+| `record_fix` | Stores what happened in this task: cause, fix, how it was reproduced, what didn't work, lessons. Kept on this machine, outside the repo |
 
-Prompt: `prodproxy_playbook` (the loop: task, collect, replica, replay, traces, fix, rebuild, replay, compare).
+Prompt: `prodproxy_playbook` (the loop: task and past fixes, collect, replica, replay, traces, fix, rebuild, replay, compare, record).
 
 Approvals: a tool call you approve in your IDE counts as approval for prodproxy's read-only reads, and is recorded as such.
 

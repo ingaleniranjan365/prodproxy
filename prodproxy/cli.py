@@ -263,7 +263,8 @@ def replay(rep: Replica, answers: dict, store: Store, out: Path, duration_s: int
 
 def main() -> None:
     ap = argparse.ArgumentParser(prog="prodproxy")
-    ap.add_argument("command", choices=["run", "collect", "context", "traces", "load", "discover"])
+    ap.add_argument("command", choices=["run", "collect", "context", "traces", "load", "discover", "knowledge"])
+    ap.add_argument("args", nargs="*", help="knowledge: where | index | show NODE | recall TEXT | export PATH | import PATH")
     ap.add_argument("--project", default=".", help="discover: the repository to read")
     ap.add_argument("--service", default="", help="discover: the compose service to replicate")
     ap.add_argument("--answers")
@@ -288,6 +289,28 @@ def main() -> None:
         r = write_draft(Path(a.project), a.service)
         print(f"wrote {r['answers_file']}\n\nOpen questions:")
         print("\n".join(f"- {q}" for q in r["questions"]))
+        return
+
+    if a.command == "knowledge":  # prodproxy's memory of this project: on this machine, outside the repo
+        from . import knowledge as kn
+        import json as _json
+        k = kn.Knowledge(Path(a.project))
+        sub, rest = (a.args[0] if a.args else "index"), a.args[1:]
+        if sub == "where":
+            print(k.dir)
+        elif sub == "index":
+            k.rebuild()
+            print((k.dir / "INDEX.md").read_text())
+        elif sub == "show" and rest:
+            print(_json.dumps(k.node(rest[0]), indent=1))
+        elif sub == "recall" and rest:
+            print(_json.dumps(k.recall(" ".join(rest)), indent=1))
+        elif sub == "export" and rest:
+            print(f"wrote {k.export(Path(rest[0]))}")
+        elif sub == "import" and rest:
+            print(f"added {k.import_(Path(rest[0]))} fixes to {k.dir}")
+        else:
+            ap.error("knowledge: where | index | show NODE | recall TEXT | export PATH | import PATH")
         return
 
     if a.command == "traces":  # the searchable trace store + UI, in the foreground

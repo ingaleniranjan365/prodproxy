@@ -40,6 +40,9 @@ PLAYBOOK = """You are fixing a production problem with prodproxy, a production-l
    (and anything you can work out from the code, such as a load script), then continue.
 1. start_task: record the task (what the customer sees, the objective: reproduce, root-cause, fix) and the answers file.
    The answers file says where production's signals are, how to build and run the service, and how to load it.
+   start_task also returns past fixes on this project that look related (past_fixes). Read them first: how the bug was
+   reproduced, what the cause was, what didn't work. knowledge_map walks prodproxy's memory of the project (fixes,
+   lessons, files, log lines); recall searches it. A past fix marked changed_since may no longer match the code.
 2. collect_production_signals: read production's traffic shape, per-dependency latency and application logs (read-only,
    approved, logged). Logs come back as templates with counts: which lines spiked during a recorded incident, and which
    stayed elevated after the dependency recovered. production_logs answers follow-up questions about them.
@@ -56,6 +59,9 @@ PLAYBOOK = """You are fixing a production problem with prodproxy, a production-l
 8. compare_with_production: show before vs after, latency and log lines. The fix is proven only when the symptom is gone
    under the same load, in the numbers and in the logs.
 9. read_context: CONTEXT.md is the written record to hand to a reviewer.
+10. record_fix: what was wrong, how you reproduced it, the cause, the fix, what didn't work, and short lessons for the
+   next task on this project. Record it even when the fix did not hold (outcome "not_fixed"): failures teach too.
+   It stays on this machine, outside the repository.
 Never change production. prodproxy only reads production signals, and every read is recorded."""
 
 # The laddered playbook (PRODPROXY_LADDER=1): climb only as far as the problem needs, so a bug the code and the
@@ -75,7 +81,9 @@ Rung 2, replica (minutes): go on to start_replica, replay_load "before", replica
    - you cannot show the cause in production's numbers or logs.
 Rung 3, wider replay: only when rung 2 does not reproduce the symptom: more load (replay_load scale), a longer replay,
    or the dependency incidents listed under "Downstream incidents in production" in CONTEXT.md.
-At the end, read_context: CONTEXT.md is the record for a reviewer. Say which rung you stopped at and why.
+Before rung 1, read past_fixes from start_task (prodproxy's memory of this project); knowledge_map and recall go deeper.
+At the end, read_context: CONTEXT.md is the record for a reviewer. Say which rung you stopped at and why. Then record_fix:
+the cause, how it was reproduced, the fix, what didn't work and lessons for next time (kept on this machine).
 Never change production. prodproxy only reads production signals, and every read is recorded."""
 
 if os.environ.get("PRODPROXY_LADDER", "").strip().lower() in ("1", "true", "yes"):
@@ -150,6 +158,18 @@ def _write(s: Session) -> Path:
     return context.write(s.store, s.answers, s.out / "CONTEXT.md")
 
 
+def _repo(s: Session) -> Path:
+    ap = s.answers_path
+    return ap.parent.parent if ap.parent.name == ".prodproxy" else Path(s.answers.get("replica", {}).get("cwd") or ".").resolve()
+
+
+def _knowledge(s: Session):
+    from . import knowledge
+    if not knowledge.enabled():
+        raise ToolError("prodproxy's project memory is off (PRODPROXY_KNOWLEDGE=off).")
+    return knowledge.Knowledge(_repo(s))
+
+
 def _tail(path: Path, n: int = 2000) -> str:
     return path.read_text(errors="ignore")[-n:] if path.exists() else ""
 
@@ -193,6 +213,14 @@ async def start_task(task: str, go_ahead: bool = False, answers_path: str = "", 
         _write(s)
         a = s.answers
         locked = PLAIN_FIRST == "ask" and not s.go_ahead
+        from . import knowledge
+        past = []
+        if knowledge.enabled():
+            try:
+                past = [{k: f[k] for k in ("id", "title", "outcome", "root_cause", "reproduce", "lessons", "changed_since")}
+                        for f in _knowledge(s).recall(task, limit=3)]
+            except Exception as e:  # memory is a help, never a reason for start_task to fail
+                past = [{"error": f"could not read prodproxy's memory: {type(e).__name__}: {e}"}]
         plain = ({"status": "off (PRODPROXY_PLAIN_FIRST=off)"} if PLAIN_FIRST == "off" else
                  {"status": "developer chose prodproxy"} if s.go_ahead else
                  {"status": "ask the developer", "blocking": PLAIN_FIRST == "ask", "message": PLAIN_FIRST_MESSAGE})
@@ -203,6 +231,7 @@ async def start_task(task: str, go_ahead: bool = False, answers_path: str = "", 
             "replica": {k: a.get("replica", {}).get(k) for k in ("cwd", "build", "port", "health")},
             "load": "script" if a.get("load", {}).get("script") else "http",
             "context_md": str(s.out / "CONTEXT.md"),
+            "past_fixes": past or ("none recorded for this project yet" if knowledge.enabled() else "memory off"),
             "next": ("ask the developer the plain_first question; if they choose prodproxy, start_task again with go_ahead=true"
                      if locked else "collect_production_signals, then start_replica, then replay_load(label='before')"),
         })
@@ -446,6 +475,65 @@ async def compare_with_production(answers_path: str = "", out_dir: str = "") -> 
                                                                                     "top_templates": [{"level": t["level"], "template": t["template"], "count": t["count"]}
                                                                                                       for t in v["logs"].get("templates", [])[:6]]}}
                                   for k, v in replays.items()}})
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def recall(text: str = "", files: list[str] | None = None, limit: int = 5, answers_path: str = "", out_dir: str = "") -> str:
+    """Search prodproxy's memory of this project: past fixes that match a symptom, an error line or the files in play.
+
+    text: words of the symptom, ticket or a log line. files: repo paths you are looking at.
+    Each result says how the bug was reproduced, its cause and fix, what didn't work, its lessons, and changed_since:
+    how many of its files changed since it was recorded (more than 0: check the code before relying on it)."""
+    def run():
+        s = _session(answers_path, out_dir)
+        return _j(_knowledge(s).recall(text, files or [], limit) or "no matching past fixes")
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def knowledge_map(node: str = "", answers_path: str = "", out_dir: str = "") -> str:
+    """Walk prodproxy's memory of this project as a graph.
+
+    No node: the index (lessons, recent fixes, the files fixes change most, kinds of bug), with node ids to open.
+    node: one node and its links, e.g. "fix:2026-12-20-stale-reads-after-merge", "file:src/Store.java",
+    "lesson:L0003", "kind:timeouts and retries", "log:<id>". A fix node includes its full record."""
+    def run():
+        s = _session(answers_path, out_dir)
+        k = _knowledge(s)
+        if not node:
+            k.rebuild()
+            return (k.dir / "INDEX.md").read_text()
+        return _j(k.node(node))
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def record_fix(title: str, root_cause: str, fix: str, reproduce: str = "", kind: str = "", outcome: str = "fixed",
+                     lessons: list[str] | None = None, failed_attempts: list[str] | None = None,
+                     symbols: list[str] | None = None, files: list[str] | None = None, symptoms: str = "",
+                     answers_path: str = "", out_dir: str = "") -> str:
+    """Remember this task for the next one on this project. Call it at the end, whatever the outcome.
+
+    title: a few words. root_cause and fix: one or two sentences each. reproduce: how the bug was made to show
+    (replay length, scale, faults, data), so the next agent can do it faster. kind: one of "input size or shape", "input-driven CPU", "timeouts and retries", "configuration and pools", "resource growth", "concurrency and timing", "durability and restarts", "performance", "bad data on a new code path", "logic".
+    outcome: "fixed", "not_fixed" or "unconfirmed". lessons: short statements worth knowing next time (a fact about
+    the system, a trap, a reproduction recipe). failed_attempts: what you tried that did not work, and why.
+    symbols: functions or classes changed. files: defaults to the files changed in the working tree.
+    The task text, before/after replay numbers and production's spiking log lines are added from this session.
+    Stored on this machine only (~/.prodproxy/knowledge), never in the repository."""
+    def run():
+        from .knowledge import evidence_from_store
+        s = _session(answers_path, out_dir)
+        k = _knowledge(s)
+        ev, templates = evidence_from_store(s.store)
+        rec = k.record(title=title, task=s.store.latest("task").get("text", ""), symptoms=symptoms, kind=kind,
+                       root_cause=root_cause, fix=fix, files=files, symbols=symbols, reproduce=reproduce,
+                       failed_attempts=failed_attempts, lessons=lessons, outcome=outcome, evidence=ev, templates=templates,
+                       dependencies=[d.get("name") for d in s.answers.get("dependencies", []) if isinstance(d, dict) and d.get("name")])
+        s.store.finding("knowledge", "recorded", rec["id"])
+        return _j({"recorded": f"fix:{rec['id']}", "where": str(k.dir), "files": rec["files"],
+                   "lessons": len(rec["lessons"]), "related": rec["related"]})
     return await anyio.to_thread.run_sync(run)
 
 

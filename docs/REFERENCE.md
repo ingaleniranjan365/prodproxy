@@ -42,6 +42,17 @@ The same loop runs from the command line and writes CONTEXT.md:
 uv run prodproxy run --answers examples/otel-demo/checkout.answers.yaml --out .prodproxy/checkout
 ```
 
+## Project memory
+
+```bash
+uv run prodproxy knowledge index                     # what prodproxy knows about this project
+uv run prodproxy knowledge recall "stale reads"      # search past fixes
+uv run prodproxy knowledge export ~/backups/         # back it up (it lives in ~/.prodproxy/knowledge, not in the repo)
+uv run prodproxy knowledge import backup.tar.gz      # restore or merge one
+```
+
+`PRODPROXY_KNOWLEDGE=off` turns it off; `PRODPROXY_KNOWLEDGE_DIR` moves it. Details: [KNOWLEDGE.md](KNOWLEDGE.md).
+
 ## Tests
 
 ```bash
