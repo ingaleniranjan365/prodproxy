@@ -70,7 +70,8 @@ asks you only what it couldn't find.
 file and restarts), and from the CLI on a FastAPI + LLM service. It installs straight from GitHub and drafts its own
 config on a new project.
 
-**Next:** repeat runs and new scenarios on LSM-DB, then other projects; a run in VS Code on an unrelated project;
+**Next:** a Claude Code plugin, so prodproxy installs in two commands and can be listed in Anthropic's plugin
+directory ([backlog](suite/BACKLOG.md)); repeat runs and new scenarios on LSM-DB, then other projects; a run in VS Code on an unrelated project;
 staging as a stand-in for production; keep incidents in prodproxy's own store so short trace retention can't lose
 them.
 

@@ -30,6 +30,7 @@ only a replay to tell them apart.
 | Priority | Feature | Why | State |
 |---|---|---|---|
 | done | **A license**: Apache 2.0 (`LICENSE`, `NOTICE`), chosen for easy adoption: permissive, with a patent grant | The repo had none, so nobody could legally reuse or improve it | done 20 Dec |
+| P1 | **Claude Code plugin: the fastest route to adoption.** Package prodproxy as a plugin (`.claude-plugin/plugin.json` plus a marketplace file): the MCP server run with `uvx` from GitHub, the playbook and plain-first choice as a skill, a setup command for `discover_project`. Then (1) the repo serves as its own marketplace, installable with `/plugin marketplace add ingaleniranjan365/prodproxy`, no approval needed; (2) submit to Anthropic's directory (any paid plan) and community marketplace (Console form) | Installing in two commands, instead of cloning and configuring, is what gets people to try it. A listed plugin backed by honest experiment results is also a visible credential | not started |
 | P1 | Publish results after each queue run: `suite/merge_runs.py`, then update STATUS.md | keeps the repo the source of truth between sessions | manual for now |
 | P2 | Generated-case framework: a fixed LSM-DB base, bug planters per kind, automatic validation | the only way to 100 cases on one laptop | not started |
 | P2 | Runner for open-source cases with a database (Postgres in a container, latency and outages injected) | node-postgres and asyncpg cases | not started |
