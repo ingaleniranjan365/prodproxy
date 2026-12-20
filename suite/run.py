@@ -25,7 +25,7 @@ from pathlib import Path
 
 PP = Path(__file__).resolve().parent.parent
 SUITE = Path(os.environ.get("SUITE_STATE_DIR") or PP / ".prodproxy" / "suite")
-QUEUE = PP / "suite" / "queue.csv"
+QUEUE = Path(os.environ.get("SUITE_QUEUE") or PP / "suite" / "queue.csv")
 STATE = SUITE / "state.json"
 LOCAL = SUITE / "runs.local.csv"
 LOG = SUITE / "suite.log"

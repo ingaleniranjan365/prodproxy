@@ -22,6 +22,14 @@ mkdir -p "$RUN/production"; echo "$SCENARIO" > "$RUN/production/scenario"; echo 
 if [ -n "${{TRIAL_KNOWLEDGE_DIR:-}}" ]; then mkdir -p "$TRIAL_KNOWLEDGE_DIR/lsmdb/fixes"; echo '{{}}' > "$TRIAL_KNOWLEDGE_DIR/lsmdb/fixes/x.json"; fi
 """)
 os.environ["SUITE_EXPERIMENT"] = str(stub)
+queue = tmp / "queue.csv"  # a fixed queue for the test, independent of suite/queue.csv
+queue.write_text("""queue_id,stage,case_id,runner,scenario,arms,signals_from,memory,purpose
+q001,0,lsmdb-merge-stale,lsmdb,merge-stale,plain prodproxy,reuse,,a
+q002,0,lsmdb-restart-loss,lsmdb,restart-loss,plain prodproxy,reuse,seed,b
+q003,0,lsmdb-merge-stale,lsmdb,merge-stale,prodproxy memory,reuse,from:q002,c
+q004,0,lsmdb-big-values,lsmdb,big-values,prodproxy memory,reuse,from:q003,d
+""")
+os.environ["SUITE_QUEUE"] = str(queue)
 sys.path.insert(0, str(ROOT / "suite"))
 import run as runner  # noqa: E402
 
