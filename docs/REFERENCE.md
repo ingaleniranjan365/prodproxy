@@ -1,0 +1,49 @@
+# Reference
+
+## What prodproxy reads, and how
+
+| Signal | Programmatic | Manual |
+|---|---|---|
+| **Traces** | production traces from Jaeger (internal or v3 API): traffic shape and per-dependency incidents. It also detects existing tracing (code, `OTEL_*` env, OTLP/Jaeger ports) and recommends the cheapest way to get more | n/a |
+| **Logs** | application logs from OpenSearch through a read-only, index-scoped login, proven read-only before every read; a service's stdout log file, with process restarts as incidents; request logs from a file or the OpenObserve search API (token via env var name) | share a few OpenObserve links: prodproxy learns the pattern and generates its own links for you to approve and open |
+| **Metrics** | `/metrics` scrape, or Prometheus/Promxy PromQL | prodproxy lists the PromQL it needs; you approve, run and paste the results |
+| **Database** | a non-production read-only login, **proven** read-only (a write must fail); profiles the data shape with stats only, never row values | n/a |
+
+Every read goes through the approval gate and is recorded. Config holds environment variable names, never secrets.
+
+## The answers file
+
+prodproxy learns how to reach a service's signals, build its replica and load it from `.prodproxy/answers.yaml`. On
+a new project it drafts this file itself from the repository (`discover_project`). Examples:
+
+| File | Service |
+|---|---|
+| [`examples/otel-demo/checkout.answers.yaml`](../examples/otel-demo/checkout.answers.yaml) | gRPC service in containers, Jaeger traces, a replayed outage |
+| [`examples/otel-demo/payment.answers.yaml`](../examples/otel-demo/payment.answers.yaml) | gRPC service, production-shaped card data |
+| [`examples/lsmdb/lsmdb.answers.yaml`](../examples/lsmdb/lsmdb.answers.yaml) | Java process with a log file, restarts and a metrics scrape |
+| [`examples/slm-lab.answers.yaml`](../examples/slm-lab.answers.yaml) | HTTP service: logs file, metrics scrape, SQLite shape |
+
+## Replicas, load and traces
+
+- **Replicas:** a process or a container on the production stack's network. Health checks can be HTTP, TCP, gRPC or a
+  command. prodproxy retries with fixes, and port placeholders survive container restarts.
+- **Load:** production-shaped traffic from a corpus, or a script for any protocol, such as the gRPC order generator in
+  the demo. Steady, ramp or spike profiles come from `prodproxy load`.
+- **Tracing with no code changes:** for Python and the JVM, the replica runs under the OpenTelemetry agent. Services
+  that already use an OpenTelemetry SDK (Go, .NET, Rust) are pointed at prodproxy's store.
+- **Trace store and UI** (`prodproxy traces`, then http://127.0.0.1:4318): OTLP/HTTP into SQLite; search by service,
+  operation, duration, attribute or errors; p50/p95 with a histogram; per-trace waterfalls.
+
+## Without an agent
+
+The same loop runs from the command line and writes CONTEXT.md:
+
+```bash
+uv run prodproxy run --answers examples/otel-demo/checkout.answers.yaml --out .prodproxy/checkout
+```
+
+## Tests
+
+```bash
+for t in tests/test_*.py; do uv run python "$t"; done    # each prints ALL OK
+```

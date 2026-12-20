@@ -1,7 +1,7 @@
 # Walkthrough: Match me on GKE
 
 The local stack, moved to a small private GKE cluster (`matchme`, `<your-project>`, us-central1-a). Picture and verification
-results: `docs/gke-architecture.html`. Everything below runs from `~/portfolio/prodproxy/stack`.
+results: [gke-architecture.html](gke-architecture.html). Everything below runs from `~/portfolio/prodproxy/stack`.
 
 ## What changed from the local stack
 - **The request path is synchronous.** `POST /match` → gateway → slm-lab `/v2/match`, which asks the model server for
@@ -71,7 +71,7 @@ deletes load balancers at the $25 soft cap.
 
 ## Checkpoint
 - Run 1–3.
-- Read `docs/gke-architecture.html`.
+- Read [gke-architecture.html](gke-architecture.html).
 - Say OK.
 
 The public site is untouched, and Match me and Ask me stay off there.

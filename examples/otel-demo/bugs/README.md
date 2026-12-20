@@ -3,7 +3,7 @@
 Patches against the OpenTelemetry demo repo. Applying one puts a production-style bug into
 "production" (the running Astronomy Shop) and into the source the replica is built from.
 
-## payment-pending.patch
+## [payment-pending.patch](payment-pending.patch)
 
 A feature with a bug in it, the way bugs usually arrive.
 
@@ -27,7 +27,7 @@ With a backlog of 70 and about 0.3 orders/s of live traffic, each batch holds th
 holds of roughly 140 s, 84 s, 50 s, 30 s... and live checkouts go "payment pending" for several minutes after the outage.
 
 Symptoms in production: checkouts stall for about 8 s, more and more orders "payment pending",
-confirmation emails arriving late. Mirrors a background job holding pooled connections (HikariCP) so API requests queue.
+confirmation emails arriving late.
 
 It touches `pb/demo.proto` (new `OrderResult.payment_status`), checkout (Go), the generated Go and TypeScript
 code, and the frontend confirmation page.

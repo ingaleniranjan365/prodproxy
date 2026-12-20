@@ -1,9 +1,8 @@
 # Plain first: when prodproxy is worth it
 
 prodproxy's loop is expensive. It reads production's signals, builds a replica, replays production-shaped load and
-replays it again after the fix. In run 1 ([EXPERIMENTS.md](EXPERIMENTS.md)), plain Claude Code (Opus 5.5) fixed the
-checkout bug in about 3 minutes. With prodproxy it took about 29 minutes, for a fix that was only slightly cleaner.
-Most bugs don't need prodproxy, and an agent that reaches for it first wastes time and tokens.
+replays it again after the fix. Many bugs don't need that: a frontier model reading the code fixes them faster on its
+own. prodproxy earns its cost on the bugs where that confident fix turns out to be wrong.
 
 So prodproxy suggests **trying a normal fix first**, and leaves the choice to the developer. It doesn't ask for
 proof that a normal fix failed, and it doesn't judge that proof. Checking evidence would add work to every task, and
@@ -60,8 +59,8 @@ plain-first filter:
 Report both numbers: how often plain fails (how hard the bug is), and how often prodproxy fixes what plain couldn't
 (its value). Also report the extra time and tokens.
 
-The current A/B runs (run 1, and run 2 as planned) still run the arms independently, with the check `off`. Run 3
-should use the filter above.
+The with/without runs so far run the arms independently, with the question `off`. Later runs should use the filter
+above.
 
 ## First candidate from a real project: LSM-DB restart loss
 

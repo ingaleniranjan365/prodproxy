@@ -158,7 +158,7 @@ const lanes=[
  {id:'read',t:'Reading production',d:'Read-only access to logs, metrics, database shape and traces.'},
  {id:'rep',t:'Replica and replay',d:'Run a copy of the service, send it traffic, break its dependencies on cue, record its traces.'},
  {id:'demo',t:'Example: the Astronomy Shop',d:'Config, load script, planted bug and the agent runner used in the demo.'},
- {id:'side',t:'Around the code',d:'Tests, docs and the Match me stack prodproxy was first built against.'}
+ {id:'side',t:'Around the code',d:'Tests, docs, the experiments, and the Match me stack prodproxy was first built against.'}
 ];
 const N=[
  {id:'cli',lane:'entry',t:'Command line',p:'prodproxy/cli.py',n:'prodproxy run: the whole pipeline in one command',
@@ -167,10 +167,10 @@ const N=[
   fns:['main','collect','replay','serve_traces','leads','trace_summary','load_defaults'],
   uses:['interview','approve','store','replica','resolve','logs','opensearch','metrics','db','traces','jaeger','tracestore','context']},
  {id:'mcp',lane:'entry',t:'MCP server',p:'prodproxy/mcp_server.py',n:'the same steps as tools a coding agent can call',
-  what:'Turns prodproxy into tools for Claude Code, VS Code or Cursor: discover_project, start_task, collect_production_signals, production_logs, start_replica, replay_load, replica_traces, replica_logs, compare_with_production, read_context. It also ships a playbook prompt for the loop from ticket to proven fix.',
+  what:'Turns prodproxy into tools for Claude Code, VS Code or Cursor: discover_project, start_task, collect_production_signals, production_logs, start_replica, replay_load, replica_traces, replica_logs, compare_with_production, read_context. It also ships a playbook prompt for the loop from ticket to proven fix. Before its heavy tools run, the agent asks the developer whether to go ahead with prodproxy or try a normal fix first.',
   when:'Started by the IDE over stdio, straight from GitHub (uvx … prodproxy-mcp), in the project the IDE opened. It keeps one replica alive across tool calls, so the agent can edit code, rebuild and replay again.',
   fns:['discover_project','start_task','collect_production_signals','production_logs','start_replica','replay_load','replica_traces','replica_logs','compare_with_production','read_context'],
-  uses:['cli','approve','interview','discover','replica','store','context','faultproxy','opensearch']},
+  uses:['cli','approve','interview','discover','replica','store','context','faultproxy','opensearch','textlogs']},
  {id:'agentrun',lane:'demo',t:'Agent runner',p:'examples/otel-demo/agent-run.sh',n:'hands a ticket to Claude Code with prodproxy attached',
   what:'Starts Claude Code headless with the prodproxy MCP server and only the ticket text. It limits the agent to prodproxy, reading and editing the shop’s code, and logs the whole session.',
   when:'Used for the demo run where Claude Code reproduced, fixed and proved the payment bug on its own.',
@@ -199,6 +199,9 @@ const N=[
  {id:'opensearch',lane:'read',t:'Application logs',p:'prodproxy/sources/opensearch.py',n:'a read-only login, proven before every read',
   what:'Reads the service’s logs from OpenSearch as a user whose role can only read the log indexes. Before reading, it proves the login can’t write: a delete aimed at a document that doesn’t exist must be refused. Then it returns counts and templates: errors and warnings, and which lines spiked during each recorded incident or stayed high after it.',
   when:'When the answers file has logs with mode opensearch; also behind the production_logs tool for follow-up questions.',fns:['summary','drill','prove_read_only','whoami','search'],uses:['logtemplates']},
+ {id:'textlogs',lane:'read',t:'Log files',p:'prodproxy/sources/textlogs.py',n:'a service’s stdout log, with restarts as incidents',
+  what:'For services with no log store: reads a log file whose lines start with a timestamp, and a file of process starts and exits. Each restart becomes an incident, so lines that spike after a restart stand out. Returns the same templates and counts as the OpenSearch reader.',
+  when:'When the answers file has app_logs with mode file; also behind the production_logs tool.',fns:['summary','search','read','restarts'],uses:['logtemplates']},
  {id:'logtemplates',lane:'read',t:'Log templates',p:'prodproxy/logtemplates.py',n:'masks ids, counts lines, finds what spiked',
   what:'Turns log lines into templates: ids, emails, addresses and numbers are masked, and each number slot is summarised (p50, max). Ranks errors first, and compares rates before, during and after an incident.',
   when:'For production logs, and for the replica’s own logs after every replay.',fns:['template','summarise','spikes','level'],uses:[]},
@@ -241,12 +244,15 @@ const N=[
  {id:'slm',lane:'demo',t:'Match me answers',p:'examples/slm-lab.answers.yaml',n:'the first service prodproxy ran against',
   what:'Answers for a FastAPI and LLM service: logs file, metrics scrape, SQLite shape and an HTTP replica.',
   when:'prodproxy run --answers examples/slm-lab.answers.yaml',fns:[],uses:['cli']},
- {id:'tests',lane:'side',t:'Tests',p:'tests/',n:'containers, Jaeger, logs',
+ {id:'tests',lane:'side',t:'Tests',p:'tests/',n:'one script per part; each prints ALL OK',
   what:'Checks the pieces for gRPC services in containers (placeholders, health modes, script load, the Jaeger source) and the logs: a stand-in OpenSearch with a read-only user, an admin and an unsecured cluster, plus the replica’s log store.',
-  when:'uv run python tests/test_otel_demo.py, test_logs.py, test_discover.py',fns:['test_otel_demo.py','test_logs.py','test_discover.py'],uses:['resolve','replica','jaeger','opensearch','tracestore']},
- {id:'docs',lane:'side',t:'Docs',p:'docs/',n:'walkthroughs, MCP setup, results',
-  what:'The Astronomy Shop walkthrough with every result, the MCP setup for each IDE, and the diagrams.',
-  when:'Start with docs/OTEL_DEMO_CHECKOUT.md.',fns:['OTEL_DEMO_CHECKOUT.md','MCP.md'],uses:[]},
+  when:'for t in tests/test_*.py; do uv run python $t; done',fns:['test_otel_demo.py','test_logs.py','test_discover.py','test_textlogs.py','test_plain_first.py','test_ladder.py'],uses:['resolve','replica','jaeger','opensearch','tracestore']},
+ {id:'docs',lane:'side',t:'Docs',p:'docs/',n:'every page is linked from the README',
+  what:'Architecture, setup for each IDE, the reference, the demo and its results, the experiments, and the diagrams. The README’s documentation map is the index.',
+  when:'Start at the README.',fns:['ARCHITECTURE.md','VSCODE.md','MCP.md','EXPERIMENTS.md'],uses:[]},
+ {id:'experiments',lane:'side',t:'Experiments',p:'examples/lsmdb/',n:'with and without prodproxy, judged blind',
+  what:'Runs Claude Code with and without prodproxy on the same ticket, in blind copies, while a stand-in production runs; a judge the agents never see scores each version. LSM-DB is judged on data loss and speed; the shop’s version (examples/otel-demo/experiment/) on orders after an outage.',
+  when:'bash examples/lsmdb/batch.sh, or examples/otel-demo/experiment/run.sh',fns:['experiment.sh','judge.py','workload.py','supervisor.py','run.sh'],uses:['mcp']},
  {id:'stack',lane:'side',t:'Match me stack',p:'stack/',n:'local and GKE stack for the first app',
   what:'Scripts and config that run the Match me app with full observability, on a laptop or a small GKE cluster.',
   when:'Only for the Match me example.',fns:['stack.sh','gke/'],uses:[]}
@@ -255,14 +261,14 @@ const ARCH=[
  {id:'agent',ext:1,t:'Coding agent',k:'#8a8f98',d:'Claude Code, VS Code or Cursor. It reads and edits the service’s code, and calls prodproxy’s tools for evidence.'},
  {id:'entry',t:'Front door',k:'#3b6fd8',d:'One pipeline, two ways in: a command for people, MCP tools for agents.',cards:['mcp','cli','agentrun']},
  {id:'consent',t:'Questions and consent',k:'#8a5cf0',d:'What signals exist, how to reach them, and a logged yes before any read.',cards:['discover','interview','answers','approve','resolve','slm']},
- {id:'read',t:'Production readers',k:'#0f9a83',d:'Read-only adapters. Shapes, summaries and incidents come back, never row values.',cards:['jaeger','opensearch','logtemplates','logs','metrics','db','traces']},
+ {id:'read',t:'Production readers',k:'#0f9a83',d:'Read-only adapters. Shapes, summaries and incidents come back, never row values.',cards:['jaeger','opensearch','textlogs','logtemplates','logs','metrics','db','traces']},
  {id:'prod',ext:1,t:'Production',k:'#8a8f98',d:'Jaeger, OpenSearch logs, Prometheus, a read-only database login. Only ever read, through read-only logins, and the outage may be days old.'},
  {id:'evidence',t:'Memory and report',k:'#64748b',d:'Everything learned, in one SQLite file and one CONTEXT.md the agent reads.',cards:['store','context']},
  {id:'replica',t:'Replica',k:'#3f9a3a',d:'A copy of the service on the laptop, built from the code being changed, next to its real neighbours.',cards:['replica']},
  {id:'traffic',t:'Traffic and outages',k:'#d0467f',d:'Production-shaped load, and production’s recorded outage replayed in front of a dependency.',cards:['loadscript','faultproxy','loadgen']},
  {id:'observe',t:'Replica traces and logs',k:'#a0782c',d:'Receives the replica’s spans and log lines, so a replay can be measured and compared with production.',cards:['tracestore','ui']},
  {id:'runtime',ext:1,t:'Service under test',k:'#8a8f98',d:'Its source code, Podman or Docker, and its real neighbours (the shop’s cart, payment…). In the demo it carries the planted bug.',cards:['bug']},
- {id:'side',side:1,t:'Around the code',k:'#8a8f98',d:'Tests, docs and the first example stack. Not part of the running system.',cards:['tests','docs','stack']}
+ {id:'side',side:1,t:'Around the code',k:'#8a8f98',d:'Tests, docs, experiments and the first example stack. Not part of the running system.',cards:['tests','docs','experiments','stack']}
 ];
 const AE=[['agent','entry','MCP tool calls'],['entry','consent','may I read?'],['consent','read','approved reads'],['read','prod','read-only queries'],['read','evidence','findings'],['evidence','entry','CONTEXT.md'],['entry','replica','build · start · rebuild'],['traffic','replica','orders + outages'],['replica','observe','spans + logs (OTLP)'],['observe','evidence','replica traces'],['replica','runtime','runs in Podman']];
 const aById=Object.fromEntries(ARCH.map(a=>[a.id,a]));

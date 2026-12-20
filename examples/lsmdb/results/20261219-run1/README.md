@@ -81,5 +81,16 @@ after another. Neither agent saw it.
 - **Built for the test.** The production stand-in, the workload and the judge were all written for this experiment.
   Both arms used the same production; only the prodproxy arm could read it.
 
-Each arm's own report is in `plain/report.md` and `prodproxy/report.md`. prodproxy's record of the run is in
-[prodproxy/CONTEXT.md](prodproxy/CONTEXT.md).
+## Files
+
+| | plain | prodproxy |
+|---|---|---|
+| Ticket | [ticket.txt](plain/ticket.txt) | [ticket.txt](prodproxy/ticket.txt) |
+| The agent's report | [report.md](plain/report.md) | [report.md](prodproxy/report.md) |
+| Source changes | [source.diff](plain/source.diff) | [source.diff](prodproxy/source.diff) |
+| prodproxy's record | | [CONTEXT.md](prodproxy/CONTEXT.md) |
+
+The judge: [JUDGE.md](judge/JUDGE.md), [judge.json](judge/judge.json) and the reliability logs for the
+[original](judge/original-reliability.log), [plain](judge/plain-reliability.log) and
+[prodproxy](judge/prodproxy-reliability.log). Production: [run.log](run.log),
+[production-metrics.txt](production-metrics.txt) and [deploys.jsonl](deploys.jsonl) (when it restarted).
