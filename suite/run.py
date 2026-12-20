@@ -10,9 +10,23 @@ State and results stay in .prodproxy/suite/ (untracked), so git pull keeps worki
   state.json        status of each queue item
   runs.local.csv    one row per arm, in the same columns as suite/runs.csv
   memory/<item>/    project memory recorded by items with memory=seed
+  seeds/<name>/     frozen starting memory for the plainmem and pmem arms (memory=record:<name> makes one)
+
+Memory for the plainmem and pmem arms (Claude Code's auto memory, and prodproxy's project memory for pmem):
+  empty             both start with no memory (the first task on a project)
+  record:<name>     both start empty; what each holds at the end is frozen as seeds/<name> (read-only, with a manifest)
+  seed:<name>       both start from a copy of seeds/<name>; the run counts only if what each arm started with
+                    hashes the same as the seed, so every repeat starts from an identical state
+  seed:<a>,record:<b>  start from seeds/<a> and freeze what each arm ends with as seeds/<b>: a chain of related
+                    bugs, where the next bug starts from the memory left by this one. Repeats of this bug use
+                    seed:<a> alone, so they start where this run started.
+stage if-disagree   run this item only if an earlier item of the same case, arms and memory gave some arm a different
+                    verdict from another (the third run of a pair)
+SUITE_AUTO_PULL=1   before each item, git pull --ff-only, so cases pushed while the queue works are picked up
 Two failed items in a row stop the queue (a usage limit or a broken machine should not burn the rest).
 """
 import csv
+import hashlib
 import json
 import os
 import re
@@ -92,6 +106,71 @@ def memory_dir(spec: str, st: dict) -> Path | None:
     return None
 
 
+MEM_ARMS = ("plainmem", "pmem")
+
+
+def tree_hash(root: Path) -> str:
+    """One hash over every file's relative path and bytes (an empty or missing folder hashes as 'empty')."""
+    files = sorted(p for p in root.rglob("*") if p.is_file() and p.name != ".DS_Store") if root.is_dir() else []
+    if not files:
+        return "empty"
+    h = hashlib.sha256()
+    for f in files:
+        h.update(str(f.relative_to(root)).encode() + b"\0" + hashlib.sha256(f.read_bytes()).digest())
+    return h.hexdigest()[:16]
+
+
+def seed_manifest(seed: Path) -> dict:
+    return {arm: {part: tree_hash(seed / arm / part) for part in ("automem", "knowledge")} for arm in MEM_ARMS}
+
+
+def freeze_seed(run: Path, name: str, arms: list[str]) -> dict:
+    """What each memory arm of a record:<name> item holds at the end becomes seeds/<name>, read-only."""
+    seed = SUITE / "seeds" / name
+    if seed.exists():
+        for p in seed.rglob("*"):
+            p.chmod(0o755 if p.is_dir() else 0o644)
+        shutil.rmtree(seed)
+    for arm in MEM_ARMS:
+        for part in ("automem", "knowledge"):
+            src = run / arm / part
+            (seed / arm / part).mkdir(parents=True, exist_ok=True)
+            if arm in arms and src.is_dir():
+                shutil.copytree(src, seed / arm / part, dirs_exist_ok=True)
+    man = seed_manifest(seed)
+    (seed / "MANIFEST.json").write_text(json.dumps({"from": str(run), "hashes": man}, indent=1))
+    for p in seed.rglob("*"):
+        p.chmod(0o555 if p.is_dir() else 0o444)
+    return man
+
+
+def check_start(run: Path, arms: list[str], expect: dict) -> list[str]:
+    """Each memory arm's memory-start must hash the same as the seed it was given (or as nothing, for empty)."""
+    bad = []
+    for arm in arms:
+        if arm not in MEM_ARMS:
+            continue
+        for part in ("automem",) + (("knowledge",) if arm == "pmem" else ()):
+            got = tree_hash(run / arm / "memory-start" / part)
+            want = expect.get(arm, {}).get(part, "empty")
+            if got != want:
+                bad.append(f"{arm} {part} started as {got}, seed is {want}")
+    return bad
+
+
+def disagreed(item: dict, st: dict) -> bool:
+    """For a stage if-disagree item: did some arm get different verdicts in the earlier items of the same case?"""
+    start = lambda m: ",".join(p for p in m.split(",") if p and not p.startswith("record:")) or "empty"  # starting memory
+    same = [it["queue_id"] for it in queue() if it["queue_id"] != item["queue_id"] and it["case_id"] == item["case_id"]
+            and it["scenario"] == item["scenario"] and it["arms"] == item["arms"]
+            and start(it["memory"]) == start(item["memory"]) and it.get("stage") != "if-disagree"]
+    seen: dict[str, set] = {}
+    for qid in same:
+        for arm, v in (st.get(qid, {}).get("verdicts") or {}).items():
+            seen.setdefault(arm, set()).add(v)
+    return any(len(v) > 1 for v in seen.values())
+
+
 def session_result(path: Path) -> dict:
     res = {}
     if path.exists():
@@ -137,7 +216,7 @@ def rows_for(item: dict, run: Path) -> list[dict]:
             "run_id": f"{run.name}", "case_id": item["case_id"], "arm": arm, "date": run.name[:4] + "-" + run.name[4:6] + "-" + run.name[6:8],
             "minutes": secs // 60, "cost_usd": "" if res.get("total_cost_usd") is None else round(res["total_cost_usd"], 2),
             "blind_audit": audit, "f2p": "pass" if x.get("f2p") else "fail", "p2p_failures": "; ".join(x.get("p2p_failures", [])),
-            "reproduced": "n/a (plain)" if arm == "plain" else reproduced(run / arm / "CONTEXT.md"),
+            "reproduced": "n/a (plain)" if arm.startswith("plain") else reproduced(run / arm / "CONTEXT.md"),
             "claim": x.get("claim", ""), "verdict": x.get("verdict", "no verdict"),
             "requests_per_s": (verdict._rps(judged.get(arm, {})) if orig_rps else "") or "", "original_requests_per_s": orig_rps or "",
             "result_dir": f"{item['queue_id']}: {run}"})
@@ -159,13 +238,32 @@ def run_item(item: dict, st: dict) -> bool:
         log(f"{qid}: runner {item['runner']} is not automated yet; skipped")
         st[qid] = {"status": "skipped", "why": f"runner {item['runner']}"}
         return True
+    if item.get("stage") == "if-disagree" and not disagreed(item, st):
+        log(f"{qid}: the earlier runs of this case agreed for every arm; no third run needed")
+        st[qid] = {"status": "skipped", "why": "earlier runs agreed"}
+        return True
     experiment, exps, vscen = RUNNERS[item["runner"]]
     env = dict(os.environ, SCENARIO=item["scenario"], ARMS=item["arms"])
     rec = recorded(item["scenario"], exps, vscen(item["scenario"])) if item["signals_from"] == "reuse" else None
     if rec:
         env["SIGNALS_FROM"] = str(rec)
     mem = item["memory"]
-    if mem == "seed":
+    specs = dict(p.split(":", 1) for p in mem.split(",") if p.startswith(("seed:", "record:")))
+    seed_name, record_name = specs.get("seed"), specs.get("record")
+    expect: dict = {}
+    if seed_name:
+        seed = SUITE / "seeds" / seed_name
+        if not (seed / "MANIFEST.json").exists():
+            log(f"{qid}: no frozen seed {seed_name} yet; skipped (run its record item first)")
+            st[qid] = {"status": "blocked", "why": f"needs seed {seed_name}"}
+            return True
+        expect = json.loads((seed / "MANIFEST.json").read_text())["hashes"]
+        if seed_manifest(seed) != expect:
+            log(f"{qid}: the seed {seed_name} no longer matches its manifest; not running")
+            st[qid] = {"status": "failed", "why": f"seed {seed_name} changed since it was frozen"}
+            return False
+        env["SEED_DIR"] = str(seed)
+    elif mem == "seed":
         seed = SUITE / "memory" / qid
         shutil.rmtree(seed, ignore_errors=True)
         seed.mkdir(parents=True)
@@ -177,6 +275,8 @@ def run_item(item: dict, st: dict) -> bool:
             st[qid] = {"status": "blocked", "why": f"needs memory from {mem[5:]}"}
             return True
         env["MEMORY_FROM"] = str(md)
+    else:
+        env.pop("SEED_DIR", None)
     run = exps / f"{datetime.now():%Y%m%d-%H%M}-{item['scenario']}"
     n = 2
     while run.exists():
@@ -199,6 +299,19 @@ def run_item(item: dict, st: dict) -> bool:
         save(st)
         log(f"{qid}: FAILED: {' | '.join(tail)}")
         return False
+    arms = item["arms"].split()
+    bad = check_start(run, arms, expect)
+    if bad:
+        st[qid].update(status="failed", why="starting memory differs from the seed: " + "; ".join(bad))
+        save(st)
+        log(f"{qid}: FAILED: starting memory differs from the seed: {'; '.join(bad)}")
+        return False
+    if record_name:
+        man = freeze_seed(run, record_name, arms)
+        st[qid]["seed"] = man
+        log(f"{qid}: froze seed {record_name}: " + ", ".join(f"{a} {m['automem']}/{m['knowledge']}" for a, m in man.items()))
+        if all(m["automem"] == "empty" and m["knowledge"] == "empty" for m in man.values()):
+            log(f"{qid}: note: neither arm holds any memory at the end, so items seeded from {record_name} start empty")
     try:
         rows = rows_for(item, run)
     except Exception as e:  # a judge or verdict gap should not lose the run
@@ -235,6 +348,26 @@ def adopt(st: dict) -> None:
     save(st)
 
 
+def pull() -> None:
+    """SUITE_AUTO_PULL=1: fast-forward this checkout before each item; restart the runner if the runner changed."""
+    if os.environ.get("SUITE_AUTO_PULL") != "1":
+        return
+    if subprocess.run(["git", "-C", str(PP), "status", "--porcelain", "--untracked-files=no"],
+                      capture_output=True, text=True).stdout.strip():
+        log("auto-pull: this checkout has local changes; not pulling")
+        return
+    me = Path(__file__).resolve()
+    before = me.read_bytes()
+    r = subprocess.run(["git", "-C", str(PP), "pull", "--ff-only", "-q"], capture_output=True, text=True)
+    if r.returncode != 0:
+        log(f"auto-pull failed, carrying on with what is here: {r.stderr.strip()[-200:]}")
+        return
+    head = subprocess.run(["git", "-C", str(PP), "log", "--oneline", "-1"], capture_output=True, text=True).stdout.strip()
+    if me.read_bytes() != before:
+        log(f"auto-pull: now at {head}; the runner changed, restarting it")
+        os.execv(sys.executable, [sys.executable, str(me), "_work", os.environ.get("SUITE_LEFT", "10000")])
+
+
 def work(n: int) -> None:
     st = state()
     done_now, fails, tried = 0, 0, set()
@@ -242,6 +375,9 @@ def work(n: int) -> None:
         while busy():
             log("another experiment is running; waiting for it to finish")
             time.sleep(300)
+        os.environ["SUITE_LEFT"] = str(n - done_now)
+        pull()
+        st = state()
         adopt(st)
         # read the queue again every time, so items added while the runner works are picked up
         item = next((it for it in queue() if it["queue_id"] not in tried and st.get(it["queue_id"], {}).get("status")

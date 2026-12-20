@@ -42,14 +42,15 @@ Details: [EXPERIMENTS.md](../docs/EXPERIMENTS.md).
 
 ## Running now
 
-- The big-values batch is done (runs [4](../examples/lsmdb/results/20261220-run4-big-values/README.md) and
-  [5](../examples/lsmdb/results/20261220-run5-big-values/README.md)).
-- The queue ([`queue.csv`](queue.csv)) started on the Mac at 14:51 on 20 Dec. Done: q001
-  ([run 6](../examples/lsmdb/results/20261220-run6-merge-stale/README.md)), q011
-  ([run 7](../examples/lsmdb/results/20261220-run7-big-values-20kb/README.md)) and q008
-  ([run 8](../examples/pgorders/results/20261220-run8-phantom/README.md)) and q002
-  ([run 9](../examples/lsmdb/results/20261220-run9-restart-loss/README.md)). q012, node-postgres #2112
-  ([run 10](../examples/pgidle/results/20261220-run10-2112-blind/README.md)). q003, the memory test, started at 21:43.
+- The pilot queue (q001–q004) ran on 20 Dec; q004, the second memory test, finished overnight.
+- From 21 Dec the queue runs the study's arms, **plainmem** (Claude Code with its auto memory) and **pmem** (prodproxy
+  with auto memory and project memory), as registered in [STUDY_PLAN.md](../docs/STUDY_PLAN.md):
+  - n01–n06: node-postgres #2112 and #3884, twice each (a third time if an arm's verdicts disagree). First task on
+    each project, so both arms start empty, and every repeat starts empty.
+  - l01–l09: a chain of three LSM-DB bugs. Restart-loss starts empty; merge-stale starts from what each arm remembered
+    after restart-loss; big-values (20 KB) from what each remembered after both. Repeats of a bug start from the same
+    frozen memory, checked by hash.
+- The runner pulls new commits before each item (`SUITE_AUTO_PULL=1`), so cases added during the night are picked up.
 
 ## To pick it up again
 

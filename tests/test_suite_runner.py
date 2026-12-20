@@ -70,4 +70,69 @@ runner.work(99)
 st = runner.state()
 assert st["q005"]["status"] == "done" and st["q005"]["verdicts"]["prodproxy"] == "fixed", st["q005"]
 assert st["q006"]["status"] == "done", st["q006"]
+
+# memory arms: repeats of one bug start from the same frozen seed; a chain of related bugs builds on it
+stub2 = tmp / "stub-mem.sh"
+stub2.write_text(f"""#!/usr/bin/env bash
+set -e
+log() {{ echo "$*"; }}; fail() {{ echo "STOPPED: $*"; exit 1; }}
+. {ROOT}/suite/memarms.sh
+SRC={ROOT}/examples/lsmdb/results/20261220-run3-merge-stale
+cp -R "$SRC/judge" "$RUN/"
+python3 - "$RUN/judge/judge.json" <<'PY'
+import json, sys
+p = sys.argv[1]; j = json.load(open(p)); j["plainmem"] = j["plain"]; j["pmem"] = j["prodproxy"]; json.dump(j, open(p, "w"))
+PY
+mkdir -p "$RUN/production"; echo "$SCENARIO" > "$RUN/production/scenario"; echo '{{}}' > "$RUN/production/requests.jsonl"
+for arm in $ARMS; do
+  src=plain; [ "$arm" = pmem ] && src=prodproxy
+  mkdir -p "$RUN/$arm"; cp "$SRC/$src/report.md" "$RUN/$arm/"; echo 600 > "$RUN/$arm/seconds"
+  T="$RUN/trial-$arm"; mkdir -p "$T"; OUT="$RUN/$arm"
+  mem_setup "$arm" "$T" "$OUT"
+  echo "- learned in $(basename "$RUN")" >> "$T/.automem/MEMORY.md"   # the agent writes memory as it works
+  [ "$arm" = pmem ] && {{ mkdir -p "$T/.knowledge/lsmdb/fixes"; echo "{{}}" > "$T/.knowledge/lsmdb/fixes/$(basename "$RUN").json"; }}
+  mem_collect "$arm" "$T" "$OUT"
+done
+""")
+os.environ["SUITE_EXPERIMENT"] = str(stub2)
+runner.RUNNERS["lsmdb"] = (str(stub2), *runner.RUNNERS["lsmdb"][1:])
+queue.write_text("""queue_id,stage,case_id,runner,scenario,arms,signals_from,memory,purpose
+m1,0,lsmdb-restart-loss,lsmdb,restart-loss,plainmem pmem,,record:A,seed bug
+m2,0,lsmdb-merge-stale,lsmdb,merge-stale,plainmem pmem,,"seed:A,record:B",related bug, first run
+m3,0,lsmdb-merge-stale,lsmdb,merge-stale,plainmem pmem,,seed:A,related bug, second run
+m4,if-disagree,lsmdb-merge-stale,lsmdb,merge-stale,plainmem pmem,,seed:A,third run only if they disagree
+m5,0,lsmdb-big-values,lsmdb,big-values,plainmem pmem,,seed:B,next bug in the chain
+m6,0,oss-x,lsmdb,merge-stale,plainmem pmem,,empty,first task on a project
+""")
+runner.work(99)
+st = runner.state()
+for qid in ("m1", "m2", "m3", "m5", "m6"):
+    assert st[qid]["status"] == "done", (qid, st[qid])
+assert st["m4"]["status"] == "skipped", st["m4"]  # m2 and m3 agreed
+seeds = tmp / "state" / "seeds"
+A = json.loads((seeds / "A" / "MANIFEST.json").read_text())["hashes"]
+B = json.loads((seeds / "B" / "MANIFEST.json").read_text())["hashes"]
+assert A["plainmem"]["automem"] != "empty" and A["pmem"]["knowledge"] != "empty" and A["plainmem"]["knowledge"] == "empty", A
+assert B["pmem"]["automem"] != A["pmem"]["automem"]  # the chain grew
+r2, r3, r5 = (Path(st[q]["run_dir"]) for q in ("m2", "m3", "m5"))
+for arm in ("plainmem", "pmem"):  # the two runs of the same bug started identically, though m2 wrote more memory
+    assert runner.tree_hash(r2 / arm / "memory-start" / "automem") == runner.tree_hash(r3 / arm / "memory-start" / "automem") == A[arm]["automem"]
+    assert runner.tree_hash(r5 / arm / "memory-start" / "automem") == B[arm]["automem"]
+assert "learned in" not in (Path(st["m6"]["run_dir"]) / "pmem" / "memory-start" / "automem").as_posix()
+assert runner.tree_hash(Path(st["m6"]["run_dir"]) / "pmem" / "memory-start" / "automem") == "empty"
+assert (seeds / "A" / "pmem" / "automem" / "MEMORY.md").stat().st_mode & 0o222 == 0  # frozen (read-only)
+# a third run when the first two disagreed
+st["m3"]["verdicts"] = {"plainmem": "not_fixed", "pmem": "fixed"}
+st.pop("m4"); runner.save(st)
+assert runner.disagreed({x["queue_id"]: x for x in runner.queue()}["m4"], st)
+runner.work(99)
+assert runner.state()["m4"]["status"] == "done"
+# a seed changed after freezing: the item does not run
+(seeds / "B" / "pmem" / "automem").chmod(0o755); (seeds / "B" / "pmem" / "automem" / "MEMORY.md").chmod(0o644)
+(seeds / "B" / "pmem" / "automem" / "MEMORY.md").write_text("tampered")
+st = runner.state(); st.pop("m5"); runner.save(st)
+runner.work(99)
+assert runner.state()["m5"]["status"] == "failed" and "changed" in runner.state()["m5"]["why"]
+rows = list(csv.DictReader((tmp / "state" / "runs.local.csv").open()))
+assert any(r["arm"] == "plainmem" and r["reproduced"] == "n/a (plain)" for r in rows)
 print("ALL OK (suite runner)")

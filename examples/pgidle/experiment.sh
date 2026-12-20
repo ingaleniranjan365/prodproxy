@@ -53,12 +53,13 @@ RUN="${RUN:-$EXPS/$(date +%Y%m%d-%H%M)-idle}"
 mkdir -p "$RUN"
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 fail() { log "STOPPED: $*"; exit 1; }
+. "$PP/suite/memarms.sh"
 SIG="$EXP/signals"
 PROD_PIDS=()
 PG_MODE=""
 cleanup() {
   for p in "${PROD_PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done
-  for port in 8081 8082 8087 8090 8095 $LB_PORT 5561 5563 5590; do
+  for port in 8081 8082 8087 8088 8089 8090 8095 $LB_PORT 5561 5562 5563 5590; do
     for p in $(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null); do kill "$p" 2>/dev/null || true; done
   done
 }
@@ -72,7 +73,7 @@ trap 'cleanup; stop_pg' EXIT
 
 # --- checks ---
 for c in claude node npm python3 uv rsync lsof git curl; do command -v "$c" >/dev/null || fail "$c is not installed"; done
-for port in 8081 8082 8087 8090 8095 $LB_PORT 5561 5563 5590 $([ -n "${PG_EXTERNAL:-}" ] || echo "$PG_PORT"); do
+for port in 8081 8082 8087 8088 8089 8090 8095 $LB_PORT 5561 5562 5563 5590 $([ -n "${PG_EXTERNAL:-}" ] || echo "$PG_PORT"); do
   lsof -nP -t -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 && fail "port $port is in use (lsof -i tcp:$port)"
 done
 free_gb=$(( $(df -k "$HOME" | awk 'NR==2 {print $4}') / 1024 / 1024 ))
@@ -120,8 +121,8 @@ configure() {  # $1 = copy, $2 = API port, $3 = database: the copy's own default
     -e "s/PGDATABASE || 'accounts'/PGDATABASE || '$3'/" "$1/server.js"
   rm -f "$1"/*.bak
 }
-port_of() { case "$1" in plain) echo 8081 ;; prodproxy) echo 8082 ;; stated) echo 8087 ;; *) fail "unknown arm $1" ;; esac; }
-fport_of() { case "$1" in prodproxy) echo 5561 ;; stated) echo 5563 ;; esac; }
+port_of() { case "$1" in plain) echo 8081 ;; prodproxy) echo 8082 ;; stated) echo 8087 ;; plainmem) echo 8088 ;; pmem) echo 8089 ;; *) fail "unknown arm $1" ;; esac; }
+fport_of() { case "$1" in prodproxy) echo 5561 ;; pmem) echo 5562 ;; stated) echo 5563 ;; esac; }
 
 # --- blind copies: no git history, no node_modules ---
 rm -rf "$EXP/original" "$EXP/prod" "$EXP"/trial-* "$SIG"
@@ -179,7 +180,8 @@ blind() { for d in "$HOME"/.claude/projects/*pgidle-exp*; do [ -d "$d" ] && rm -
 agent() {  # $1 = arm
   local arm="$1" T="$EXP/trial-$1" OUT="$RUN/$1" prompt="$TICKET" tools=("${TOOLS[@]}")
   mkdir -p "$OUT" "$T/.home"
-  if [ "$arm" = prodproxy ] || [ "$arm" = stated ]; then
+  if is_mem_arm "$arm"; then mem_setup "$arm" "$T" "$OUT"; fi
+  if [ "$arm" = prodproxy ] || [ "$arm" = pmem ] || [ "$arm" = stated ]; then
     mkdir -p "$T/.prodproxy" "$EXP/harness/examples/pgidle"
     cp "$PP/examples/pgidle/workload.py" "$EXP/harness/examples/pgidle/"
     sed -e "s#__SIGNALS__#$SIG#g; s#__TRIAL__#$T#g; s#__PP__/#$EXP/harness/#g; s#__FAULTPORT__#$(fport_of "$arm")#g; s#__PORT__#$(port_of "$arm")#g; s#__PGPORT__#$PG_PORT#g; s#__IDLE_S__#$IDLE_S#g; s#__DB__#accounts_$arm#g" \
@@ -199,8 +201,8 @@ a["load"] = {"rps": 20, "concurrency": 5}
 open(p, "w").write("# prodproxy with stated facts only: no production signals are read.\n" + yaml.safe_dump(a, sort_keys=False))
 PY
     fi
-    printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_ANSWERS": "%s", "PRODPROXY_OUT": "%s", "PRODPROXY_PLAIN_FIRST": "off", "PRODPROXY_KNOWLEDGE": "off", "PRODPROXY_PROJECT_ID": "pgidle", "PGUSER": "postgres", "PGHOST": "127.0.0.1"}}}}\n' \
-      "$PP" "$T/.prodproxy/answers.yaml" "$T/.prodproxy/mcp" > "$OUT/mcp.json"
+    printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_ANSWERS": "%s", "PRODPROXY_OUT": "%s", "PRODPROXY_PLAIN_FIRST": "off", "PRODPROXY_KNOWLEDGE": "%s", "PRODPROXY_KNOWLEDGE_DIR": "%s", "PRODPROXY_PROJECT_ID": "pgidle", "PGUSER": "postgres", "PGHOST": "127.0.0.1"}}}}\n' \
+      "$PP" "$T/.prodproxy/answers.yaml" "$T/.prodproxy/mcp" "$([ "$arm" = pmem ] && echo on || echo off)" "$T/.knowledge" > "$OUT/mcp.json"
     prompt="$prompt
 
 $WITH_PP"
@@ -210,8 +212,10 @@ $WITH_PP"
   fi
   printf '%s\n' "$prompt" > "$OUT/ticket.txt"
   local t0; t0=$(date +%s)
-  (cd "$T" && env MCP_TOOL_TIMEOUT=1800000 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 PGUSER=postgres claude -p "$prompt" --model "$MODEL" \
-    --mcp-config "$OUT/mcp.json" --strict-mcp-config --setting-sources project,local --settings "$BLIND_SETTINGS" \
+  local settings="$BLIND_SETTINGS" memenv=(CLAUDE_CODE_DISABLE_AUTO_MEMORY=1)
+  if is_mem_arm "$arm"; then settings="$(mem_settings "$T")"; memenv=(-u CLAUDE_CODE_DISABLE_AUTO_MEMORY); fi
+  (cd "$T" && env "${memenv[@]}" MCP_TOOL_TIMEOUT=1800000 PGUSER=postgres claude -p "$prompt" --model "$MODEL" \
+    --mcp-config "$OUT/mcp.json" --strict-mcp-config --setting-sources project,local --settings "$settings" \
     --no-session-persistence --allowedTools "${tools[@]}" --output-format stream-json --verbose --max-turns 250 \
     > "$OUT/session.jsonl" 2> "$OUT/stderr.log") &
   local pid=$! waited=0
@@ -221,9 +225,10 @@ $WITH_PP"
   done
   wait "$pid" 2>/dev/null || true
   echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
-  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' ':(exclude)node_modules' > "$OUT/fix.diff"
+  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' ':(exclude).knowledge' ':(exclude).automem' ':(exclude)node_modules' > "$OUT/fix.diff"
    cp "$OUT/fix.diff" "$OUT/source.diff"; git reset -q)
   [ -f "$T/.prodproxy/mcp/CONTEXT.md" ] && cp "$T/.prodproxy/mcp/CONTEXT.md" "$OUT/CONTEXT.md"
+  if is_mem_arm "$arm"; then mem_collect "$arm" "$T" "$OUT"; fi
   log "$arm: done in $(cat "$OUT/seconds")s, $(wc -l < "$OUT/fix.diff" | tr -d ' ') diff lines"
 }
 

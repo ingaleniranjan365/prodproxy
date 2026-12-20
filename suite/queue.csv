@@ -6,6 +6,21 @@ q012,0,oss-node-postgres-2112,pgidle,2112,plain prodproxy,reuse,,node-postgres #
 q002,0,lsmdb-restart-loss,lsmdb,restart-loss,plain prodproxy,reuse,seed,third restart-loss pair; prodproxy records its fix into project memory
 q003,0,lsmdb-merge-stale,lsmdb,merge-stale,prodproxy memory,reuse,from:q002,memory test: prodproxy with and without the memory of the restart fix
 q004,0,lsmdb-big-values,lsmdb,big-values,prodproxy memory,reuse,from:q003,memory test: memory of two earlier fixes
+n01,0,oss-node-postgres-2112,pgidle,2112,plainmem pmem,reuse,empty,"memory on, as people use Claude Code: plain with its auto memory vs prodproxy with auto memory and project memory; first task on this project, so both start empty; run 1 of 2"
+n02,0,oss-node-postgres-3884,pgorders,phantom,plainmem pmem,reuse,empty,"memory on; first task on this project, both start empty; run 1 of 2"
+n03,0,oss-node-postgres-2112,pgidle,2112,plainmem pmem,reuse,empty,"run 2 of 2; starts exactly as run 1 did (empty)"
+n04,0,oss-node-postgres-3884,pgorders,phantom,plainmem pmem,reuse,empty,"run 2 of 2; starts exactly as run 1 did (empty)"
+n05,if-disagree,oss-node-postgres-2112,pgidle,2112,plainmem pmem,reuse,empty,third run only if an arm's two verdicts disagree
+n06,if-disagree,oss-node-postgres-3884,pgorders,phantom,plainmem pmem,reuse,empty,third run only if an arm's two verdicts disagree
+l01,0,lsmdb-restart-loss,lsmdb,restart-loss,plainmem pmem,reuse,record:lsmdb-1,"chain of related LSM-DB bugs, memory on: both start empty; what each arm remembers at the end is frozen as lsmdb-1; run 1 of 2"
+l02,0,lsmdb-restart-loss,lsmdb,restart-loss,plainmem pmem,reuse,empty,"run 2 of 2; starts exactly as run 1 did (empty)"
+l03,if-disagree,lsmdb-restart-loss,lsmdb,restart-loss,plainmem pmem,reuse,empty,third run only if an arm's two verdicts disagree
+l04,0,lsmdb-merge-stale,lsmdb,merge-stale,plainmem pmem,reuse,"seed:lsmdb-1,record:lsmdb-2","next bug in the chain: each arm starts from its own memory after restart-loss (lsmdb-1); its end state is frozen as lsmdb-2; run 1 of 2"
+l05,0,lsmdb-merge-stale,lsmdb,merge-stale,plainmem pmem,reuse,seed:lsmdb-1,"run 2 of 2; starts from the same frozen lsmdb-1 as run 1"
+l06,if-disagree,lsmdb-merge-stale,lsmdb,merge-stale,plainmem pmem,reuse,seed:lsmdb-1,third run only if an arm's two verdicts disagree
+l07,0,lsmdb-big-values-20kb,lsmdb,big-values-20kb,plainmem pmem,reuse,seed:lsmdb-2,"third bug in the chain: each arm starts from its memory after two fixes (lsmdb-2); run 1 of 2"
+l08,0,lsmdb-big-values-20kb,lsmdb,big-values-20kb,plainmem pmem,reuse,seed:lsmdb-2,"run 2 of 2; starts from the same frozen lsmdb-2"
+l09,if-disagree,lsmdb-big-values-20kb,lsmdb,big-values-20kb,plainmem pmem,reuse,seed:lsmdb-2,third run only if an arm's two verdicts disagree
 q005,0,lsmdb-big-values,lsmdb,big-values,plain prodproxy,reuse,,third big-values pair on the recorded production
 q006,0,lsmdb-restart-loss,lsmdb,restart-loss,plain prodproxy,reuse,,fourth restart-loss pair on the recorded production
 q007,0,lsmdb-merge-stale,lsmdb,merge-stale,plain prodproxy,reuse,,third merge-stale pair on the recorded production

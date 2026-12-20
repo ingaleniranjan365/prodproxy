@@ -52,11 +52,12 @@ RUN="${RUN:-$PP/.prodproxy/lsmdb-experiments/$(date +%Y%m%d-%H%M)-$SCENARIO}"
 mkdir -p "$RUN"
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 fail() { log "STOPPED: $*"; exit 1; }
+. "$PP/suite/memarms.sh"
 SIG="$EXP/signals"
 PROD_PIDS=()
 cleanup() {
   for p in "${PROD_PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done
-  for port in 8081 8082 8083 8084 8090; do
+  for port in 8081 8082 8083 8084 8085 8086 8090; do
     for p in $(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null); do kill "$p" 2>/dev/null || true; done
   done
 }
@@ -68,7 +69,7 @@ for c in claude java python3 uv rsync lsof git; do command -v "$c" >/dev/null ||
 case " $ARMS " in *" stated "*) [ -n "${STATED_FACTS:-}" ] || fail "the stated arm needs STATED_FACTS in scenario $SCENARIO" ;; esac
 case " $ARMS " in *" memory "*) [ -d "${MEMORY_FROM:-}/lsmdb/fixes" ] || fail "the memory arm needs MEMORY_FROM: a memory folder with lsmdb/fixes in it, recorded by an earlier run" ;; esac
 [ -z "${SIGNALS_FROM:-}" ] || [ -d "$SIGNALS_FROM" ] || fail "SIGNALS_FROM $SIGNALS_FROM does not exist"
-for port in 8081 8082 8083 8084 8090 8095 9464; do
+for port in 8081 8082 8083 8084 8085 8086 8090 8095 9464; do
   lsof -nP -t -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 && fail "port $port is in use (lsof -i tcp:$port)"
 done
 free_gb=$(( $(df -k "$HOME" | awk 'NR==2 {print $4}') / 1024 / 1024 ))
@@ -103,7 +104,7 @@ c = json.load(open(p)); c.setdefault("http", {})["port"] = int(sys.argv[2]); jso
 PY
 }
 for d in prod $(for a in $ARMS; do echo "trial-$a"; done); do cp -R "$EXP/original" "$EXP/$d"; done
-port_of() { case "$1" in plain) echo 8081 ;; prodproxy) echo 8082 ;; memory) echo 8083 ;; stated) echo 8084 ;; *) fail "unknown arm $1 (plain, prodproxy, memory, stated)" ;; esac; }
+port_of() { case "$1" in plain) echo 8081 ;; prodproxy) echo 8082 ;; memory) echo 8083 ;; stated) echo 8084 ;; plainmem) echo 8085 ;; pmem) echo 8086 ;; *) fail "unknown arm $1 (plain, prodproxy, memory, stated, plainmem, pmem)" ;; esac; }
 setport "$EXP/prod" 8090; for a in $ARMS; do setport "$EXP/trial-$a" "$(port_of "$a")"; done
 for d in $(for a in $ARMS; do echo "trial-$a"; done); do
   (cd "$EXP/$d" && git init -q -b main && git add -A && git -c user.name=trial -c user.email=trial@example.com commit -q -m "LSM-DB")
@@ -177,11 +178,12 @@ blind() { for d in "$HOME"/.claude/projects/*lsmdb-exp*; do [ -d "$d" ] && rm -r
 agent() {  # $1 = arm
   local arm="$1" T="$EXP/trial-$1" OUT="$RUN/$1" prompt="$TICKET" tools=("${TOOLS[@]}")
   mkdir -p "$OUT" "$T/.home"
+  if is_mem_arm "$arm"; then mem_setup "$arm" "$T" "$OUT"; fi
   if [ "$arm" = memory ]; then  # prodproxy with the memory of earlier fixes on this project (a copy: the seed stays as it was)
     [ -d "${MEMORY_FROM:-}" ] || fail "the memory arm needs MEMORY_FROM: a project memory folder recorded by an earlier run"
     rm -rf "$T/.knowledge"; mkdir -p "$T/.knowledge"; cp -R "$MEMORY_FROM/." "$T/.knowledge/"
   fi
-  if [ "$arm" = prodproxy ] || [ "$arm" = memory ] || [ "$arm" = stated ]; then
+  if [ "$arm" = prodproxy ] || [ "$arm" = memory ] || [ "$arm" = pmem ] || [ "$arm" = stated ]; then
     mkdir -p "$T/.prodproxy"
     mkdir -p "$EXP/harness/examples/lsmdb"
     cp "$PP/examples/lsmdb/supervisor.py" "$PP/examples/lsmdb/workload.py" "$EXP/harness/examples/lsmdb/"
@@ -199,8 +201,8 @@ open(p, "w").write("# prodproxy with stated facts only: no production signals ar
 PY
     fi
     printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_ANSWERS": "%s", "PRODPROXY_OUT": "%s", "PRODPROXY_PLAIN_FIRST": "off", "PRODPROXY_KNOWLEDGE": "%s", "PRODPROXY_KNOWLEDGE_DIR": "%s", "PRODPROXY_PROJECT_ID": "lsmdb", "JAVA_HOME": "%s", "GRADLE_USER_HOME": "%s"}}}}\n' \
-      "$PP" "$T/.prodproxy/answers.yaml" "$T/.prodproxy/mcp" "$([ "$arm" = memory ] || [ -n "${TRIAL_KNOWLEDGE_DIR:-}" ] && echo on || echo off)" \
-      "$([ "$arm" = memory ] && echo "$T/.knowledge" || echo "${TRIAL_KNOWLEDGE_DIR:-$T/.knowledge}")" "$JAVA_HOME" "$HOME/.gradle" > "$OUT/mcp.json"
+      "$PP" "$T/.prodproxy/answers.yaml" "$T/.prodproxy/mcp" "$([ "$arm" = memory ] || [ "$arm" = pmem ] || [ -n "${TRIAL_KNOWLEDGE_DIR:-}" ] && echo on || echo off)" \
+      "$( { [ "$arm" = memory ] || [ "$arm" = pmem ]; } && echo "$T/.knowledge" || echo "${TRIAL_KNOWLEDGE_DIR:-$T/.knowledge}")" "$JAVA_HOME" "$HOME/.gradle" > "$OUT/mcp.json"
     prompt="$prompt
 
 $WITH_PP"
@@ -211,9 +213,11 @@ $WITH_PP"
   printf '%s\n' "$prompt" > "$OUT/ticket.txt"
   local t0; t0=$(date +%s)
   # JAVA_TOOL_OPTIONS: any server the agent starts keeps its data in the trial folder, not in ~/data
-  (cd "$T" && env MCP_TOOL_TIMEOUT=1800000 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 GRADLE_USER_HOME="$HOME/.gradle" \
+  local settings="$BLIND_SETTINGS" memenv=(CLAUDE_CODE_DISABLE_AUTO_MEMORY=1)
+  if is_mem_arm "$arm"; then settings="$(mem_settings "$T")"; memenv=(-u CLAUDE_CODE_DISABLE_AUTO_MEMORY); fi
+  (cd "$T" && env "${memenv[@]}" MCP_TOOL_TIMEOUT=1800000 GRADLE_USER_HOME="$HOME/.gradle" \
     JAVA_TOOL_OPTIONS="-Duser.home=$T/.home" claude -p "$prompt" --model "$MODEL" \
-    --mcp-config "$OUT/mcp.json" --strict-mcp-config --setting-sources project,local --settings "$BLIND_SETTINGS" \
+    --mcp-config "$OUT/mcp.json" --strict-mcp-config --setting-sources project,local --settings "$settings" \
     --no-session-persistence --allowedTools "${tools[@]}" --output-format stream-json --verbose --max-turns 250 \
     > "$OUT/session.jsonl" 2> "$OUT/stderr.log") &
   local pid=$! waited=0
@@ -223,9 +227,10 @@ $WITH_PP"
   done
   wait "$pid" 2>/dev/null || true
   echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
-  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' ':(exclude).knowledge' > "$OUT/fix.diff"
+  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' ':(exclude).knowledge' ':(exclude).automem' > "$OUT/fix.diff"
    git diff -- src > "$OUT/source.diff"; git reset -q)
   [ -f "$T/.prodproxy/mcp/CONTEXT.md" ] && cp "$T/.prodproxy/mcp/CONTEXT.md" "$OUT/CONTEXT.md"
+  if is_mem_arm "$arm"; then mem_collect "$arm" "$T" "$OUT"; fi
   local kdir; kdir="$([ "$arm" = memory ] && echo "$T/.knowledge" || echo "${TRIAL_KNOWLEDGE_DIR:-}")"
   [ "$arm" != plain ] && [ -n "$kdir" ] && [ -d "$kdir" ] && cp -R "$kdir" "$OUT/knowledge"  # what it read and recorded
   log "$arm: done in $(cat "$OUT/seconds")s, $(wc -l < "$OUT/fix.diff" | tr -d ' ') diff lines"
@@ -242,7 +247,7 @@ done
 log "both agents are working; first minute ok"
 for p in "${APIDS[@]}"; do wait "$p" || true; done
 blind
-for port in 8081 8082 8083 8084; do for p in $(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null); do kill "$p" 2>/dev/null || true; done; done
+for port in 8081 8082 8083 8084 8085 8086; do for p in $(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null); do kill "$p" 2>/dev/null || true; done; done
 
 log "production at the end: $(curl -s http://127.0.0.1:9464/metrics | grep -E 'requests_total|missing_reads|stale_reads|restarts|wal_bytes' | tr '\n' ' ')"
 cp "$SIG/deploys.jsonl" "$SIG/events.jsonl" "$RUN/" 2>/dev/null || true

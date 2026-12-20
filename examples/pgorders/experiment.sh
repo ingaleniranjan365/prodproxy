@@ -50,12 +50,13 @@ RUN="${RUN:-$EXPS/$(date +%Y%m%d-%H%M)-phantom}"
 mkdir -p "$RUN"
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 fail() { log "STOPPED: $*"; exit 1; }
+. "$PP/suite/memarms.sh"
 SIG="$EXP/signals"
 PROD_PIDS=()
 PG_MODE=""
 cleanup() {
   for p in "${PROD_PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done
-  for port in 8081 8082 8083 8084 8085 8086 8087 8088 8090 8091 9464; do
+  for port in 8081 8082 8083 8084 8085 8086 8087 8088 8090 8091 8097 8098 8099 8100 9464; do
     for p in $(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null); do kill "$p" 2>/dev/null || true; done
   done
 }
@@ -69,7 +70,7 @@ trap 'cleanup; stop_pg' EXIT
 
 # --- checks ---
 for c in claude node npm python3 uv rsync lsof git curl; do command -v "$c" >/dev/null || fail "$c is not installed"; done
-for port in 8081 8082 8083 8084 8085 8086 8087 8088 8090 8091 8095 8096 9464 $([ -n "${PG_EXTERNAL:-}" ] || echo "$PG_PORT"); do
+for port in 8081 8082 8083 8084 8085 8086 8087 8088 8090 8091 8095 8096 8097 8098 8099 8100 9464 $([ -n "${PG_EXTERNAL:-}" ] || echo "$PG_PORT"); do
   lsof -nP -t -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 && fail "port $port is in use (lsof -i tcp:$port)"
 done
 free_gb=$(( $(df -k "$HOME" | awk 'NR==2 {print $4}') / 1024 / 1024 ))
@@ -120,8 +121,8 @@ configure() {  # $1 = copy, $2 = API port, $3 = warehouse port, $4 = database: t
   sed -i.bak -e "s/PGDATABASE || 'orders'/PGDATABASE || '$4'/" -e "s/PGPORT || 5432/PGPORT || $PG_PORT/" "$1/db.js"
   rm -f "$1"/*.bak
 }
-port_of() { case "$1" in plain) echo 8081 ;; prodproxy) echo 8082 ;; memory) echo 8085 ;; stated) echo 8087 ;; *) fail "unknown arm $1" ;; esac; }
-wport_of() { case "$1" in plain) echo 8083 ;; prodproxy) echo 8084 ;; memory) echo 8086 ;; stated) echo 8088 ;; esac; }
+port_of() { case "$1" in plain) echo 8081 ;; prodproxy) echo 8082 ;; memory) echo 8085 ;; stated) echo 8087 ;; plainmem) echo 8097 ;; pmem) echo 8099 ;; *) fail "unknown arm $1" ;; esac; }
+wport_of() { case "$1" in plain) echo 8083 ;; prodproxy) echo 8084 ;; memory) echo 8086 ;; stated) echo 8088 ;; plainmem) echo 8098 ;; pmem) echo 8100 ;; esac; }
 
 # --- blind copies: no git history, no tests, no node_modules ---
 rm -rf "$EXP/original" "$EXP/prod" "$EXP"/trial-* "$SIG"
@@ -198,11 +199,12 @@ blind() { for d in "$HOME"/.claude/projects/*pgorders-exp*; do [ -d "$d" ] && rm
 agent() {  # $1 = arm
   local arm="$1" T="$EXP/trial-$1" OUT="$RUN/$1" prompt="$TICKET" tools=("${TOOLS[@]}")
   mkdir -p "$OUT" "$T/.home"
+  if is_mem_arm "$arm"; then mem_setup "$arm" "$T" "$OUT"; fi
   if [ "$arm" = memory ]; then
     [ -d "${MEMORY_FROM:-}" ] || fail "the memory arm needs MEMORY_FROM"
     rm -rf "$T/.knowledge"; mkdir -p "$T/.knowledge"; cp -R "$MEMORY_FROM/." "$T/.knowledge/"
   fi
-  if [ "$arm" = prodproxy ] || [ "$arm" = memory ] || [ "$arm" = stated ]; then
+  if [ "$arm" = prodproxy ] || [ "$arm" = memory ] || [ "$arm" = pmem ] || [ "$arm" = stated ]; then
     mkdir -p "$T/.prodproxy" "$EXP/harness/examples/pgorders"
     cp "$PP/examples/pgorders/workload.py" "$PP/examples/pgorders/run-replica.sh" "$EXP/harness/examples/pgorders/"
     sed -e "s#__SIGNALS__#$SIG#g; s#__TRIAL__#$T#g; s#__PP__/#$EXP/harness/#g; s#__WPORT__#$(wport_of "$arm")#g; s#__PORT__#$(port_of "$arm")#g; s#__WAREHOUSE_MS__#$PROD_WAREHOUSE_MS#g; s#__PGPORT__#$PG_PORT#g; s#__PSQL__#$PSQL#g; s#__DB__#orders_$arm#g" \
@@ -225,8 +227,8 @@ open(p, "w").write("# prodproxy with stated facts only: no production signals ar
 PY
     fi
     printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_ANSWERS": "%s", "PRODPROXY_OUT": "%s", "PRODPROXY_PLAIN_FIRST": "off", "PRODPROXY_KNOWLEDGE": "%s", "PRODPROXY_KNOWLEDGE_DIR": "%s", "PRODPROXY_PROJECT_ID": "pgorders", "PGUSER": "postgres", "PGHOST": "127.0.0.1"}}}}\n' \
-      "$PP" "$T/.prodproxy/answers.yaml" "$T/.prodproxy/mcp" "$([ "$arm" = memory ] || [ -n "${TRIAL_KNOWLEDGE_DIR:-}" ] && echo on || echo off)" \
-      "$([ "$arm" = memory ] && echo "$T/.knowledge" || echo "${TRIAL_KNOWLEDGE_DIR:-$T/.knowledge}")" > "$OUT/mcp.json"
+      "$PP" "$T/.prodproxy/answers.yaml" "$T/.prodproxy/mcp" "$([ "$arm" = memory ] || [ "$arm" = pmem ] || [ -n "${TRIAL_KNOWLEDGE_DIR:-}" ] && echo on || echo off)" \
+      "$( { [ "$arm" = memory ] || [ "$arm" = pmem ]; } && echo "$T/.knowledge" || echo "${TRIAL_KNOWLEDGE_DIR:-$T/.knowledge}")" > "$OUT/mcp.json"
     prompt="$prompt
 
 $WITH_PP"
@@ -236,8 +238,10 @@ $WITH_PP"
   fi
   printf '%s\n' "$prompt" > "$OUT/ticket.txt"
   local t0; t0=$(date +%s)
-  (cd "$T" && env MCP_TOOL_TIMEOUT=1800000 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 PGUSER=postgres claude -p "$prompt" --model "$MODEL" \
-    --mcp-config "$OUT/mcp.json" --strict-mcp-config --setting-sources project,local --settings "$BLIND_SETTINGS" \
+  local settings="$BLIND_SETTINGS" memenv=(CLAUDE_CODE_DISABLE_AUTO_MEMORY=1)
+  if is_mem_arm "$arm"; then settings="$(mem_settings "$T")"; memenv=(-u CLAUDE_CODE_DISABLE_AUTO_MEMORY); fi
+  (cd "$T" && env "${memenv[@]}" MCP_TOOL_TIMEOUT=1800000 PGUSER=postgres claude -p "$prompt" --model "$MODEL" \
+    --mcp-config "$OUT/mcp.json" --strict-mcp-config --setting-sources project,local --settings "$settings" \
     --no-session-persistence --allowedTools "${tools[@]}" --output-format stream-json --verbose --max-turns 250 \
     > "$OUT/session.jsonl" 2> "$OUT/stderr.log") &
   local pid=$! waited=0
@@ -247,9 +251,10 @@ $WITH_PP"
   done
   wait "$pid" 2>/dev/null || true
   echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
-  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' ':(exclude).knowledge' ':(exclude)node_modules' > "$OUT/fix.diff"
+  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' ':(exclude).knowledge' ':(exclude).automem' ':(exclude)node_modules' > "$OUT/fix.diff"
    cp "$OUT/fix.diff" "$OUT/source.diff"; git reset -q)
   [ -f "$T/.prodproxy/mcp/CONTEXT.md" ] && cp "$T/.prodproxy/mcp/CONTEXT.md" "$OUT/CONTEXT.md"
+  if is_mem_arm "$arm"; then mem_collect "$arm" "$T" "$OUT"; fi
   local kdir; kdir="$([ "$arm" = memory ] && echo "$T/.knowledge" || echo "${TRIAL_KNOWLEDGE_DIR:-}")"
   [ "$arm" != plain ] && [ -n "$kdir" ] && [ -d "$kdir" ] && cp -R "$kdir" "$OUT/knowledge"
   log "$arm: done in $(cat "$OUT/seconds")s, $(wc -l < "$OUT/fix.diff" | tr -d ' ') diff lines"

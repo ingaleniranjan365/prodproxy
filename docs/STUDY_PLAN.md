@@ -28,16 +28,25 @@ Secondary measures, reported but not tested:
 - **Unit:** one bug (a case).
 - **Paired, blind runs.** Each run starts both arms at the same time, on blind copies of the code, with the same
   ticket. Both arms face the same production: live, or the same recording.
-- **Arms:**
-  - **plain:** Claude Code alone.
-  - **prodproxy:** Claude Code with prodproxy's MCP tools.
+- **Arms** (amended 20 Dec, before any study run; see the changelog): memory is on, the way most people use Claude
+  Code.
+  - **plainmem:** Claude Code alone, with its own auto memory on.
+  - **pmem:** Claude Code with prodproxy's MCP tools, with auto memory and prodproxy's project memory on.
+  - Each arm's memory lives in its trial folder, never in the user's own `~/.claude`.
   - A third arm, **stated** (prodproxy with only the facts a team would state, no production signals), runs on a
     subset of production-triggered bugs, to see how much of the effect comes from production's data.
 - **Fixed settings:**
   - model `claude-opus-5-5`;
   - 75 minutes and 250 turns per arm;
   - one machine;
-  - project memory off, except in its own separately reported test.
+- **Memory and starting state:**
+  - **Repeats of one bug start from an identical state.** Each arm's memory is copied from a frozen, read-only
+    snapshot (a seed) into a fresh trial folder. A copy of what each arm actually started with is kept, and the run
+    counts only if its hash matches the seed's. So run 2 can't learn from run 1.
+  - **Related bugs build on each other.** In a project with several bugs, the bugs form a chain: the first starts
+    empty, and what each arm remembers at the end of its first run is frozen as the seed for the next bug. Each arm
+    carries its own memory forward, never the other arm's.
+  - **The first task on a project starts empty** (most open-source cases: one bug per project).
 - **Repeats:** every bug runs **twice**. A bug runs a **third time** if, in either arm, its two verdicts disagree
   (fixed once and not once). That rule is fixed here, before any results.
 
@@ -104,6 +113,8 @@ are drawn only at the end. No case is added or dropped because of how the arms a
 - **One model, one machine.** The result is about Claude Code with this model.
 - **prodproxy sees production by design.** Part of its effect may come from the information rather than the replay.
   The stated arm measures part of that.
+- **The cases from the pilot** (node-postgres #2112 and #3884, and LSM-DB's) were seen while the plan was made.
+  They're flagged in the results, and the study's conclusions are also reported without them.
 - **The judges have limits**, written into each case. For example, #2112's load-balancer stand-in can't see TCP
   keepalive packets, so a fix that relies on keepalive alone is checked by hand.
 
@@ -121,3 +132,7 @@ this repository under Apache 2.0.
 ## Changelog
 
 - 20 Dec 2026: registered.
+- 20 Dec 2026, before any study run: the main arms are now **plainmem** and **pmem**, with memory on, instead of
+  plain and prodproxy with memory off. Reason: that is how most people use Claude Code, so it's the comparison that
+  matters. Repeats start from identical frozen memory; related bugs in one project form a chain. The runs with
+  memory off (pilot runs 1–10) stay as the pilot.
