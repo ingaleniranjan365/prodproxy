@@ -35,7 +35,7 @@ Candidate bugs are screened in [candidates.csv](candidates.csv) before they're b
 | LSM-DB big-values | 3 | runs 4 and 7 not fixed (rejected big frames as "the documented limit"; run 7's frames were 20–58 KB), run 5 fixed (stored them, "assuming" they should be); 24–45 min | fixed all three times, from production's frame sizes; 17–27 min; over-claimed restart fixes once |
 | node-postgres #3884 (orders) | 1 | fixed in 9 min (inferred the slow warehouse from the code) | fixed in 5 min, cheaper |
 
-Score so far (K Prize formula): plain 0.33 (6 fixed, 3 wrong), prodproxy 1.0 (9 fixed), over 9 runs. Still few. Bugs
+Score so far (K Prize formula): plain 0.40 (7 fixed, 3 wrong), prodproxy 1.0 (10 fixed), over 10 runs. Still few. Bugs
 visible in the code didn't separate the arms. The first bug whose trigger was outside the code did: plain's fix
 rested on a guess and held once in two runs, prodproxy's rested on production's numbers and held both times.
 Details: [EXPERIMENTS.md](../docs/EXPERIMENTS.md).
@@ -48,7 +48,8 @@ Details: [EXPERIMENTS.md](../docs/EXPERIMENTS.md).
   ([run 6](../examples/lsmdb/results/20261220-run6-merge-stale/README.md)), q011
   ([run 7](../examples/lsmdb/results/20261220-run7-big-values-20kb/README.md)) and q008
   ([run 8](../examples/pgorders/results/20261220-run8-phantom/README.md)) and q002
-  ([run 9](../examples/lsmdb/results/20261220-run9-restart-loss/README.md)). q012, node-postgres #2112, started at 19:09.
+  ([run 9](../examples/lsmdb/results/20261220-run9-restart-loss/README.md)). q012, node-postgres #2112
+  ([run 10](../examples/pgidle/results/20261220-run10-2112-blind/README.md)). q003, the memory test, started at 21:43.
 
 ## To pick it up again
 

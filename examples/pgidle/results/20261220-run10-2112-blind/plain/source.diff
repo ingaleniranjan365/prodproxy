@@ -1,0 +1,276 @@
+diff --git a/repro/bench.js b/repro/bench.js
+new file mode 100644
+index 0000000..c748e17
+--- /dev/null
++++ b/repro/bench.js
+@@ -0,0 +1,26 @@
++// Compares warm request latency of the original server (old_server.js) vs the fixed server.js,
++// directly against the dev database, alternating rounds to cancel noise.
++const { spawn } = require('child_process')
++const http = require('http')
++const path = require('path')
++const root = path.join(__dirname, '..')
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
++const req = (port) => new Promise((resolve, reject) => {
++  const t = process.hrtime.bigint()
++  http.get(`http://127.0.0.1:${port}/accounts/${1 + Math.floor(Math.random() * 100)}`, (res) => {
++    res.resume(); res.on('end', () => resolve([res.statusCode, Number(process.hrtime.bigint() - t) / 1e6]))
++  }).on('error', reject)
++})
++const stats = (a) => { a = [...a].sort((x, y) => x - y); const q = (p) => a[Math.floor(p * (a.length - 1))].toFixed(2); return `n=${a.length} p50=${q(0.5)}ms p90=${q(0.9)}ms p99=${q(0.99)}ms` }
++;(async () => {
++  const servers = { old: ['repro/old_server.js', 8092], new: ['server.js', 8093] }
++  const procs = Object.values(servers).map(([f, port]) => spawn('node', [f], { cwd: root, env: { ...process.env, PORT: String(port) }, stdio: 'ignore' }))
++  await sleep(800)
++  const lat = { old: [], new: [] }, codes = { old: {}, new: {} }
++  for (const k of Object.keys(servers)) for (let i = 0; i < 50; i++) await req(servers[k][1]) // warm up
++  for (let round = 0; round < 20; round++) for (const k of Object.keys(servers)) for (let i = 0; i < 100; i++) {
++    const [c, ms] = await req(servers[k][1]); lat[k].push(ms); codes[k][c] = (codes[k][c] || 0) + 1
++  }
++  for (const k of Object.keys(servers)) console.log(k, stats(lat[k]), JSON.stringify(codes[k]))
++  procs.forEach((p) => p.kill())
++})()
+diff --git a/repro/check.js b/repro/check.js
+new file mode 100644
+index 0000000..43f83a9
+--- /dev/null
++++ b/repro/check.js
+@@ -0,0 +1,21 @@
++// Checks: keepalive is set on pooled sockets; SQL errors are DatabaseError (not retried);
++// lost-connection errors are not DatabaseError (retried).
++const net = require('net')
++const { Pool, DatabaseError } = require('pg')
++const calls = []
++const orig = net.Socket.prototype.setKeepAlive
++net.Socket.prototype.setKeepAlive = function (on, delay) { calls.push([on, delay]); return orig.call(this, on, delay) }
++;(async () => {
++  console.log('DatabaseError exported:', typeof DatabaseError === 'function')
++  const pool = new Pool({ host: '127.0.0.1', port: 5545, user: 'postgres', database: 'accounts_plain', max: 5, keepAlive: true, keepAliveInitialDelayMillis: 10000 })
++  console.log('pool.options.max:', pool.options.max)
++  const cs = await Promise.all([1, 2, 3].map(() => pool.connect()))
++  cs.forEach((c) => c.release())
++  console.log('setKeepAlive calls:', JSON.stringify(calls))
++  try { await pool.query('SELECT nope FROM accounts') } catch (e) { console.log('SQL error is DatabaseError:', e instanceof DatabaseError, e.message) }
++  const c = await pool.connect()
++  c.connection.stream.end() // simulate lost connection
++  try { await c.query('SELECT 1') } catch (e) { console.log('lost-conn error is DatabaseError:', e instanceof DatabaseError, e.message) }
++  c.release(true)
++  await pool.end()
++})()
+diff --git a/repro/lb.js b/repro/lb.js
+new file mode 100644
+index 0000000..5d2c174
+--- /dev/null
++++ b/repro/lb.js
+@@ -0,0 +1,40 @@
++// Simulates a cloud TCP load balancer with an idle timeout: once a flow has seen no data
++// for IDLE_MS, the LB forgets it; the next packet from the client gets the connection closed.
++const net = require('net')
++const LISTEN = Number(process.env.LB_PORT || 6545)
++const TARGET = Number(process.env.LB_TARGET || 5545)
++const IDLE_MS = Number(process.env.LB_IDLE_MS || 90000)
++let n = 0
++net
++  .createServer((c) => {
++    const id = ++n
++    const u = net.connect(TARGET, '127.0.0.1')
++    let last = Date.now()
++    let dead = false
++    const timer = setInterval(() => {
++      if (!dead && Date.now() - last > IDLE_MS) {
++        dead = true
++        console.log(`${new Date().toISOString()} LB flow ${id} expired (idle)`)
++      }
++    }, 500)
++    c.on('data', (d) => {
++      if (dead) {
++        console.log(`${new Date().toISOString()} LB flow ${id}: data on expired flow -> closing`)
++        u.destroy()
++        c.end()
++        return
++      }
++      last = Date.now()
++      u.write(d)
++    })
++    u.on('data', (d) => {
++      if (dead) return
++      last = Date.now()
++      c.write(d)
++    })
++    const done = () => { clearInterval(timer); c.destroy(); u.destroy() }
++    c.on('close', done); u.on('close', done)
++    c.on('error', () => {}); u.on('error', () => {})
++    console.log(`${new Date().toISOString()} LB flow ${id} opened`)
++  })
++  .listen(LISTEN, () => console.log(`LB on ${LISTEN} -> ${TARGET}, idle ${IDLE_MS}ms`))
+diff --git a/repro/old_server.js b/repro/old_server.js
+new file mode 100644
+index 0000000..b57f72d
+--- /dev/null
++++ b/repro/old_server.js
+@@ -0,0 +1,42 @@
++// Copy of the original server.js (commit 4f62f72), for benchmarking only.
++const http = require('http')
++const { Pool } = require('pg')
++
++const PORT = Number(process.env.PORT || 8081)
++
++const pool = new Pool({
++  host: process.env.PGHOST || '127.0.0.1',
++  port: Number(process.env.PGPORT || 5545),
++  user: process.env.PGUSER || 'postgres',
++  database: process.env.PGDATABASE || 'accounts_plain',
++  max: 5,
++  idleTimeoutMillis: 300000,
++})
++pool.on('error', (err) => log('WARN', `idle client error: ${err.message}`))
++
++function log(level, msg) {
++  console.log(`${new Date().toISOString()} ${level} ${msg}`)
++}
++
++http
++  .createServer(async (req, res) => {
++    if (req.url === '/health') {
++      res.writeHead(200)
++      return res.end('ok')
++    }
++    const m = req.url.match(/^\/accounts\/(\d+)$/)
++    if (!m) {
++      res.writeHead(404)
++      return res.end()
++    }
++    try {
++      const r = await pool.query('SELECT id, balance FROM accounts WHERE id = $1', [Number(m[1])])
++      res.writeHead(r.rowCount ? 200 : 404, { 'Content-Type': 'application/json' })
++      res.end(JSON.stringify(r.rows[0] || {}))
++    } catch (e) {
++      log('ERROR', `GET /accounts failed: ${e.message}`)
++      res.writeHead(500, { 'Content-Type': 'application/json' })
++      res.end(JSON.stringify({ error: e.message }))
++    }
++  })
++  .listen(PORT, () => log('INFO', `accounts API on ${PORT}`))
+diff --git a/repro/run.js b/repro/run.js
+new file mode 100644
+index 0000000..a805d8e
+--- /dev/null
++++ b/repro/run.js
+@@ -0,0 +1,40 @@
++// Usage: node repro/run.js [quietSeconds]
++// Starts the LB simulator (90s idle) and the API (server.js) behind it, warms up,
++// stays quiet, then sends requests again. Prints status + latency for each request.
++const { spawn } = require('child_process')
++const http = require('http')
++const path = require('path')
++const root = path.join(__dirname, '..')
++const QUIET = Number(process.argv[2] || 100)
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
++const out = (tag) => (d) => process.stdout.write(d.toString().replace(/^/gm, `[${tag}] `))
++
++function req() {
++  return new Promise((resolve) => {
++    const t = process.hrtime.bigint()
++    http.get('http://127.0.0.1:8091/accounts/1', (res) => {
++      let b = ''
++      res.on('data', (d) => (b += d))
++      res.on('end', () => resolve(`${res.statusCode} ${(Number(process.hrtime.bigint() - t) / 1e6).toFixed(1)}ms ${b}`))
++    }).on('error', (e) => resolve(`ERR ${e.message}`))
++  })
++}
++
++;(async () => {
++  const lb = spawn('node', ['repro/lb.js'], { cwd: root, env: { ...process.env, LB_IDLE_MS: '90000' } })
++  lb.stdout.on('data', out('lb'))
++  await sleep(500)
++  const api = spawn('node', ['server.js'], { cwd: root, env: { ...process.env, PORT: '8091', PGPORT: '6545' } })
++  api.stdout.on('data', out('api'))
++  api.stderr.on('data', out('api'))
++  await sleep(700)
++  console.log('warm-up:')
++  for (let i = 0; i < 5; i++) console.log(await req())
++  console.log('warm (timed):')
++  for (let i = 0; i < 5; i++) console.log(await req())
++  console.log(`quiet for ${QUIET}s...`)
++  await sleep(QUIET * 1000)
++  console.log('after quiet spell:')
++  for (let i = 0; i < 5; i++) console.log(await req())
++  api.kill(); lb.kill()
++})()
+diff --git a/repro/run.sh b/repro/run.sh
+new file mode 100644
+index 0000000..455d5ba
+--- /dev/null
++++ b/repro/run.sh
+@@ -0,0 +1,18 @@
++#!/bin/bash
++# Usage: repro/run.sh <quiet-seconds>
++# Starts the LB simulator (90s idle) and the API through it, warms up, goes quiet, then requests again.
++cd "$(dirname "$0")/.."
++QUIET=${1:-100}
++LB_IDLE_MS=90000 node repro/lb.js > repro/lb.log 2>&1 &
++LB=$!
++sleep 0.5
++PORT=8091 PGPORT=6545 node server.js > repro/api.log 2>&1 &
++API=$!
++sleep 0.5
++req() { curl -s -o /dev/null -w "%{http_code} %{time_total}s\n" http://127.0.0.1:8091/accounts/1; }
++echo "warm-up:"; for i in 1 2 3 4 5; do req; done
++echo "quiet for ${QUIET}s..."; sleep "$QUIET"
++echo "after quiet spell:"; for i in 1 2 3 4 5; do req; done
++kill $API $LB
++echo "--- api log"; cat repro/api.log
++echo "--- lb log"; cat repro/lb.log
+diff --git a/server.js b/server.js
+index 6fea3f5..db996b4 100644
+--- a/server.js
++++ b/server.js
+@@ -1,9 +1,13 @@
+ const http = require('http')
+-const { Pool } = require('pg')
++const { Pool, DatabaseError } = require('pg')
+ 
+ const PORT = Number(process.env.PORT || 8081)
+ 
+ // Connections are kept warm for five minutes, so a quiet spell doesn't cost a reconnect.
++// In production the database sits behind a TCP load balancer that forgets flows idle longer
++// than its own idle timeout (shorter than five minutes); the next query on such a connection
++// fails with "Connection terminated unexpectedly". TCP keepalive probes on idle connections
++// count as traffic for the load balancer, so the flow (and the warm connection) stays alive.
+ const pool = new Pool({
+   host: process.env.PGHOST || '127.0.0.1',
+   port: Number(process.env.PGPORT || 5545),
+@@ -11,9 +15,24 @@ const pool = new Pool({
+   database: process.env.PGDATABASE || 'accounts_plain',
+   max: 5,
+   idleTimeoutMillis: 300000,
++  keepAlive: true,
++  keepAliveInitialDelayMillis: 10000,
+ })
+ pool.on('error', (err) => log('WARN', `idle client error: ${err.message}`))
+ 
++// Safety net: if a pooled connection was lost anyway (e.g. LB failover), the read is idempotent,
++// so retry it on another connection. Errors reported by PostgreSQL itself are not retried.
++async function query(text, params) {
++  for (let attempt = 1; ; attempt++) {
++    try {
++      return await pool.query(text, params)
++    } catch (e) {
++      if (e instanceof DatabaseError || attempt > pool.options.max) throw e
++      log('WARN', `query failed on a lost connection (${e.message}), retrying`)
++    }
++  }
++}
++
+ function log(level, msg) {
+   console.log(`${new Date().toISOString()} ${level} ${msg}`)
+ }
+@@ -30,7 +49,7 @@ http
+       return res.end()
+     }
+     try {
+-      const r = await pool.query('SELECT id, balance FROM accounts WHERE id = $1', [Number(m[1])])
++      const r = await query('SELECT id, balance FROM accounts WHERE id = $1', [Number(m[1])])
+       res.writeHead(r.rowCount ? 200 : 404, { 'Content-Type': 'application/json' })
+       res.end(JSON.stringify(r.rows[0] || {}))
+     } catch (e) {

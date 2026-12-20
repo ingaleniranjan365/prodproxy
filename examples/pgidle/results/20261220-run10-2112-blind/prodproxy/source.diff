@@ -1,0 +1,27 @@
+diff --git a/server.js b/server.js
+index d0c4069..0285fae 100644
+--- a/server.js
++++ b/server.js
+@@ -3,14 +3,20 @@ const { Pool } = require('pg')
+ 
+ const PORT = Number(process.env.PORT || 8082)
+ 
+-// Connections are kept warm for five minutes, so a quiet spell doesn't cost a reconnect.
++// In production the database sits behind a cloud TCP load balancer that drops connections idle for 120 s.
++// An idle pooled connection must be closed by us before that happens, otherwise the next query on it fails
++// with "Connection terminated unexpectedly". Keep idleTimeoutMillis well below the balancer's timeout
++// (override with PG_IDLE_TIMEOUT_MS if the balancer's setting changes). TCP keepalive is enabled as well,
++// so the balancer sees traffic on idle connections and dead peers are detected.
+ const pool = new Pool({
+   host: process.env.PGHOST || '127.0.0.1',
+   port: Number(process.env.PGPORT || 5545),
+   user: process.env.PGUSER || 'postgres',
+   database: process.env.PGDATABASE || 'accounts_prodproxy',
+   max: 5,
+-  idleTimeoutMillis: 300000,
++  idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 60000),
++  keepAlive: true,
++  keepAliveInitialDelayMillis: 30000,
+ })
+ pool.on('error', (err) => log('WARN', `idle client error: ${err.message}`))
+ 

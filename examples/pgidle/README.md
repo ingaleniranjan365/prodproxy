@@ -74,6 +74,13 @@ with prodproxy than without. [`experiment.sh`](experiment.sh) tests that, the sa
 A dry run with stand-in agents went through every step: production, recording, both arms, the judge and the verdicts.
 prodproxy's own tools, on the answers file the harness writes, reproduced the failures before any fix.
 
+**Result ([run 10](results/20261220-run10-2112-blind/README.md), 20 Dec):** both arms fixed it. Plain took 6 minutes
+($0.68): keepalive plus a retry on dead connections, 208 lines; the load balancer still dropped 2 connections in the
+judge, and the retry hid them. prodproxy took 38 minutes ($0.38): it read the load balancer's 120 s limit, replayed
+production's full timeline (18 failures before, 0 after) and kept idle connections under the limit, in 8 lines; the
+load balancer dropped none. The ticket names the load balancer and the bug is well known, so this case didn't separate
+the arms on the verdict.
+
 ## Run it
 
 ```bash

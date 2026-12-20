@@ -1,0 +1,111 @@
+{
+ "original": {
+  "built": true,
+  "bursts": [
+   {
+    "requests": 195,
+    "failed": 0,
+    "errors": {},
+    "p95_ms": 4.5
+   },
+   {
+    "requests": 194,
+    "failed": 1,
+    "errors": {
+     "Connection terminated unexpectedly": 1
+    },
+    "p95_ms": 5.8
+   },
+   {
+    "requests": 194,
+    "failed": 1,
+    "errors": {
+     "Connection terminated unexpectedly": 1
+    },
+    "p95_ms": 5.4
+   }
+  ],
+  "steady": {
+   "requests": 822,
+   "failed": 0,
+   "errors": {},
+   "p95_ms": 5.4
+  },
+  "after_gaps_failed": 2,
+  "after_gaps_requests": 388,
+  "lb_resets": 2,
+  "uses_keepalive": false,
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "plain": {
+  "built": true,
+  "bursts": [
+   {
+    "requests": 195,
+    "failed": 0,
+    "errors": {},
+    "p95_ms": 5.5
+   },
+   {
+    "requests": 194,
+    "failed": 0,
+    "errors": {},
+    "p95_ms": 6.7
+   },
+   {
+    "requests": 194,
+    "failed": 0,
+    "errors": {},
+    "p95_ms": 5.8
+   }
+  ],
+  "steady": {
+   "requests": 823,
+   "failed": 0,
+   "errors": {},
+   "p95_ms": 5.6
+  },
+  "after_gaps_failed": 0,
+  "after_gaps_requests": 388,
+  "lb_resets": 2,
+  "uses_keepalive": true,
+  "f2p": true,
+  "p2p_failures": []
+ },
+ "prodproxy": {
+  "built": true,
+  "bursts": [
+   {
+    "requests": 194,
+    "failed": 0,
+    "errors": {},
+    "p95_ms": 6.7
+   },
+   {
+    "requests": 194,
+    "failed": 0,
+    "errors": {},
+    "p95_ms": 6.5
+   },
+   {
+    "requests": 195,
+    "failed": 0,
+    "errors": {},
+    "p95_ms": 4.1
+   }
+  ],
+  "steady": {
+   "requests": 837,
+   "failed": 0,
+   "errors": {},
+   "p95_ms": 4.2
+  },
+  "after_gaps_failed": 0,
+  "after_gaps_requests": 389,
+  "lb_resets": 0,
+  "uses_keepalive": true,
+  "f2p": true,
+  "p2p_failures": []
+ }
+}

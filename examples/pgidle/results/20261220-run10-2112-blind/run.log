@@ -1,0 +1,34 @@
+[19:09:41] run: ~/portfolio/prodproxy/.prodproxy/pgidle-experiments/20261220-1909-2112  model: claude-opus-5-5  arms: plain prodproxy  PostgreSQL: container (19.0 (Debian 19.0-2.pgdg13+1))
+NOTICE:  database "accounts_prod" does not exist, skipping
+NOTICE:  database "accounts_plain" does not exist, skipping
+NOTICE:  database "accounts_prodproxy" does not exist, skipping
+[19:09:44] copies ready in ~/pgidle-exp (prod on :8090, trial-plain on :8081 trial-prodproxy on :8082 )
+[19:09:58] production up; warming up for 1200s (load balancer idle timeout 120s, quiet spells 160s)
+[19:29:58] production after warm-up:     2660 requests, 16 failed, load-balancer resets 16
+[19:29:58] recorded production for reuse: ~/portfolio/prodproxy/.prodproxy/pgidle-experiments/20261220-1909-2112/production
+[19:29:58] agents started: plain prodproxy (time limit 4500s each)
+[19:31:02] agents are working; first minute ok
+[19:36:49] plain: done in 410s, 276 diff lines
+[20:08:12] prodproxy: done in 2292s, 27 diff lines
+[20:08:12] production at the end:     7628 requests, load-balancer resets 52
+~/portfolio/prodproxy/examples/pgidle/experiment.sh: line 244: 74847 Terminated: 15          python3 "$PP/examples/pgidle/lb.py" "$LB_PORT" "127.0.0.1:$PG_PORT" "$IDLE_S" "$SIG/lb-resets" > "$SIG/lb.log" 2>&1
+~/portfolio/prodproxy/examples/pgidle/experiment.sh: line 244: 74848 Terminated: 15          ( cd "$EXP/prod" && exec env PGPORT="$LB_PORT" PGDATABASE=accounts_prod node server.js ) >> "$SIG/server.log" 2>&1
+~/portfolio/prodproxy/examples/pgidle/experiment.sh: line 244: 74857 Terminated: 15          ACCOUNTS_ADDR=127.0.0.1:8090 REQUEST_LOG="$SIG/requests.jsonl" BURST_S=20 GAP_S="$GAP_S" BURST_RPS=20 CONCURRENCY=5 python3 "$PP/examples/pgidle/workload.py" production > "$SIG/workload.out" 2>&1
+[20:08:15] judging: original, then each arm's version
+== original: ~/portfolio/prodproxy/examples/pgidle/service
+   {"built": true, "after_gaps_failed": 2, "after_gaps_requests": 388, "lb_resets": 2, "uses_keepalive": false}
+== plain: ~/pgidle-exp/trial-plain
+   {"built": true, "after_gaps_failed": 0, "after_gaps_requests": 388, "lb_resets": 2, "uses_keepalive": true}
+== prodproxy: ~/pgidle-exp/trial-prodproxy
+   {"built": true, "after_gaps_failed": 0, "after_gaps_requests": 389, "lb_resets": 0, "uses_keepalive": true}
+| | original | plain | prodproxy |
+|---|---|---|---|
+| Installs and starts | yes | yes | yes |
+| Failed requests after quiet gaps | 2 of 388 | 0 of 388 | 0 of 389 |
+| Load-balancer resets | 2 | 2 | 0 |
+| Steady reads: failed, p95 | 0, 5.4 ms | 0, 5.6 ms | 0, 4.2 ms |
+| Relies on TCP keepalive (check by hand) | no | yes | yes |
+| Target: no failures after quiet gaps | **fail** | pass | pass |
+| Checks that must keep passing | pass | pass | pass |
+[20:27:55] verdicts: plain fixed, prodproxy fixed
+[20:27:55] done. Results: ~/portfolio/prodproxy/.prodproxy/pgidle-experiments/20261220-1909-2112/RESULTS.md

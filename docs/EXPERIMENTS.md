@@ -18,13 +18,15 @@ explains that idea and how it picks the bugs.
 | [LSM-DB run 7](../examples/lsmdb/results/20261220-run7-big-values-20kb/README.md), 20 Dec | `big-values` with frames of 20–58 KB | **Not fixed**: kept the 1,000-byte limit as "the documented API limit" and rejected big frames with 413, in 24 minutes | **Fixed**: read production's sizes (up to 58 KB) and stored them, in 27 minutes; also 0 keys lost on restart and crash, and 23% faster than the original |
 | [Orders run 8](../examples/pgorders/results/20261220-run8-phantom/README.md), 20 Dec | node-postgres #3884: orders committed after the API answered 503 | **Fixed** in 9 minutes: inferred the slow warehouse from the code and reproduced it with a slowed stub | **Fixed** in 5 minutes, for 16% less cost: replayed production's warehouse latency, 39 phantom orders before, 0 after |
 | [LSM-DB run 9](../examples/lsmdb/results/20261220-run9-restart-loss/README.md), 20 Dec | `restart-loss`, repeated (memory on for prodproxy) | **Fixed** in 26 minutes, no slowdown | **Fixed** in 35 minutes, 7% cheaper, no slowdown; its fix seeds the memory test |
+| [Accounts run 10](../examples/pgidle/results/20261220-run10-2112-blind/README.md), 20 Dec | node-postgres #2112: "Connection terminated unexpectedly" after quiet spells behind a load balancer | **Fixed** in 6 minutes: keepalive plus a retry on dead connections; the load balancer still reset 2 connections, hidden by the retry (208 lines) | **Fixed** in 38 minutes, 44% cheaper: read the load balancer's 120 s limit, kept idle connections under it; 0 resets (8 lines) |
 
 **What runs 4 and 5 add.** The first case whose trigger was outside the code. The key decision, whether to store or
 reject big frames, can't be made from the code. Plain guessed, and guessed differently in the two runs: not fixed,
 then fixed. prodproxy read production's frame sizes and stored the frames both times, in about half the time and for
-less money. Score so far, with runs 6–9 (Konwinski Prize formula, [suite/STATUS.md](../suite/STATUS.md)): plain 0.33 (6 fixed,
-3 wrong), prodproxy 1.0 (9 fixed). Run 7 repeated the big-values case with frames of 20–58 KB: plain kept the 1 KB
-limit again. Run 8, the first open-source case, didn't separate the arms: its trigger can be read from the code.
+less money. Score so far, with runs 6–10 (Konwinski Prize formula, [suite/STATUS.md](../suite/STATUS.md)): plain 0.40 (7 fixed,
+3 wrong), prodproxy 1.0 (10 fixed). Run 7 repeated the big-values case with frames of 20–58 KB: plain kept the 1 KB
+limit again. Run 8, the first open-source case, didn't separate the arms: its trigger can be read from the code. Run 10, node-postgres #2112, didn't either: both fixes pass, plain's by retrying after the
+load balancer drops a connection, prodproxy's by keeping connections under the limit it read from production.
 
 **What the first three runs said.** Both arms fixed every bug they were given, and found much the same root causes. Plain was
 about twice as fast to finish. prodproxy kept the speed requirement in every run; plain missed it once (run 1) and was
