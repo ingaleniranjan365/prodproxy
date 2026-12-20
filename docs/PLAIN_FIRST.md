@@ -116,5 +116,8 @@ restarts. A hidden judge then scores both versions on reliability and performanc
   mixed traffic.
 - **Cost:** prodproxy cost 30% more, in the same 31 minutes.
 
-So LSM-DB passes the filter on the speed requirement, though not on data loss. One run isn't a rate, so it needs
-more runs.
+**Run 2 (20 Dec), a repeat** ([results](../examples/lsmdb/results/20261220-run2/README.md)): a tie. Both versions lost
+nothing and kept the speed; plain took 14 minutes and prodproxy 28.
+
+So in this scenario plain missed the speed requirement in one run of two. The scenario mostly sits within what a plain
+agent can fix, with an occasional costly miss. `merge-stale`, where the obvious fixes don't help, is next.

@@ -1,0 +1,13 @@
+data folder: <tmp>
+server log: <tmp>
+started in 1.1 s
+1. writing 157964 versions of 15000 keys with 32 writers ...
+   157964 writes in 64.1 s, 0 not acknowledged 
+  read back: 15000 keys checked, 0 missing, 0 older than acknowledged, 0 read errors  -> ok
+2. clean restart (SIGTERM): started again in 1.3 s
+  after restart: 15000 keys checked, 0 missing, 0 older than acknowledged, 0 read errors  -> ok
+3. crash: 157485 more writes; kill -9 once 78742 are done, with writes in flight ...
+   killed after 78817 acknowledged writes in this round
+   started again in 1.3 s
+  after crash: 15000 keys checked, 0 missing, 0 older than acknowledged, 0 read errors  -> ok
+RESULT: no data loss found

@@ -24,10 +24,10 @@ and incidents. prodproxy is **not another agent**. It's a **harness** around the
 
 | | Plain Claude Code | Claude Code with prodproxy |
 |---|---|---|
-| **LSM-DB**: a Java key-value store loses data around restarts ([results](examples/lsmdb/results/20261219-run1/README.md)) | Fixed the data loss, but its version was **39% slower**, and its report claimed it was faster | Fixed the data loss and **kept the original's speed**; 30% more cost |
+| **LSM-DB**: a Java key-value store loses data around restarts (runs [1](examples/lsmdb/results/20261219-run1/README.md), [2](examples/lsmdb/results/20261220-run2/README.md)) | Fixed the data loss both times. In run 1 its version was **39% slower**, though its report claimed it was faster; in run 2 it was as fast, in half the time | Fixed the data loss and **kept the original's speed** both times; 5–30% more cost |
 | **Astronomy Shop**: checkout stalls after a payment outage ([the run](docs/OTEL_DEMO_CHECKOUT.md)) | not compared | Reproduced, fixed and proved it alone in 19 minutes: p95 **8,034 → 478 ms** |
 
-These are early results with one run each; more are running ([experiments](docs/EXPERIMENTS.md)).
+These are early results from a few runs; more are running ([experiments](docs/EXPERIMENTS.md)).
 
 ## When to use it
 

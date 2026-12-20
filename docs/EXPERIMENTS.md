@@ -10,8 +10,11 @@ explains that idea and how it picks the bugs.
 | Run | Project and bug | Plain Claude Code | With prodproxy |
 |---|---|---|---|
 | [LSM-DB run 1](../examples/lsmdb/results/20261219-run1/README.md), 19 Dec | LSM-DB, a Java key-value store: stale and empty reads around restarts, and a disk that keeps growing | Fixed all data loss, but its version was **39% slower**, and its report claimed it was faster | Fixed all data loss and **kept the original's speed**; cost 30% more, in the same 31 minutes |
+| [LSM-DB run 2](../examples/lsmdb/results/20261220-run2/README.md), 20 Dec | the same, repeated | Fixed all data loss and kept the speed, in 14 minutes | Fixed all data loss and kept the speed, in 28 minutes; cost 7% more |
 
-One run per arm, so it shows what happened, not a rate. The repeat and a second scenario are next.
+So far, in this scenario, plain broke the speed requirement in one run of two, and prodproxy kept it in both. That's
+too few runs for a rate. The next scenario, `merge-stale`, is built so that the obvious code-visible fixes aren't
+enough.
 
 The [Astronomy Shop demo](OTEL_DEMO_CHECKOUT.md) is a separate showcase, not a with/without comparison: Claude Code
 with prodproxy reproduced, fixed and proved a checkout bug on its own.
@@ -39,8 +42,7 @@ setups follow these rules:
 
 ## Next
 
-1. **LSM-DB again:** a repeat of run 1, and the `merge-stale` scenario (stale reads with no restarts, caused by the
-   merge).
+1. **LSM-DB `merge-stale`:** stale reads with no restarts, caused by the merge (running).
 2. **More bugs from real outages.** [OUTAGES.md](OUTAGES.md) maps public postmortems to bugs the shop can host; the
    top three to build are a retry storm, a shrunken connection pool, and a production-only data row.
 3. **Other projects.** A good project has a real service with its own build and an HTTP or gRPC interface, a failure

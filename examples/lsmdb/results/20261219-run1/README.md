@@ -74,6 +74,9 @@ after another. Neither agent saw it.
 
 ## Limits
 
+- **Not repeated.** In [run 2](../20261220-run2/README.md), a repeat, plain's version kept the original's speed. So
+  the speed regression here happened in one run of two.
+
 - **One run per arm.** It shows what happened, not a rate. Another run could go differently.
 - **Judge client.** The judge's client is Python, and the original and prodproxy's version both hit 2,104 requests
   per second. That is probably the client's ceiling. So "as fast as the original" means "not slower up to what the
