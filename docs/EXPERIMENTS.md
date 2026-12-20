@@ -53,6 +53,10 @@ setups follow these rules:
 
 ## Next
 
+The full plan, with the evidence on which kinds of bugs are common and which suit prodproxy, is in
+[WHERE_IT_FITS.md](WHERE_IT_FITS.md). In short:
+
+
 1. **Bugs whose cause isn't visible in the code.** For example: data only production has, a limit set in deployment
    config, or load that only real traffic produces. LSM-DB's bugs could all be found by reading the code.
 2. **More bugs from real outages.** [OUTAGES.md](OUTAGES.md) maps public postmortems to bugs the shop can host; the
