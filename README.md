@@ -20,7 +20,7 @@ and incidents. prodproxy is **not another agent**. It's a **harness** around the
 5. It **remembers** each fix (cause, how it was reproduced, what didn't work) on your machine, so the next task on
    the project starts from what earlier ones learned ([project memory](docs/KNOWLEDGE.md)).
 
-![The agent loop: the coding agent reads evidence and fixes code; prodproxy reads production, starts a replica, replays the incident and measures](docs/img/agent-loop.svg)
+![The loop, step by step: 1 the agent gets the ticket; 2 prodproxy reads production; 3 starts a replica; 4 replays production-shaped load and the incident so the bug shows; then the fix loop, 5 find the cause, 6 fix, 7 replay after, 8 compare, back to 5 until the fix holds; 9 report a proven fix and record what was learned](docs/img/agent-loop.svg)
 
 ## Does it help?
 
