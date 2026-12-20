@@ -81,6 +81,17 @@ SCENARIO=merge-stale bash examples/lsmdb/experiment.sh         # one run
 tail -f .prodproxy/lsmdb-experiments/batch.log
 ```
 
+Options, as environment variables:
+
+| Variable | What it does |
+|---|---|
+| `SIGNALS_FROM=<run folder>` | Use the production a live run recorded (each live run saves its signals in `<run>/production/` after warm-up) instead of building and warming up production again. The run skips 15–20 minutes, and repeat runs see the same evidence |
+| `ARMS="prodproxy memory"` | Arms to run: `plain` (port 8081), `prodproxy` (8082), `memory` (8083): prodproxy with the project memory of earlier fixes |
+| `MEMORY_FROM=<folder>` | The memory the `memory` arm starts from (a copy; the folder is left as it was) |
+| `TRIAL_KNOWLEDGE_DIR=<folder>` | Turns memory on for the `prodproxy` arm and records its fix there, to seed later `memory` arms. Without it, memory is off, so trials stay blind |
+
+The suite's queue (`python3 suite/run.py start`, see [suite/README.md](../../suite/README.md)) sets these per run.
+
 Results go in `.prodproxy/lsmdb-experiments/<run>/RESULTS.md`, with each arm's report, diff and session, and
 prodproxy's CONTEXT.md. A dry run with a stand-in agent checked the whole pipeline. The real numbers come from a run
 on a Mac with Claude Code.

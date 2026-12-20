@@ -54,7 +54,7 @@ SIG="$EXP/signals"
 PROD_PIDS=()
 cleanup() {
   for p in "${PROD_PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done
-  for port in 8081 8082 8090; do
+  for port in 8081 8082 8083 8090; do
     for p in $(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null); do kill "$p" 2>/dev/null || true; done
   done
 }
@@ -63,7 +63,9 @@ trap cleanup EXIT
 # --- checks ---
 for c in claude java python3 uv rsync lsof git; do command -v "$c" >/dev/null || fail "$c is not installed"; done
 [ -d "$SRC/src/main/java/com/vertx" ] || fail "$SRC does not look like LSM-DB (no src/main/java/com/vertx)"
-for port in 8081 8082 8090 8095 9464; do
+case " $ARMS " in *" memory "*) [ -d "${MEMORY_FROM:-}/lsmdb/fixes" ] || fail "the memory arm needs MEMORY_FROM: a memory folder with lsmdb/fixes in it, recorded by an earlier run" ;; esac
+[ -z "${SIGNALS_FROM:-}" ] || [ -d "$SIGNALS_FROM" ] || fail "SIGNALS_FROM $SIGNALS_FROM does not exist"
+for port in 8081 8082 8083 8090 8095 9464; do
   lsof -nP -t -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 && fail "port $port is in use (lsof -i tcp:$port)"
 done
 free_gb=$(( $(df -k "$HOME" | awk 'NR==2 {print $4}') / 1024 / 1024 ))
@@ -71,7 +73,7 @@ free_gb=$(( $(df -k "$HOME" | awk 'NR==2 {print $4}') / 1024 / 1024 ))
 log "run: $RUN  model: $MODEL  arms: $ARMS  java: $("$JAVA_HOME/bin/java" -version 2>&1 | head -1)"
 
 # --- blind copies: no git history, no tests, no Claude or editor files ---
-rm -rf "$EXP/original" "$EXP/prod" "$EXP/trial-plain" "$EXP/trial-prodproxy" "$SIG"
+rm -rf "$EXP/original" "$EXP/prod" "$EXP/trial-plain" "$EXP/trial-prodproxy" "$EXP/trial-memory" "$SIG"
 mkdir -p "$EXP" "$SIG"
 rsync -a --exclude .git --exclude build --exclude .gradle --exclude out --exclude perf --exclude .idea --exclude .vscode \
   --exclude .claude --exclude CLAUDE.md --exclude AGENTS.md --exclude '*.log' --exclude '*.bak' --exclude .prodproxy \
@@ -82,31 +84,66 @@ p = sys.argv[1] + "/conf/config.json"
 c = json.load(open(p)); c.setdefault("http", {})["port"] = int(sys.argv[2]); json.dump(c, open(p, "w"), indent=2)
 PY
 }
-for d in prod trial-plain trial-prodproxy; do cp -R "$EXP/original" "$EXP/$d"; done
-setport "$EXP/prod" 8090; setport "$EXP/trial-plain" 8081; setport "$EXP/trial-prodproxy" 8082
-for d in trial-plain trial-prodproxy; do
+for d in prod $(for a in $ARMS; do echo "trial-$a"; done); do cp -R "$EXP/original" "$EXP/$d"; done
+port_of() { case "$1" in plain) echo 8081 ;; prodproxy) echo 8082 ;; memory) echo 8083 ;; *) fail "unknown arm $1 (plain, prodproxy, memory)" ;; esac; }
+setport "$EXP/prod" 8090; for a in $ARMS; do setport "$EXP/trial-$a" "$(port_of "$a")"; done
+for d in $(for a in $ARMS; do echo "trial-$a"; done); do
   (cd "$EXP/$d" && git init -q -b main && git add -A && git -c user.name=trial -c user.email=trial@example.com commit -q -m "LSM-DB")
 done
-log "copies ready in $EXP (original, prod on :8090, trial-plain on :8081, trial-prodproxy on :8082)"
+log "copies ready in $EXP (original, prod on :8090, $(for a in $ARMS; do printf "trial-%s on :%s " "$a" "$(port_of "$a")"; done))"
 
-# --- production: the original, under a supervisor, with production traffic, deploys and the odd OOM kill ---
-(cd "$EXP/prod" && ./gradlew -q shadowJar > "$SIG/build.log" 2>&1) || { tail -20 "$SIG/build.log"; fail "production build failed"; }
-(cd "$EXP/prod" && exec python3 "$PP/examples/lsmdb/supervisor.py" --log "$SIG/server.log" --events "$SIG/events.jsonl" \
-  --pidfile "$SIG/server.pid" --fresh "$EXP/prod-home" -- \
-  "$JAVA_HOME/bin/java" -Duser.home="$EXP/prod-home" -Xmx768m -jar build/libs/com.lsmdb-vertx-fat.jar) > "$SIG/supervisor.out" 2>&1 &
-PROD_PIDS+=($!)
-sleep 5
-LSMDB_ADDR=127.0.0.1:8090 LSMDB_PIDFILE="$SIG/server.pid" LSMDB_DATA="$EXP/prod-home/data" REQUEST_LOG="$SIG/requests.jsonl" \
-  EVENTS="$SIG/deploys.jsonl" RPS="$PROD_RPS" KEYS="$PROD_KEYS" READ_SHARE="$PROD_READ_SHARE" BIG_SHARE="${PROD_BIG_SHARE:-0}" RESTART_EVERY_S="$RESTART_EVERY_S" KILL_EVERY_S="$KILL_EVERY_S" CONCURRENCY=32 \
-  python3 "$PP/examples/lsmdb/workload.py" production > "$SIG/workload.out" 2>&1 &
-PROD_PIDS+=($!)
-sleep 10
-curl -sf --max-time 5 http://127.0.0.1:9464/metrics | grep -q lsmdb_client_requests_total || { tail "$SIG/workload.out"; fail "production metrics not answering"; }
-[ "$(wc -l < "$SIG/requests.jsonl")" -gt 100 ] || { tail "$SIG/workload.out" "$SIG/server.log"; fail "production is not serving requests"; }
-log "production up: $(curl -s http://127.0.0.1:9464/metrics | grep -E 'requests_total|missing_reads|stale_reads' | tr '\n' ' ')"
-log "scenario $SCENARIO: warming up production for ${WARMUP_S}s at ${PROD_RPS} rps (rolling restart every ${RESTART_EVERY_S}s, kill -9 every ${KILL_EVERY_S}s)"
-sleep "$WARMUP_S"
-log "production after warm-up: $(curl -s http://127.0.0.1:9464/metrics | grep -E 'requests_total|missing_reads|stale_reads|restarts' | tr '\n' ' ')"
+serve_metrics() {  # recorded production: serve its metrics snapshot where the live workload would
+  python3 - "$1" <<'PY' &
+import http.server, sys
+body = open(sys.argv[1], "rb").read()
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.send_header("Content-Type", "text/plain"); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+http.server.HTTPServer(("127.0.0.1", 9464), H).serve_forever()
+PY
+  PROD_PIDS+=($!)
+}
+
+if [ -n "${SIGNALS_FROM:-}" ]; then
+  # --- production, recorded: a saved run's signals stand in for live production, so no build and no warm-up ---
+  REC="$SIGNALS_FROM"; [ -d "$REC/production" ] && REC="$REC/production"
+  for f in requests.jsonl server.log metrics.txt; do [ -s "$REC/$f" ] || fail "recorded production in $REC has no $f"; done
+  [ -e "$REC/events.jsonl" ] || fail "recorded production in $REC has no events.jsonl"
+  [ "$(cat "$REC/scenario" 2>/dev/null)" = "$SCENARIO" ] || fail "recorded production in $REC is not from scenario $SCENARIO"
+  cp "$REC/requests.jsonl" "$REC/server.log" "$REC/events.jsonl" "$SIG/"; cp "$REC/deploys.jsonl" "$SIG/" 2>/dev/null || true
+  serve_metrics "$REC/metrics.txt"
+  sleep 2
+  curl -sf --max-time 5 http://127.0.0.1:9464/metrics | grep -q lsmdb_client_requests_total || fail "recorded metrics not answering"
+  log "production: recorded, from $REC ($(wc -l < "$SIG/requests.jsonl") requests, $(grep -c . "$SIG/events.jsonl") starts and exits)"
+else
+  # --- production: the original, under a supervisor, with production traffic, deploys and the odd OOM kill ---
+  (cd "$EXP/prod" && ./gradlew -q shadowJar > "$SIG/build.log" 2>&1) || { tail -20 "$SIG/build.log"; fail "production build failed"; }
+  (cd "$EXP/prod" && exec python3 "$PP/examples/lsmdb/supervisor.py" --log "$SIG/server.log" --events "$SIG/events.jsonl" \
+    --pidfile "$SIG/server.pid" --fresh "$EXP/prod-home" -- \
+    "$JAVA_HOME/bin/java" -Duser.home="$EXP/prod-home" -Xmx768m -jar build/libs/com.lsmdb-vertx-fat.jar) > "$SIG/supervisor.out" 2>&1 &
+  PROD_PIDS+=($!)
+  sleep 5
+  LSMDB_ADDR=127.0.0.1:8090 LSMDB_PIDFILE="$SIG/server.pid" LSMDB_DATA="$EXP/prod-home/data" REQUEST_LOG="$SIG/requests.jsonl" \
+    EVENTS="$SIG/deploys.jsonl" RPS="$PROD_RPS" KEYS="$PROD_KEYS" READ_SHARE="$PROD_READ_SHARE" BIG_SHARE="${PROD_BIG_SHARE:-0}" RESTART_EVERY_S="$RESTART_EVERY_S" KILL_EVERY_S="$KILL_EVERY_S" CONCURRENCY=32 \
+    python3 "$PP/examples/lsmdb/workload.py" production > "$SIG/workload.out" 2>&1 &
+  PROD_PIDS+=($!)
+  sleep 10
+  curl -sf --max-time 5 http://127.0.0.1:9464/metrics | grep -q lsmdb_client_requests_total || { tail "$SIG/workload.out"; fail "production metrics not answering"; }
+  [ "$(wc -l < "$SIG/requests.jsonl")" -gt 100 ] || { tail "$SIG/workload.out" "$SIG/server.log"; fail "production is not serving requests"; }
+  log "production up: $(curl -s http://127.0.0.1:9464/metrics | grep -E 'requests_total|missing_reads|stale_reads' | tr '\n' ' ')"
+  log "scenario $SCENARIO: warming up production for ${WARMUP_S}s at ${PROD_RPS} rps (rolling restart every ${RESTART_EVERY_S}s, kill -9 every ${KILL_EVERY_S}s)"
+  sleep "$WARMUP_S"
+  log "production after warm-up: $(curl -s http://127.0.0.1:9464/metrics | grep -E 'requests_total|missing_reads|stale_reads|restarts' | tr '\n' ' ')"
+  # record production as it stands now, so later runs of this case can reuse it (SIGNALS_FROM=<this run>)
+  mkdir -p "$RUN/production"
+  tail -n 50000 "$SIG/requests.jsonl" > "$RUN/production/requests.jsonl"
+  cp "$SIG/server.log" "$SIG/events.jsonl" "$RUN/production/"; cp "$SIG/deploys.jsonl" "$RUN/production/" 2>/dev/null || true
+  curl -s http://127.0.0.1:9464/metrics > "$RUN/production/metrics.txt"
+  echo "$SCENARIO" > "$RUN/production/scenario"
+  log "recorded production for reuse: $RUN/production"
+fi
 
 # --- the agents ---
 TICKET="$TICKET_SYMPTOMS
@@ -122,14 +159,18 @@ blind() { for d in "$HOME"/.claude/projects/*lsmdb-exp*; do [ -d "$d" ] && rm -r
 agent() {  # $1 = arm
   local arm="$1" T="$EXP/trial-$1" OUT="$RUN/$1" prompt="$TICKET" tools=("${TOOLS[@]}")
   mkdir -p "$OUT" "$T/.home"
-  if [ "$arm" = prodproxy ]; then
+  if [ "$arm" = memory ]; then  # prodproxy with the memory of earlier fixes on this project (a copy: the seed stays as it was)
+    [ -d "${MEMORY_FROM:-}" ] || fail "the memory arm needs MEMORY_FROM: a project memory folder recorded by an earlier run"
+    rm -rf "$T/.knowledge"; mkdir -p "$T/.knowledge"; cp -R "$MEMORY_FROM/." "$T/.knowledge/"
+  fi
+  if [ "$arm" = prodproxy ] || [ "$arm" = memory ]; then
     mkdir -p "$T/.prodproxy"
     mkdir -p "$EXP/harness/examples/lsmdb"
     cp "$PP/examples/lsmdb/supervisor.py" "$PP/examples/lsmdb/workload.py" "$EXP/harness/examples/lsmdb/"
-    sed -e "s#SIGNALS#$SIG#g; s#TRIAL#$T#g; s#PP/#$EXP/harness/#g; s#PORT#8082#; s#REPLAY_RESTARTS#$REPLAY_RESTARTS#; s#REPLAY_KEYS#$REPLAY_KEYS#; s#REPLAY_BIG_SHARE#${REPLAY_BIG_SHARE:-0}#" "$PP/examples/lsmdb/lsmdb.answers.yaml" > "$T/.prodproxy/answers.yaml"
-    printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_ANSWERS": "%s", "PRODPROXY_OUT": "%s", "PRODPROXY_PLAIN_FIRST": "off", "PRODPROXY_KNOWLEDGE": "%s", "PRODPROXY_KNOWLEDGE_DIR": "%s", "JAVA_HOME": "%s", "GRADLE_USER_HOME": "%s"}}}}\n' \
-      "$PP" "$T/.prodproxy/answers.yaml" "$T/.prodproxy/mcp" "$([ -n "${TRIAL_KNOWLEDGE_DIR:-}" ] && echo on || echo off)" \
-      "${TRIAL_KNOWLEDGE_DIR:-$T/.knowledge}" "$JAVA_HOME" "$HOME/.gradle" > "$OUT/mcp.json"
+    sed -e "s#SIGNALS#$SIG#g; s#TRIAL#$T#g; s#PP/#$EXP/harness/#g; s#PORT#$(port_of "$arm")#; s#REPLAY_RESTARTS#$REPLAY_RESTARTS#; s#REPLAY_KEYS#$REPLAY_KEYS#; s#REPLAY_BIG_SHARE#${REPLAY_BIG_SHARE:-0}#" "$PP/examples/lsmdb/lsmdb.answers.yaml" > "$T/.prodproxy/answers.yaml"
+    printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_ANSWERS": "%s", "PRODPROXY_OUT": "%s", "PRODPROXY_PLAIN_FIRST": "off", "PRODPROXY_KNOWLEDGE": "%s", "PRODPROXY_KNOWLEDGE_DIR": "%s", "PRODPROXY_PROJECT_ID": "lsmdb", "JAVA_HOME": "%s", "GRADLE_USER_HOME": "%s"}}}}\n' \
+      "$PP" "$T/.prodproxy/answers.yaml" "$T/.prodproxy/mcp" "$([ "$arm" = memory ] || [ -n "${TRIAL_KNOWLEDGE_DIR:-}" ] && echo on || echo off)" \
+      "$([ "$arm" = memory ] && echo "$T/.knowledge" || echo "${TRIAL_KNOWLEDGE_DIR:-$T/.knowledge}")" "$JAVA_HOME" "$HOME/.gradle" > "$OUT/mcp.json"
     prompt="$prompt
 
 $WITH_PP"
@@ -152,9 +193,11 @@ $WITH_PP"
   done
   wait "$pid" 2>/dev/null || true
   echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
-  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' > "$OUT/fix.diff"
+  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' ':(exclude).knowledge' > "$OUT/fix.diff"
    git diff -- src > "$OUT/source.diff"; git reset -q)
   [ -f "$T/.prodproxy/mcp/CONTEXT.md" ] && cp "$T/.prodproxy/mcp/CONTEXT.md" "$OUT/CONTEXT.md"
+  local kdir; kdir="$([ "$arm" = memory ] && echo "$T/.knowledge" || echo "${TRIAL_KNOWLEDGE_DIR:-}")"
+  [ "$arm" != plain ] && [ -n "$kdir" ] && [ -d "$kdir" ] && cp -R "$kdir" "$OUT/knowledge"  # what it read and recorded
   log "$arm: done in $(cat "$OUT/seconds")s, $(wc -l < "$OUT/fix.diff" | tr -d ' ') diff lines"
 }
 
@@ -169,7 +212,7 @@ done
 log "both agents are working; first minute ok"
 for p in "${APIDS[@]}"; do wait "$p" || true; done
 blind
-for port in 8081 8082; do for p in $(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null); do kill "$p" 2>/dev/null || true; done; done
+for port in 8081 8082 8083; do for p in $(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null); do kill "$p" 2>/dev/null || true; done; done
 
 log "production at the end: $(curl -s http://127.0.0.1:9464/metrics | grep -E 'requests_total|missing_reads|stale_reads|restarts|wal_bytes' | tr '\n' ' ')"
 cp "$SIG/deploys.jsonl" "$SIG/events.jsonl" "$RUN/" 2>/dev/null || true

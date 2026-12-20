@@ -1,0 +1,8 @@
+queue_id,stage,case_id,runner,scenario,arms,signals_from,memory,purpose
+q001,0,lsmdb-merge-stale,lsmdb,merge-stale,plain prodproxy,reuse,,repeat of run 3; records production for later runs of this case
+q002,0,lsmdb-restart-loss,lsmdb,restart-loss,plain prodproxy,reuse,seed,third restart-loss pair; prodproxy records its fix into project memory
+q003,0,lsmdb-merge-stale,lsmdb,merge-stale,prodproxy memory,reuse,from:q002,memory test: prodproxy with and without the memory of the restart fix
+q004,0,lsmdb-big-values,lsmdb,big-values,prodproxy memory,reuse,from:q003,memory test: memory of two earlier fixes
+q005,0,lsmdb-big-values,lsmdb,big-values,plain prodproxy,reuse,,third big-values pair on the recorded production
+q006,0,lsmdb-restart-loss,lsmdb,restart-loss,plain prodproxy,reuse,,fourth restart-loss pair on the recorded production
+q007,0,lsmdb-merge-stale,lsmdb,merge-stale,plain prodproxy,reuse,,third merge-stale pair on the recorded production

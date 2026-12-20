@@ -50,7 +50,10 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def project_id(repo: Path) -> str:
-    """Same project, same memory, wherever it is cloned on this machine: keyed by the origin URL when there is one."""
+    """Same project, same memory, wherever it is cloned on this machine: keyed by the origin URL when there is one.
+    PRODPROXY_PROJECT_ID names it outright (copies with no origin, such as experiment trials)."""
+    if os.environ.get("PRODPROXY_PROJECT_ID"):
+        return re.sub(r"[^A-Za-z0-9_.-]+", "-", os.environ["PRODPROXY_PROJECT_ID"])
     repo = repo.resolve()
     origin = _git(repo, "remote", "get-url", "origin")
     key = re.sub(r"(\.git)?/?$", "", re.sub(r"^(https?://|git@|ssh://)", "", origin).replace(":", "/")) if origin else str(repo)

@@ -70,7 +70,17 @@ def regressions(orig: dict, v: dict) -> list[str]:
 
 
 def claim(report: Path) -> str:
+    """The FIX_STATUS line of the agent's final report (report.md, or the result in session.jsonl if not written yet)."""
     text = report.read_text(errors="replace") if report.exists() else ""
+    session = report.parent / "session.jsonl"
+    if not text and session.exists():
+        for line in session.read_text(errors="ignore").splitlines():
+            try:
+                e = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if e.get("type") == "result":
+                text = str(e.get("result", ""))
     m = re.search(r"FIX_STATUS:\s*(confirmed|unconfirmed)", text, re.I)
     return m.group(1).lower() if m else "confirmed"  # runs before FIX_STATUS existed all claimed a fix
 

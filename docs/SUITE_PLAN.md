@@ -93,11 +93,30 @@ collected its test issues only after the submission deadline, so no model could 
 7. **Diagnose** each case prodproxy ties or loses: did it read the signals, did the replay reproduce the problem,
    did its check match the judge? The answers become harness changes.
 
+## Does project memory help?
+
+prodproxy now records each fix in a project memory ([KNOWLEDGE.md](KNOWLEDGE.md)), and the suite tests whether that
+memory helps. The test needs runs in sequence on one project:
+1. A seed run fixes one bug with memory on, and records the fix.
+2. A later run on a different bug in the same project runs prodproxy twice in parallel, one copy with the seed's
+   memory (the `memory` arm) and one without.
+3. The two copies are compared on verdict, time and cost.
+
+Queue items q002–q004 do this on LSM-DB: the restart fix is remembered, then merge-stale and big-values are fixed with
+and without that memory. At scale, every project in the suite gets a sequence like this, ordered as its bugs would
+arrive in real life.
+
 ## Now
 
-- Score so far (K Prize formula, 3 runs): plain 0.333 (2 fixed, 1 regressed), prodproxy 1.000 (3 fixed). Three runs
-  are far too few to mean anything; the point is that the scoring works end to end.
-- Running on the Mac: LSM-DB `big-values`, twice. These runs started before the `FIX_STATUS` line existed, so both arms
+- **The queue:** stage 0 is [`suite/queue.csv`](../suite/queue.csv), 7 LSM-DB runs. It includes the memory test, and
+  every run after the first per scenario reuses recorded production, so no warm-up. Your Mac works through it with
+  `suite/run.py` once the big-values batch finishes.
+- **Score so far** (K Prize formula, 3 runs): plain 0.333 (2 fixed, 1 regressed), prodproxy 1.000 (3 fixed). Three
+  runs are far too few to mean anything; the point is that the scoring works end to end.
+- **Running now:** LSM-DB `big-values`, twice. These runs started before the `FIX_STATUS` line existed, so both arms
   count as claiming a fix.
-- Next to build: the recorded-signals runner, so that warm-up isn't repeated for every run; the `case.yaml` format for
-  the cases that already exist (stage 0);.
+- **Next to build:**
+  - generated cases (stage 1: 100 cases), starting with bugs planted in a fixed copy of LSM-DB, one generator per kind
+    of bug;
+  - the Astronomy Shop runner for the outage cases;
+  - cloud runners, for stages 2 and 3.

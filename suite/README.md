@@ -7,7 +7,26 @@ The plan is [docs/SUITE_PLAN.md](../docs/SUITE_PLAN.md). These files track it.
 | [`targets.csv`](targets.csv) | kind of bug | how many cases each kind should get (5,000 in all), how many exist, where they come from, and whether prodproxy is expected to fit |
 | [`cases.csv`](cases.csv) | case | project, kind, source, whether the trigger is outside the code, the ticket, the target check, and status (`planned`, `built`, `validated`, `retired`) |
 | [`runs.csv`](runs.csv) | arm of a run | time, cost, blindness audit, whether the bug was reproduced before the fix, fail-to-pass result, pass-to-pass failures, the agent's claim, and the verdict |
+| [`queue.csv`](queue.csv) | queued run | which case, which arms, whether to reuse recorded production, and whether memory is seeded or carried over |
 | [`verdict.py`](verdict.py) | — | turns a judged run into verdicts, and scores each arm over `runs.csv` |
+| [`run.py`](run.py) | — | works through the queue on the machine that runs the trials |
+| [`merge_runs.py`](merge_runs.py) | — | folds that machine's results into `runs.csv` for publishing |
+
+## Running the queue
+
+On the Mac (trials need Claude Code signed in, Java and the LSM-DB checkout):
+
+```
+python3 suite/run.py start        # works through queue.csv in the background, one run (about 1.5-2 hours) at a time
+python3 suite/run.py status       # where each item stands, and the score so far
+tail -f .prodproxy/suite/suite.log
+python3 suite/run.py stop
+```
+
+The queue waits while another LSM-DB experiment is running, and stops after two failed items in a row, for example
+when a usage limit is hit. Its state and results stay in `.prodproxy/suite/` on that machine, outside git, so pulling
+new code doesn't conflict with runs in progress. Publishing is `python3 suite/merge_runs.py
+.prodproxy/suite/runs.local.csv`, then a commit.
 
 ## Verdicts
 
