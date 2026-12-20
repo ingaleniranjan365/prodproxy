@@ -37,6 +37,9 @@ RUNNERS = {
     "pgorders": (os.environ.get("SUITE_EXPERIMENT") or str(PP / "examples/pgorders/experiment.sh"),
                  Path(os.environ.get("SUITE_EXPERIMENTS_DIR") or PP / ".prodproxy" / "pgorders-experiments"),
                  lambda sc: f"pgorders-{sc}"),
+    "pgidle": (os.environ.get("SUITE_EXPERIMENT") or str(PP / "examples/pgidle/experiment.sh"),
+               Path(os.environ.get("SUITE_EXPERIMENTS_DIR") or PP / ".prodproxy" / "pgidle-experiments"),
+               lambda sc: f"pgidle-{sc}"),
 }
 sys.path.insert(0, str(PP / "suite"))
 import verdict  # noqa: E402
@@ -62,7 +65,7 @@ def save(st: dict) -> None:
 
 
 def busy() -> bool:
-    r = subprocess.run(["pgrep", "-f", "examples/(lsmdb|pgorders)/(batch|experiment).sh --foreground"], capture_output=True)
+    r = subprocess.run(["pgrep", "-f", "examples/(lsmdb|pgorders|pgidle)/(batch|experiment).sh --foreground"], capture_output=True)
     return r.returncode == 0
 
 
@@ -281,7 +284,7 @@ def start(n: int) -> None:
         p = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
     time.sleep(60)  # the first item's checks fail fast: show them now
     print(LOG.read_text(errors="ignore")[-1500:])
-    for run in sorted([*EXPS.glob("2*"), *RUNNERS["pgorders"][1].glob("2*")], key=lambda p: p.name)[-1:]:
+    for run in sorted([*EXPS.glob("2*"), *RUNNERS["pgorders"][1].glob("2*"), *RUNNERS["pgidle"][1].glob("2*")], key=lambda p: p.name)[-1:]:
         if (run / "run.log").exists():
             print("".join((run / "run.log").read_text(errors="ignore").splitlines(True)[-6:]))
     if p.poll() is not None:

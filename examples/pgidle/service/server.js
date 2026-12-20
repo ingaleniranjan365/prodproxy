@@ -3,16 +3,14 @@ const { Pool } = require('pg')
 
 const PORT = Number(process.env.PORT || 8071)
 
-// The pool keeps idle connections for a minute. It asks for idle clients to be checked before reuse
-// (validateIdleAfterMillis); pg-pool versions without that option ignore it.
+// Connections are kept warm for five minutes, so a quiet spell doesn't cost a reconnect.
 const pool = new Pool({
   host: process.env.PGHOST || '127.0.0.1',
   port: Number(process.env.PGPORT || 5432),
   user: process.env.PGUSER || 'postgres',
   database: process.env.PGDATABASE || 'accounts',
   max: 5,
-  idleTimeoutMillis: 60000,
-  validateIdleAfterMillis: 1000,
+  idleTimeoutMillis: 300000,
 })
 pool.on('error', (err) => log('WARN', `idle client error: ${err.message}`))
 

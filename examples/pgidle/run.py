@@ -40,6 +40,15 @@ def log(msg: str) -> None:
     print(time.strftime("%H:%M:%S"), msg, flush=True)
 
 
+def demo_config(app: Path) -> None:
+    """This example's app settings: idle connections kept 60 s (the network forgets them after IDLE_S), and the app
+    asks pg-pool to check long-idle clients (validateIdleAfterMillis). pg-pool versions without the option ignore it.
+    The blind trial (experiment.sh) uses the service as it is, with neither."""
+    f = app / "server.js"
+    f.write_text(f.read_text().replace("  idleTimeoutMillis: 300000,\n",
+                                       "  idleTimeoutMillis: 60000,\n  validateIdleAfterMillis: 1000,\n"))
+
+
 def setup_db() -> None:
     if "accounts" not in sh(f"{PSQL} -d postgres -tAc 'select datname from pg_database'"):
         sh(f"{PSQL} -d postgres -c 'create database accounts'")
@@ -52,6 +61,7 @@ def production(sig: Path) -> None:
     sig.mkdir(parents=True, exist_ok=True)
     app = sig / "app"
     shutil.copytree(HERE / "service", app, dirs_exist_ok=True)
+    demo_config(app)
     sh("npm ci --silent --no-audit --no-fund", cwd=app)  # production runs the published pg
     lb = FaultProxy("load balancer", "127.0.0.1", 5547, "127.0.0.1:5432", idle_timeout_s=IDLE_S)
     env = {**os.environ, "PORT": "8071", "PGPORT": "5547", "PGDATABASE": "accounts"}
@@ -73,6 +83,7 @@ def production(sig: Path) -> None:
 def answers(repo: Path, sig: Path, out: Path) -> Path:
     replica = out / "replica-app"
     shutil.copytree(HERE / "service", replica, dirs_exist_ok=True)
+    demo_config(replica)
     a = repo / ".prodproxy"
     a.mkdir(exist_ok=True)
     (a / "answers.yaml").write_text(f"""# node-postgres, exercised by an app that uses its pool, for issue #2112

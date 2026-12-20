@@ -33,7 +33,7 @@ a network that behaves like production's does reproduce it.
 The fix is in node-postgres's `pg-pool` (on master at `2a5850fb`), kept locally and not proposed upstream yet. A new option,
 `validateIdleAfterMillis`, makes the pool check a client that sat idle longer than that with `SELECT 1` before handing
 it out. If the check fails, the pool discards the client and serves the caller from another one or a new one. It's
-off by default. The app in this example sets it to 1 s; pg-pool versions without the option ignore it.
+off by default. `run.py` sets it to 1 s in its copies of the app; pg-pool versions without the option ignore it.
 
 ## Results
 
@@ -50,6 +50,29 @@ load balancer reset. After the fix, no request fails and p95 latency doesn't cha
 stored the fix with its proof (for example "before: error rate 2.30%; after: error rate 0.00%").
 
 Full output: [`results/`](results/) has CONTEXT.md, every tool call and its result, production's logs and the memory record for each run, plus [the fix](results/pg-pool-fix.diff): 42 lines in `pg-pool`, a test file and a docs entry. pg-pool's test suite passes with it (91 tests). The one failure needs `pg-native` and fails without the change too.
+
+## The blind trial (queue item q012)
+
+The run above shows that prodproxy can reproduce the bug and prove a fix. It doesn't show that an agent does better
+with prodproxy than without. [`experiment.sh`](experiment.sh) tests that, the same way as the LSM-DB cases.
+
+- **Arms:** plain Claude Code and Claude Code with prodproxy each get a blind copy of the accounts API (no git history,
+  no hints in the code) and the same ticket. The ticket gives the symptom and says the database sits behind the cloud
+  provider's TCP load balancer. It doesn't give the issue number, because the issue is well known.
+- **Production:** meanwhile the original runs as production, behind [`lb.py`](lb.py), which resets connections idle
+  for more than 120 s. Traffic comes in 20 s bursts with 160 s quiet spells.
+- **What prodproxy gets:** production's request and app logs, and the load balancer's idle timeout from its
+  settings.
+- **What plain gets:** the ticket and the dev database, reached directly, where the bug doesn't happen.
+- **The hidden judge** ([`judge.py`](judge.py)) runs each version behind the same load balancer: bursts separated by
+  quiet gaps longer than the idle timeout, then steady reads.
+  - Target: no failed request after a quiet gap.
+  - It must also install and start, have no failures before any gap, and not be slower than the original.
+  - Limit: this load balancer can't see TCP keepalive packets, so a fix that relies on keepalive is flagged for a look
+    by hand.
+
+A dry run with stand-in agents went through every step: production, recording, both arms, the judge and the verdicts.
+prodproxy's own tools, on the answers file the harness writes, reproduced the failures before any fix.
 
 ## Run it
 

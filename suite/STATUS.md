@@ -39,8 +39,8 @@ Details: [EXPERIMENTS.md](../docs/EXPERIMENTS.md).
   [5](../examples/lsmdb/results/20261220-run5-big-values/README.md)).
 - The queue ([`queue.csv`](queue.csv)) started on the Mac at 14:51 on 20 Dec. q001 (merge-stale) is done:
   [run 6](../examples/lsmdb/results/20261220-run6-merge-stale/README.md), both fixed. q011 (big values of 20–58 KB)
-  started at 16:28. Next comes q008, the first open-source case (phantom orders from node-postgres #3884), then the
-  memory test (q002–q004).
+  started at 16:28. Next comes q008, the first open-source case (phantom orders from node-postgres #3884), then q012,
+  node-postgres #2112 ("Connection terminated unexpectedly" behind a load balancer), then the memory test (q002–q004).
 
 ## To pick it up again
 

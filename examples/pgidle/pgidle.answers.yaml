@@ -1,0 +1,54 @@
+# prodproxy against the accounts API (Node.js, PostgreSQL through a load balancer), for the with/without experiment.
+# examples/pgidle/experiment.sh copies this into the trial copy as .prodproxy/answers.yaml and fills in __SIGNALS__
+# (production's signal folder), __TRIAL__ (the trial copy), __PP__ (the harness copy), __PORT__ (the trial's API port),
+# __DB__ (its database), __PGPORT__ (PostgreSQL's port), __FAULTPORT__ (the fault proxy's port) and __IDLE_S__ (the
+# load balancer's idle timeout, from its settings).
+
+service:
+  name: accounts-api
+  repo: __TRIAL__
+  start: "node server.js (HTTP on __PORT__; PostgreSQL database __DB__)"
+  health: "HTTP GET /health"
+  dependencies:
+    - "PostgreSQL, reached in production through a cloud TCP load balancer whose idle timeout is __IDLE_S__ s (its settings); locally the database is reached directly"
+  deployment: "one instance"
+
+# Production's requests as the clients saw them (one JSON line per request).
+logs:
+  mode: file
+  path: __SIGNALS__/requests.jsonl
+
+# The API's own log (each line starts with an ISO timestamp).
+app_logs:
+  mode: file
+  path: __SIGNALS__/server.log
+  service: accounts-api
+
+approval:
+  policy: read-only
+
+replica:
+  cwd: __TRIAL__
+  build: "npm ci --silent --no-audit --no-fund"
+  start: "node server.js"
+  env:
+    PORT: "__PORT__"
+    PGPORT: "__FAULTPORT__"
+    PGDATABASE: "__DB__"
+  port: __PORT__
+  health: /health
+  health_timeout_s: 60
+  faults:
+    - dependency: postgres (through the load balancer)
+      listen_host: 127.0.0.1
+      listen_port: __FAULTPORT__
+      upstream: 127.0.0.1:__PGPORT__
+      idle_timeout_s: __IDLE_S__
+      schedule: none
+
+# Production's own request timeline (bursts and quiet spells), replayed against the replica.
+load:
+  script: "python3 __PP__/examples/pgidle/workload.py replay"
+  env:
+    REQUEST_LOG: "__SIGNALS__/requests.jsonl"
+  concurrency: 5
