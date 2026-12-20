@@ -19,11 +19,31 @@ This split follows research on agents that learn from past repairs. ExpeRepair k
 repair examples and a semantic memory of abstract insights. SWE-Exp keeps experience from failed repairs as well as
 successful ones.
 
+## Issues: the newest answer for each problem
+
+The memory works like LSM-DB, but with fuzzy keys. Every fix is filed as a new version of an **issue**. An issue's key
+is composite: where the problem lives (the files), what kind of bug it is, and how it shows (the symptom's words and
+production's log lines). Keys match by degree, not exactly. A new record joins the closest known issue when they are
+alike enough (`ISSUE_MATCH`, 0.4 on a 0–1 scale: half from the words, 0.3 from the files, 0.2 from the kind); otherwise
+it starts a new issue. The agent can also name the issue, or say `new`.
+
+A lookup returns the **newest version that worked**, the way LSM-DB returns a key's newest value. Older versions stay
+as history, and a newer attempt that failed is shown next to the answer, so the next agent knows what not to try. Over
+time each issue becomes the project's current understanding of that problem, updated with every fix and never
+overwritten.
+
+| | LSM-DB | Project memory |
+|---|---|---|
+| Key | exact id | where + what kind + how it shows, matched by degree |
+| Write | a new version of the key | a new fix filed under its issue |
+| Read | newest value | newest fix that worked, plus history and the latest failed attempt |
+| Old versions | merged away | kept, as history |
+
 ## How an agent finds its way
 
-The records form a graph. Nodes are fixes, lessons, files, functions, log templates, dependencies and kinds of bug.
+The records form a graph. Nodes are issues, fixes, lessons, files, functions, log templates, dependencies and kinds of bug.
 Edges say how they connect: a fix *changed* a file, *showed* a log line, *taught* a lesson, is *related* to another
-fix. Lessons *replace* older lessons.
+fix, is a *version of* an issue. Lessons *replace* older lessons.
 
 ![How fixes, lessons, files, log lines and kinds of bug link in prodproxy's memory](img/knowledge-graph.svg)
 
@@ -32,7 +52,7 @@ fix. Lessons *replace* older lessons.
 | `start_task` | first call of every task | `past_fixes`: the three past fixes closest to the ticket |
 | `knowledge_map()` | to see what is known | the index: current lessons, recent fixes, the files fixes change most, kinds of bug, with node ids |
 | `knowledge_map(node=...)` | to follow a lead | one node and its links. For example, `file:src/Merge.java` lists every fix that changed it; a fix node includes its full record |
-| `recall(text, files)` | to search | past fixes ranked by how well they match a symptom, a log line or the files in play |
+| `recall(text, files)` | to search | issues ranked by how well they match a symptom, a log line or the files in play; each with its newest working fix |
 | `record_fix(...)` | last call of every task | stores the record. The task text, replay numbers and log lines come from the session; the agent adds the cause, fix, reproduction, failed attempts and lessons |
 
 ## Keeping it honest as the code changes

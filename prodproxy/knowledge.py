@@ -71,6 +71,29 @@ _STOP = set("the and for with that this from was were are but not you your have 
             "fix fixed bug issue error errors".split())
 
 
+ISSUE_MATCH = 0.4  # how alike two problems must be to share an issue key
+
+
+def _symptom(rec: dict) -> set[str]:
+    return set(_tokens(" ".join([rec.get("title", ""), rec.get("task", ""), rec.get("symptoms", ""),
+                                 " ".join(rec.get("templates", []))])))
+
+
+def _dirs(files) -> set[str]:
+    return {f.rsplit("/", 1)[0] if "/" in f else "." for f in files}
+
+
+def issue_similarity(rec: dict, issue: dict) -> float:
+    """How likely a problem is the same issue as a known one: its composite key is where it lives (files), what kind
+    of bug it is, and how it shows (symptom words and log lines), matched by degree, not exactly."""
+    a, b = _symptom(rec), set(issue.get("tokens", []))
+    words = len(a & b) / len(a | b) if a | b else 0.0
+    files = set(rec.get("files", []))
+    where = 1.0 if files & set(issue.get("files", [])) else 0.5 if _dirs(files) & _dirs(issue.get("files", [])) else 0.0
+    what = 1.0 if rec.get("kind") and rec.get("kind") == issue.get("kind") else 0.0
+    return round(0.5 * words + 0.3 * where + 0.2 * what, 3)
+
+
 def _tokens(text: str) -> list[str]:
     out = []
     for w in _WORD.findall(text or ""):
@@ -89,11 +112,21 @@ class Knowledge:
 
     # ---- storage ----
     def fixes(self) -> list[dict]:
-        return [json.loads(p.read_text()) for p in sorted((self.dir / "fixes").glob("*.json"))]
+        recs = [json.loads(p.read_text()) for p in (self.dir / "fixes").glob("*.json")]
+        return sorted(recs, key=lambda f: (f.get("date", ""), f.get("seq", 0)))  # oldest first, in recording order
 
     def lessons(self) -> list[dict]:
         p = self.dir / "lessons.json"
         return json.loads(p.read_text()) if p.exists() else []
+
+    def issues(self) -> list[dict]:
+        p = self.dir / "issues.json"
+        return json.loads(p.read_text()) if p.exists() else []
+
+    def current(self, versions: list[dict]) -> dict:
+        """An issue's answer is its newest version that fixed it (latest wins, as in LSM-DB); else its newest attempt."""
+        fixed = [v for v in versions if v.get("outcome") == "fixed"]
+        return (fixed or versions)[-1]
 
     def _save_lessons(self, lessons: list[dict]) -> None:
         (self.dir / "lessons.json").write_text(json.dumps(lessons, indent=1))
@@ -101,8 +134,11 @@ class Knowledge:
     def record(self, *, title: str, task: str = "", symptoms: str = "", kind: str = "", root_cause: str = "",
                fix: str = "", files: list[str] | None = None, symbols: list[str] | None = None, reproduce: str = "",
                failed_attempts: list[str] | None = None, lessons: list[str] | None = None, outcome: str = "fixed",
-               evidence: dict | None = None, templates: list[str] | None = None, dependencies: list[str] | None = None) -> dict:
-        """Write one fix record (and its lessons). files default to what changed in the working tree."""
+               evidence: dict | None = None, templates: list[str] | None = None, dependencies: list[str] | None = None,
+               issue: str = "") -> dict:
+        """Write one fix record (and its lessons) as the newest version of an issue. files default to what changed in
+        the working tree. issue: an issue id to file it under, or "new"; by default the closest known issue if it is
+        alike enough (ISSUE_MATCH), else a new one."""
         commit = _git(self.repo, "rev-parse", "--short", "HEAD")
         changed = files if files is not None else self.changed_files()
         date = _now()
@@ -110,7 +146,7 @@ class Knowledge:
         n = 2
         while (self.dir / "fixes" / f"{fid}.json").exists():
             fid, n = f"{date[:10]}-{_slug(title)}-{n}", n + 1
-        rec = {"id": fid, "date": date, "title": title, "outcome": outcome, "task": task, "symptoms": symptoms,
+        rec = {"id": fid, "seq": max([f.get("seq", 0) for f in self.fixes()] or [0]) + 1, "date": date, "title": title, "outcome": outcome, "task": task, "symptoms": symptoms,
                "kind": kind, "root_cause": root_cause, "fix": fix, "files": sorted(set(changed)),
                "symbols": sorted(set(symbols or [])), "reproduce": reproduce, "failed_attempts": failed_attempts or [],
                "evidence": evidence or {}, "templates": (templates or [])[:20], "dependencies": dependencies or [],
@@ -123,6 +159,24 @@ class Knowledge:
             rec["lessons"].append(lid)
         rec["related"] = [f["id"] for f in self.fixes() if set(f.get("files", [])) & set(rec["files"])
                           or (kind and f.get("kind") == kind)][-10:]
+        issues = self.issues()
+        if issue and issue != "new":
+            target = next((x for x in issues if x["id"] == issue), None)
+            if target is None:
+                raise KeyError(f"no issue {issue}")
+            score = issue_similarity(rec, target)
+        else:
+            scored = sorted(((issue_similarity(rec, x), x) for x in issues), key=lambda t: -t[0])
+            score, target = scored[0] if scored and issue != "new" and scored[0][0] >= ISSUE_MATCH else (0.0, None)
+        if target is None:
+            target = {"id": f"I{len(issues) + 1:04d}", "versions": [], "tokens": [], "files": [], "kind": ""}
+            issues.append(target)
+        target["versions"].append(fid)
+        target.update(title=title, kind=kind or target["kind"], updated=date,
+                      tokens=sorted(set(target["tokens"]) | _symptom(rec))[:300],
+                      files=sorted(set(target["files"]) | set(rec["files"])))
+        rec["issue"], rec["issue_match"] = target["id"], score
+        (self.dir / "issues.json").write_text(json.dumps(issues, indent=1))
         (self.dir / "fixes" / f"{fid}.json").write_text(json.dumps(rec, indent=1))
         (self.dir / "fixes" / f"{fid}.md").write_text(self.render(rec, all_lessons))
         self._save_lessons(all_lessons)
@@ -196,11 +250,30 @@ class Knowledge:
             s += 3.0 * len(want & set(f["files"]))
             if s > 0:
                 scored.append((s, f))
-        scored.sort(key=lambda x: -x[0])
+        by_id = {f["id"]: f for f in fixes}
+        best: dict[str, float] = {}
+        for s, f in scored:  # an issue matches as well as its best-matching version
+            key = f.get("issue") or f["id"]
+            best[key] = max(best.get(key, 0.0), s)
+        versions: dict[str, list[dict]] = {}
+        for f in fixes:
+            versions.setdefault(f.get("issue") or f["id"], []).append(f)
+        for x in self.issues():  # an issue's versions in the order they were filed
+            if x["id"] in versions:
+                order = {fid: i for i, fid in enumerate(x["versions"])}
+                versions[x["id"]].sort(key=lambda f: order.get(f["id"], len(order)))
         out = []
-        for s, f in scored[:limit]:
+        for key, s in sorted(best.items(), key=lambda x: -x[1])[:limit]:
+            vs = versions[key]
+            f = self.current(vs)
+            newest = vs[-1]
             live = [lessons[i] for i in f["lessons"] if i in lessons and not lessons[i].get("superseded_by")]
-            out.append({"id": f["id"], "score": round(s, 2), "title": f["title"], "outcome": f["outcome"],
+            out.append({"issue": key if key.startswith("I") else None, "versions": len(vs),
+                        "older_versions": [v["id"] for v in reversed(vs) if v["id"] != f["id"]],
+                        "newer_attempt_failed": ({"id": newest["id"], "outcome": newest["outcome"], "title": newest["title"],
+                                                  "failed_attempts": newest["failed_attempts"]}
+                                                 if newest["id"] != f["id"] else None),
+                        "id": f["id"], "score": round(s, 2), "title": f["title"], "outcome": f["outcome"],
                         "kind": f["kind"], "root_cause": f["root_cause"], "fix": f["fix"], "reproduce": f["reproduce"],
                         "failed_attempts": f["failed_attempts"], "files": f["files"],
                         "lessons": [x["text"] for x in live],
@@ -258,6 +331,12 @@ class Knowledge:
                 edges.append([fid, "involved", f"dependency:{d}"])
             for r in f.get("related", []):
                 edges.append([fid, "related", f"fix:{r}"])
+            if f.get("issue"):
+                edges.append([fid, "version of", f"issue:{f['issue']}"])
+        for x in self.issues():
+            vs = [y for y in fixes if y.get("issue") == x["id"]]
+            add(f"issue:{x['id']}", title=x["title"], kind=x["kind"], versions=len(x["versions"]),
+                current=f"fix:{self.current(vs)['id']}" if vs else None)
         for x in lessons:
             lid = f"lesson:{x['id']}"
             add(lid, text=x["text"], superseded_by=x.get("superseded_by"))
@@ -284,6 +363,11 @@ class Knowledge:
         lines = [f"# What prodproxy knows about {self.dir.name}", "",
                  f"{len(fixes)} fixes, {len(live)} current lessons ({len(lessons) - len(live)} superseded), "
                  f"{len(nodes)} nodes. Open any node with knowledge_map(node=...).", ""]
+        issue_nodes = [(k, v) for k, v in nodes.items() if k.startswith("issue:")]
+        if issue_nodes:
+            lines += ["## Issues (newest working fix of each)", "", "| node | versions | current fix | title |", "|---|---|---|---|"]
+            lines += [f"| `{k}` | {v['versions']} | `{v['current']}` | {v['title']} |"
+                      for k, v in sorted(issue_nodes, key=lambda kv: kv[0], reverse=True)[:40]] + [""]
         if live:
             lines += ["## Lessons", ""] + [f"- `lesson:{x['id']}` {x['text']}" for x in live[-25:]] + [""]
         if fixes:

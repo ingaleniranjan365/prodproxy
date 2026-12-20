@@ -126,4 +126,31 @@ async def main():
     assert hits[0]["title"] == "Stale reads again", hits
 
 asyncio.run(main())
+
+# issue keys: the same problem again joins its issue; recall returns the newest working fix (latest wins)
+k3 = kn.Knowledge(repo, root=tmp / "kb3")
+a = k3.record(title="Stale reads after merge", task="bidder reads an older campaign list after merges",
+              kind="concurrency and timing", root_cause="index swapped before flush", fix="flush, then swap",
+              files=["src/Merge.java"])
+b = k3.record(title="Keys lost after restart", task="keys written before a restart are missing",
+              kind="durability and restarts", root_cause="no flush on SIGTERM", fix="flush on shutdown", files=["src/Store.java"])
+assert (a["issue"], b["issue"]) == ("I0001", "I0002"), (a["issue"], b["issue"])
+c = k3.record(title="Stale reads after merge are back", task="older campaign list read again after merges",
+              kind="concurrency and timing", root_cause="swap raced a second merge", fix="hold the merge lock during the swap",
+              files=["src/Merge.java"])
+assert c["issue"] == "I0001" and c["issue_match"] >= kn.ISSUE_MATCH, c
+d = k3.record(title="Stale reads after merge, more threads", task="stale campaign list after merges",
+              kind="concurrency and timing", root_cause="thought merges were too slow", fix="more merge threads",
+              files=["src/Merge.java"], outcome="not_fixed", failed_attempts=["more merge threads made stale reads more frequent"])
+assert d["issue"] == "I0001"
+r = k3.recall("old campaign list after merges")
+assert r[0]["issue"] == "I0001" and r[0]["id"] == c["id"] and r[0]["versions"] == 3, r[0]
+assert r[0]["older_versions"] == [d["id"], a["id"]] and r[0]["newer_attempt_failed"]["id"] == d["id"], r[0]
+assert len([x for x in r if x["issue"] == "I0001"]) == 1  # one answer per issue, not one per version
+e = k3.record(title="Stale reads after merge", task="stale reads after merges", kind="concurrency and timing",
+              root_cause="x", fix="y", files=["src/Merge.java"], issue="new")
+assert e["issue"] == "I0003"  # the agent can say it is a different issue
+n = k3.node("issue:I0001")
+assert n["versions"] == 3 and n["current"] == f"fix:{c['id']}" and len(n["links"]["version of (from)"]) == 3, n
+assert "## Issues (newest working fix of each)" in (k3.dir / "INDEX.md").read_text()
 print("ALL OK (knowledge)")

@@ -217,7 +217,8 @@ async def start_task(task: str, go_ahead: bool = False, answers_path: str = "", 
         past = []
         if knowledge.enabled():
             try:
-                past = [{k: f[k] for k in ("id", "title", "outcome", "root_cause", "reproduce", "lessons", "changed_since")}
+                past = [{k: f[k] for k in ("issue", "versions", "id", "title", "outcome", "root_cause", "reproduce", "lessons",
+                                           "changed_since", "newer_attempt_failed")}
                         for f in _knowledge(s).recall(task, limit=3)]
             except Exception as e:  # memory is a help, never a reason for start_task to fail
                 past = [{"error": f"could not read prodproxy's memory: {type(e).__name__}: {e}"}]
@@ -483,7 +484,9 @@ async def recall(text: str = "", files: list[str] | None = None, limit: int = 5,
     """Search prodproxy's memory of this project: past fixes that match a symptom, an error line or the files in play.
 
     text: words of the symptom, ticket or a log line. files: repo paths you are looking at.
-    Each result says how the bug was reproduced, its cause and fix, what didn't work, its lessons, and changed_since:
+    Results are issues, newest knowledge first: each problem is filed under an issue (where it lives, what kind of bug,
+    how it shows, matched by degree), and an issue returns its newest working fix, with older versions listed and any
+    newer attempt that failed. Each says how the bug was reproduced, its cause and fix, what didn't work, its lessons, and changed_since:
     how many of its files changed since it was recorded (more than 0: check the code before relying on it)."""
     def run():
         s = _session(answers_path, out_dir)
@@ -512,7 +515,7 @@ async def knowledge_map(node: str = "", answers_path: str = "", out_dir: str = "
 async def record_fix(title: str, root_cause: str, fix: str, reproduce: str = "", kind: str = "", outcome: str = "fixed",
                      lessons: list[str] | None = None, failed_attempts: list[str] | None = None,
                      symbols: list[str] | None = None, files: list[str] | None = None, symptoms: str = "",
-                     answers_path: str = "", out_dir: str = "") -> str:
+                     issue: str = "", answers_path: str = "", out_dir: str = "") -> str:
     """Remember this task for the next one on this project. Call it at the end, whatever the outcome.
 
     title: a few words. root_cause and fix: one or two sentences each. reproduce: how the bug was made to show
@@ -520,6 +523,8 @@ async def record_fix(title: str, root_cause: str, fix: str, reproduce: str = "",
     outcome: "fixed", "not_fixed" or "unconfirmed". lessons: short statements worth knowing next time (a fact about
     the system, a trap, a reproduction recipe). failed_attempts: what you tried that did not work, and why.
     symbols: functions or classes changed. files: defaults to the files changed in the working tree.
+    issue: the issue this is a new version of (e.g. "I0003" from recall), or "new"; left empty, prodproxy files it
+    under the closest known issue if it is alike enough. recall then returns the newest working fix of each issue.
     The task text, before/after replay numbers and production's spiking log lines are added from this session.
     Stored on this machine only (~/.prodproxy/knowledge), never in the repository."""
     def run():
@@ -530,9 +535,11 @@ async def record_fix(title: str, root_cause: str, fix: str, reproduce: str = "",
         rec = k.record(title=title, task=s.store.latest("task").get("text", ""), symptoms=symptoms, kind=kind,
                        root_cause=root_cause, fix=fix, files=files, symbols=symbols, reproduce=reproduce,
                        failed_attempts=failed_attempts, lessons=lessons, outcome=outcome, evidence=ev, templates=templates,
-                       dependencies=[d.get("name") for d in s.answers.get("dependencies", []) if isinstance(d, dict) and d.get("name")])
+                       dependencies=[d.get("name") for d in s.answers.get("dependencies", []) if isinstance(d, dict) and d.get("name")],
+                       issue=issue)
         s.store.finding("knowledge", "recorded", rec["id"])
-        return _j({"recorded": f"fix:{rec['id']}", "where": str(k.dir), "files": rec["files"],
+        return _j({"recorded": f"fix:{rec['id']}", "issue": rec["issue"], "issue_match": rec["issue_match"],
+                   "where": str(k.dir), "files": rec["files"],
                    "lessons": len(rec["lessons"]), "related": rec["related"]})
     return await anyio.to_thread.run_sync(run)
 
