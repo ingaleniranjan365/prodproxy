@@ -14,12 +14,13 @@ explains that idea and how it picks the bugs.
 | [LSM-DB run 3](../examples/lsmdb/results/20261220-run3-merge-stale/README.md), 20 Dec | LSM-DB `merge-stale`: stale reads with no restarts, caused by the merge | Fixed it in 13 minutes; its version was the faster one (2,018 against 1,611 requests per second) | Fixed it in 26 minutes, for 28% less cost |
 | [LSM-DB run 4](../examples/lsmdb/results/20261220-run4-big-values/README.md), 20 Dec | LSM-DB `big-values`: frames over 1,000 bytes acknowledged, then lost; only production knows how big frames get | **Not fixed**: kept the 1,000-byte limit and returned an error for big frames, so they still aren't stored (45 minutes) | **Fixed**: saw production's frame sizes (up to about 4 KB) and made the store accept them, in 18 minutes for 19% less cost. Its report also claimed restart fixes that the judge didn't confirm |
 | [LSM-DB run 5](../examples/lsmdb/results/20261220-run5-big-values/README.md), 20 Dec | `big-values`, repeated | **Fixed**: raised the limit, naming it an assumption ("assumes your frames should be stored"), in 35 minutes | **Fixed**: stored the frames again, from production's sizes, in 17 minutes for 42% less cost; its restart fixes held this time |
+| [LSM-DB run 6](../examples/lsmdb/results/20261220-run6-merge-stale/README.md), 20 Dec | `merge-stale`, repeated | **Fixed** in 17 minutes; its version was 11% slower (1,512 against the original's 1,692 requests per second), inside the judge's tolerance | **Fixed** in 27 minutes, for 24% less cost; reproduced it first (237 stale reads during a 9-minute replay, 0 after) and kept the original's speed |
 
 **What runs 4 and 5 add.** The first case whose trigger was outside the code. The key decision, whether to store or
 reject big frames, can't be made from the code. Plain guessed, and guessed differently in the two runs: not fixed,
 then fixed. prodproxy read production's frame sizes and stored the frames both times, in about half the time and for
-less money. Score so far (Konwinski Prize formula, [suite/STATUS.md](../suite/STATUS.md)): plain 0.2 (3 fixed, 2 wrong),
-prodproxy 1.0 (5 fixed).
+less money. Score so far, with run 6 (Konwinski Prize formula, [suite/STATUS.md](../suite/STATUS.md)): plain 0.33 (4 fixed,
+2 wrong), prodproxy 1.0 (6 fixed).
 
 **What the first three runs said.** Both arms fixed every bug they were given, and found much the same root causes. Plain was
 about twice as fast to finish. prodproxy kept the speed requirement in every run; plain missed it once (run 1) and was

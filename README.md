@@ -25,17 +25,17 @@ and incidents. prodproxy is **not another agent**. It's a **harness** around the
 ## Does it help?
 
 The test: two copies of Claude Code get the same bug report, one with prodproxy and one without. A hidden judge then
-tests both fixes. Five runs so far, on a small key-value database written in Java
+tests both fixes. Six runs so far, on a small key-value database written in Java
 ([LSM-DB](https://github.com/ingaleniranjan365/lsmdb), [how it's tested](examples/lsmdb/README.md)) running under
 production-like traffic:
 
 | The bug | Claude Code alone | Claude Code with prodproxy |
 |---|---|---|
-| **The cause is visible in the code**: data lost on restart, or old values returned after a background merge (3 runs) | Fixed it every time, usually in about half the time. But once its fix made the database **39% slower**, and its report said it was faster | Fixed it every time, and never made it slower |
+| **The cause is visible in the code**: data lost on restart, or old values returned after a background merge (4 runs) | Fixed it every time, usually in about half the time. But once its fix made the database **39% slower**, and its report said it was faster; once 11% slower | Fixed it every time, and never made it slower |
 | **The cause shows only in production**: big writes got an OK and were then silently dropped. LSM-DB was built for a competition whose brief capped values at 1 KB; the traffic here sends values up to about 4.5 KB, and only production shows that (2 runs) | Stopped the silent drop, but the code can't say how big writes get, so it guessed. Once it kept the 1 KB cap and rejected big writes with an error; once it raised the cap. **Fixed it 1 time out of 2** | Stopped the silent drop: a write that fails now gets an error, never an OK. Then it read the real write sizes from production (up to about 4 KB) and changed the log so writes that size are stored, not rejected. **Fixed it 2 times out of 2**, in about half the time and for less money |
 
 That second kind of bug is what prodproxy is for: the trigger is in production's data, traffic or incidents, not in
-the code. It's early: five runs, and in one of them prodproxy claimed more than the judge confirmed. Every run, with
+the code. It's early: six runs, and in one of them prodproxy claimed more than the judge confirmed. Every run, with
 its caveats, is in [the experiments](docs/EXPERIMENTS.md); more cases are queued ([status](suite/STATUS.md)).
 
 **On a well-known open bug:** prodproxy reproduced node-postgres

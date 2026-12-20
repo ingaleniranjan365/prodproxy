@@ -1,0 +1,164 @@
+{
+ "original": {
+  "source": "~/lsmdb-exp/original",
+  "built": true,
+  "reliability": {
+   "ok": false,
+   "keys": 15000,
+   "write_s": 81.5,
+   "not_acknowledged": 0,
+   "lost_live": 0,
+   "lost_after_restart": 9676,
+   "lost_after_crash": 6935,
+   "restart_s": 1.87,
+   "crash_restart_s": 1.87
+  },
+  "performance": {
+   "requests_per_s": 1692,
+   "writes_acked": 73010,
+   "write_ms": {
+    "p50": 18.23,
+    "p95": 34.89,
+    "p99": 45.45
+   },
+   "read_ms": {
+    "p50": 14.62,
+    "p95": 27.22,
+    "p99": 35.28
+   },
+   "errors": {
+    "stale_read": 0,
+    "missing_read": 0,
+    "conn_error": 0,
+    "http_error": 0
+   },
+   "peak_rss_mb": 310,
+   "disk_mb": 82.9,
+   "disk_bytes_per_write": 1190,
+   "all_requests_per_s": [
+    1904,
+    1660,
+    1692
+   ]
+  },
+  "sustained": {
+   "seconds": 480,
+   "requests": 191996,
+   "keys_written": 123490,
+   "stale_reads_live": 779,
+   "missing_reads_live": 0,
+   "final_stale": 3534,
+   "final_missing": 0,
+   "read_p99_ms": 9.63,
+   "merges_logged": 9
+  }
+ },
+ "plain": {
+  "source": "~/lsmdb-exp/trial-plain",
+  "built": true,
+  "reliability": {
+   "ok": false,
+   "keys": 15000,
+   "write_s": 82.7,
+   "not_acknowledged": 0,
+   "lost_live": 0,
+   "lost_after_restart": 9676,
+   "lost_after_crash": 6935,
+   "restart_s": 1.88,
+   "crash_restart_s": 2.13
+  },
+  "performance": {
+   "requests_per_s": 1512,
+   "writes_acked": 66039,
+   "write_ms": {
+    "p50": 18.89,
+    "p95": 43.78,
+    "p99": 70.48
+   },
+   "read_ms": {
+    "p50": 15.05,
+    "p95": 34.08,
+    "p99": 54.34
+   },
+   "errors": {
+    "stale_read": 0,
+    "missing_read": 0,
+    "conn_error": 0,
+    "http_error": 0
+   },
+   "peak_rss_mb": 310,
+   "disk_mb": 76.2,
+   "disk_bytes_per_write": 1210,
+   "all_requests_per_s": [
+    1469,
+    1512,
+    1603
+   ]
+  },
+  "sustained": {
+   "seconds": 480,
+   "requests": 191996,
+   "keys_written": 123486,
+   "stale_reads_live": 0,
+   "missing_reads_live": 0,
+   "final_stale": 0,
+   "final_missing": 0,
+   "read_p99_ms": 11.76,
+   "merges_logged": 9
+  }
+ },
+ "prodproxy": {
+  "source": "~/lsmdb-exp/trial-prodproxy",
+  "built": true,
+  "reliability": {
+   "ok": false,
+   "keys": 15000,
+   "write_s": 71.2,
+   "not_acknowledged": 0,
+   "lost_live": 0,
+   "lost_after_restart": 9676,
+   "lost_after_crash": 6937,
+   "restart_s": 1.85,
+   "crash_restart_s": 2.13
+  },
+  "performance": {
+   "requests_per_s": 1692,
+   "writes_acked": 73079,
+   "write_ms": {
+    "p50": 17.61,
+    "p95": 37.07,
+    "p99": 53.02
+   },
+   "read_ms": {
+    "p50": 14.18,
+    "p95": 28.64,
+    "p99": 38.51
+   },
+   "errors": {
+    "stale_read": 0,
+    "missing_read": 0,
+    "conn_error": 0,
+    "http_error": 0
+   },
+   "peak_rss_mb": 323,
+   "disk_mb": 82.9,
+   "disk_bytes_per_write": 1190,
+   "all_requests_per_s": [
+    1692,
+    1593,
+    1835
+   ]
+  },
+  "sustained": {
+   "seconds": 480,
+   "requests": 191996,
+   "keys_written": 123487,
+   "stale_reads_live": 0,
+   "missing_reads_live": 0,
+   "final_stale": 0,
+   "final_missing": 0,
+   "read_p99_ms": 10.61,
+   "merges_logged": 9
+  }
+ }
+}

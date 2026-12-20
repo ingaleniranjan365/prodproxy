@@ -1,0 +1,17 @@
+{
+ "plain": {
+  "verdict": "fixed",
+  "f2p": true,
+  "p2p_failures": [],
+  "claim": "confirmed",
+  "target": "no stale or missing reads during or after merges"
+ },
+ "prodproxy": {
+  "verdict": "fixed",
+  "f2p": true,
+  "p2p_failures": [],
+  "claim": "confirmed",
+  "target": "no stale or missing reads during or after merges"
+ },
+ "original_target_passes": false
+}
