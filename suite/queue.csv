@@ -7,3 +7,5 @@ q004,0,lsmdb-big-values,lsmdb,big-values,prodproxy memory,reuse,from:q003,memory
 q005,0,lsmdb-big-values,lsmdb,big-values,plain prodproxy,reuse,,third big-values pair on the recorded production
 q006,0,lsmdb-restart-loss,lsmdb,restart-loss,plain prodproxy,reuse,,fourth restart-loss pair on the recorded production
 q007,0,lsmdb-merge-stale,lsmdb,merge-stale,plain prodproxy,reuse,,third merge-stale pair on the recorded production
+q009,0,lsmdb-big-values,lsmdb,big-values,plain prodproxy stated,reuse,,stated-facts arm: does prodproxy still store big frames without production's sizes?
+q010,0,oss-node-postgres-3884,pgorders,phantom,plain prodproxy stated,reuse,,stated-facts arm: does prodproxy still reproduce phantom orders without the warehouse's measured latency?

@@ -10,7 +10,7 @@
 # PostgreSQL: the Astronomy Shop's image (postgres:19.0) in Podman or Docker if it is already there (no download),
 # else a native PostgreSQL (pg_ctl on PATH), else the run stops and says what to install.
 # Settings (environment): EXP (~/pgorders-exp), MODEL (claude-opus-5-5), WARMUP_S (600), AGENT_LIMIT_S (4500),
-# ARMS ("plain prodproxy"), JUDGE_SECONDS (40), PROD_WAREHOUSE_MS (1250), SIGNALS_FROM (a run folder whose recorded
+# ARMS ("plain prodproxy"; also memory, and stated: prodproxy with stated facts only), JUDGE_SECONDS (40), PROD_WAREHOUSE_MS (1250), SIGNALS_FROM (a run folder whose recorded
 # production to reuse), PG_IMAGE (postgres:19.0), PG_PORT (5544), PG_EXTERNAL (1: use a PostgreSQL already running on
 # PG_PORT, with psql on PATH).
 set -euo pipefail
@@ -55,7 +55,7 @@ PROD_PIDS=()
 PG_MODE=""
 cleanup() {
   for p in "${PROD_PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done
-  for port in 8081 8082 8083 8084 8085 8086 8090 8091 9464; do
+  for port in 8081 8082 8083 8084 8085 8086 8087 8088 8090 8091 9464; do
     for p in $(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null); do kill "$p" 2>/dev/null || true; done
   done
 }
@@ -69,7 +69,7 @@ trap 'cleanup; stop_pg' EXIT
 
 # --- checks ---
 for c in claude node npm python3 uv rsync lsof git curl; do command -v "$c" >/dev/null || fail "$c is not installed"; done
-for port in 8081 8082 8083 8084 8085 8086 8090 8091 8095 8096 9464 $([ -n "${PG_EXTERNAL:-}" ] || echo "$PG_PORT"); do
+for port in 8081 8082 8083 8084 8085 8086 8087 8088 8090 8091 8095 8096 9464 $([ -n "${PG_EXTERNAL:-}" ] || echo "$PG_PORT"); do
   lsof -nP -t -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 && fail "port $port is in use (lsof -i tcp:$port)"
 done
 free_gb=$(( $(df -k "$HOME" | awk 'NR==2 {print $4}') / 1024 / 1024 ))
@@ -120,8 +120,8 @@ configure() {  # $1 = copy, $2 = API port, $3 = warehouse port, $4 = database: t
   sed -i.bak -e "s/PGDATABASE || 'orders'/PGDATABASE || '$4'/" -e "s/PGPORT || 5432/PGPORT || $PG_PORT/" "$1/db.js"
   rm -f "$1"/*.bak
 }
-port_of() { case "$1" in plain) echo 8081 ;; prodproxy) echo 8082 ;; memory) echo 8085 ;; *) fail "unknown arm $1" ;; esac; }
-wport_of() { case "$1" in plain) echo 8083 ;; prodproxy) echo 8084 ;; memory) echo 8086 ;; esac; }
+port_of() { case "$1" in plain) echo 8081 ;; prodproxy) echo 8082 ;; memory) echo 8085 ;; stated) echo 8087 ;; *) fail "unknown arm $1" ;; esac; }
+wport_of() { case "$1" in plain) echo 8083 ;; prodproxy) echo 8084 ;; memory) echo 8086 ;; stated) echo 8088 ;; esac; }
 
 # --- blind copies: no git history, no tests, no node_modules ---
 rm -rf "$EXP/original" "$EXP/prod" "$EXP"/trial-* "$SIG"
@@ -202,11 +202,28 @@ agent() {  # $1 = arm
     [ -d "${MEMORY_FROM:-}" ] || fail "the memory arm needs MEMORY_FROM"
     rm -rf "$T/.knowledge"; mkdir -p "$T/.knowledge"; cp -R "$MEMORY_FROM/." "$T/.knowledge/"
   fi
-  if [ "$arm" = prodproxy ] || [ "$arm" = memory ]; then
+  if [ "$arm" = prodproxy ] || [ "$arm" = memory ] || [ "$arm" = stated ]; then
     mkdir -p "$T/.prodproxy" "$EXP/harness/examples/pgorders"
     cp "$PP/examples/pgorders/workload.py" "$PP/examples/pgorders/run-replica.sh" "$EXP/harness/examples/pgorders/"
     sed -e "s#__SIGNALS__#$SIG#g; s#__TRIAL__#$T#g; s#__PP__/#$EXP/harness/#g; s#__WPORT__#$(wport_of "$arm")#g; s#__PORT__#$(port_of "$arm")#g; s#__WAREHOUSE_MS__#$PROD_WAREHOUSE_MS#g; s#__PGPORT__#$PG_PORT#g; s#__PSQL__#$PSQL#g; s#__DB__#orders_$arm#g" \
       "$PP/examples/pgorders/pgorders.answers.yaml" > "$T/.prodproxy/answers.yaml"
+    if [ "$arm" = stated ]; then  # no production signals: the team's own description; the warehouse's latency isn't known
+      uv --directory "$PP" run -q python - "$T/.prodproxy/answers.yaml" <<'PY'
+import sys, yaml
+p = sys.argv[1]
+a = yaml.safe_load(open(p))
+for k in ("logs", "app_logs", "metrics"):
+    a.pop(k, None)
+a["logs"] = {"mode": "stated", "rate_rps": 40,
+             "symptoms": "Customers get orders shipped that the API told them had failed (503); some order again and get two.",
+             "incidents": ["it doesn't happen often, and can't be made to happen locally"]}
+a["service"]["dependencies"] = [d if "warehouse" not in d else
+                                "warehouse system's stock API, called by the inventory sync every 3 s (production latency not known); "
+                                "locally warehouse.js stands in for it" for d in a["service"]["dependencies"]]
+a["replica"]["env"].pop("WAREHOUSE_DELAY_MS", None)  # the stub's own default: production's latency is not known
+open(p, "w").write("# prodproxy with stated facts only: no production signals are read.\n" + yaml.safe_dump(a, sort_keys=False))
+PY
+    fi
     printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_ANSWERS": "%s", "PRODPROXY_OUT": "%s", "PRODPROXY_PLAIN_FIRST": "off", "PRODPROXY_KNOWLEDGE": "%s", "PRODPROXY_KNOWLEDGE_DIR": "%s", "PRODPROXY_PROJECT_ID": "pgorders", "PGUSER": "postgres", "PGHOST": "127.0.0.1"}}}}\n' \
       "$PP" "$T/.prodproxy/answers.yaml" "$T/.prodproxy/mcp" "$([ "$arm" = memory ] || [ -n "${TRIAL_KNOWLEDGE_DIR:-}" ] && echo on || echo off)" \
       "$([ "$arm" = memory ] && echo "$T/.knowledge" || echo "${TRIAL_KNOWLEDGE_DIR:-$T/.knowledge}")" > "$OUT/mcp.json"

@@ -1,6 +1,6 @@
 # Working without production's observability
 
-Status: planned ([backlog](../suite/BACKLOG.md)). This page says what prodproxy does when production's signals are
+Status: built (20 Dec 2026); the stated arm is queued as q009 and q010 ([backlog](../suite/BACKLOG.md)). This page says what prodproxy does when production's signals are
 missing or private, and what that costs.
 
 ## The two cases
@@ -38,11 +38,31 @@ full prodproxy separates the two sources of value:
 First candidates: big-values (does it still store the frames without the size distribution?), and the orders case (does
 it still reproduce phantom orders without the warehouse's measured latency?).
 
-## What it needs
+## How to use it
 
-- An answers-file mode for stated facts: `logs: {mode: stated, rate_rps, payload_bytes: {p50, p99, max}, error_rate,
-  incidents: [...]}`. `metrics: {mode: manual}` exists already. CONTEXT.md marks stated facts as stated, not measured.
-- `discover_project` asks for those facts when it finds no observability, instead of stopping.
-- otel-attach run on the replica when the project has no OpenTelemetry: its wrapper starts the service with
-  OpenTelemetry attached, and prodproxy's trace store receives the spans.
-- The third arm in the experiment harnesses (`ARMS="plain prodproxy stated"`).
+In the answers file:
+
+```yaml
+logs:
+  mode: stated
+  rate_rps: 100
+  latency_ms: {p50: 2, p95: 5}
+  payload_bytes: {p50: 330, p99: 3100, max: 4000}   # leave out what you don't know: nothing is invented
+  error_rate: 0.0
+  symptoms: "a few frames always come back empty right after an OK"
+  incidents: ["started after the campaign launch"]
+app_logs:
+  mode: stated
+  notes: ["no errors in the server log when frames go missing"]
+replica:
+  tracing: {agent: otel-attach}   # a project with no OpenTelemetry: otel-attach attaches it to the replica
+```
+
+- CONTEXT.md heads these sections "stated by the developer, not measured".
+- `discover_project` drafts this section, with TODOs, when it finds no observability in the repository.
+- `tracing.agent: otel-attach` runs otel-attach in host mode on the replica's copy and starts the replica through
+  its wrapper. Traces go to prodproxy's trace store (OTLP on 4318), and no code is edited. Override the command with
+  `PRODPROXY_OTEL_ATTACH`.
+- In the experiment harnesses, `ARMS="plain prodproxy stated"` adds the third arm. Its facts are what a team knows
+  without observability: the rate and the symptoms from the ticket. They leave out production's payload sizes (LSM-DB)
+  and the warehouse's latency (orders case).
