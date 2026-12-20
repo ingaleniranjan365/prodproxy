@@ -1,5 +1,7 @@
 # The 100-case suite: plan
 
+> The study that follows from this plan is registered in [STUDY_PLAN.md](STUDY_PLAN.md); runs 1–9 were its pilot.
+
 Goal: 100 test cases, each run once with plain Claude Code and once with Claude Code and prodproxy, on one laptop,
 with no cloud and no API budget. Cases run in priority order from [`suite/BACKLOG.md`](../suite/BACKLOG.md), starting
 with the kinds of bug where prodproxy is most likely to make a difference. The result should say, per kind of bug,

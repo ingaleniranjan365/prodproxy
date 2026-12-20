@@ -20,6 +20,12 @@ Max plan's usage allows. So 100 cases is weeks of evenings and weekends, not one
 - The runner reads `queue.csv` again before every item, so items added while it works are picked up. A runner that
   is stopped and started again finishes the item the old runner left running.
 
+## The study
+
+The pilot (runs 1–9) shaped a registered study: about 40 bugs, each run twice, plus a third run where an arm's two
+verdicts disagree. Its hypotheses, analysis and stopping rule are fixed in [STUDY_PLAN.md](../docs/STUDY_PLAN.md).
+Candidate bugs are screened in [candidates.csv](candidates.csv) before they're built.
+
 ## Results so far
 
 | Case | Runs | Plain | prodproxy |
