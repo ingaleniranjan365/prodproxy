@@ -50,16 +50,19 @@ anyone can check them. [GOAL.md](docs/GOAL.md) has the checklist every run is re
 ## Real bugs, with and without production's evidence
 
 Each case gives two copies of Claude Code the same bug report, one with prodproxy and one without, for contrast. A
-hidden judge then tests both fixes. Ten runs so far: eight on a small key-value database written in Java
+hidden judge then tests both fixes. Ten runs with memory off: eight on a small key-value database written in Java
 ([LSM-DB](https://github.com/ingaleniranjan365/lsmdb), [how it's tested](examples/lsmdb/README.md)), and two on open
 node-postgres bugs ([#3884](examples/pgorders/results/20261220-run8-phantom/README.md),
-[#2112](examples/pgidle/results/20261220-run10-2112-blind/README.md)), all under production-like traffic:
+[#2112](examples/pgidle/results/20261220-run10-2112-blind/README.md)); then runs with Claude Code's memory on, as most
+people use it, including the open ioredis bug [#1907](examples/rdfailover/results/20261221-n10-1907-memory/README.md).
+All under production-like traffic:
 
 | The bug | Claude Code alone | Claude Code with prodproxy |
 |---|---|---|
 | **The cause is visible in the code**: data lost on restart, old values returned after a background merge, or orders committed after the API said they failed (6 runs) | Fixed it every time, usually faster. But once its fix made the database **39% slower**, and its report said it was faster; once 11% slower | Fixed it every time, and never made it slower |
 | **The cause shows only in production**: big writes got an OK and were then silently dropped. LSM-DB was built for a competition whose brief capped values at 1 KB; production sends values up to 4.5 KB in two runs and **over 20 KB (up to 58 KB)** in the third, and only production shows how big they get (3 runs) | Stopped the silent drop, but the code can't say how big writes get, so it guessed. Twice it kept the 1 KB cap and rejected big writes with an error, calling it the documented limit; once it raised the cap. **Fixed it 1 time out of 3** | Stopped the silent drop: a write that fails now gets an error, never an OK. Then it read the real write sizes from production (up to 58 KB) and changed the log so writes that size are stored, not rejected. **Fixed it 3 times out of 3** |
 | **The cause is outside the code, and the ticket names it**: "Connection terminated unexpectedly" after quiet spells, because a load balancer forgets idle connections (node-postgres #2112, 1 run) | Fixed it in 6 minutes without knowing the load balancer's limit: keepalive, plus a retry when a connection turns out dead. The load balancer still dropped connections; the retry hid them | Fixed it in 38 minutes for 44% less money: read the load balancer's 120 s limit and closed idle connections before it. No connections dropped, in 8 lines instead of 208 |
+| **The cause is in production's incident record**: writes fail with READONLY for minutes during a managed Redis upgrade, because the endpoint keeps naming the old primary after the failover (ioredis #1907, 2 runs, memory on) | Used ioredis's documented fix (reconnect and resend on READONLY), tested it against its own instant failover and reported it confirmed. In the judge, where the endpoint lags 60 s, about 80 requests still failed. **Not fixed, both times**, in 2–4 minutes | Read the managed Redis's event log (the endpoint followed 90 s after the failover), replayed that maintenance, and wrote to the primary the replica reports until the endpoint caught up. **0 failed requests, fixed both times**, in 9–14 minutes for about the same cost |
 
 That second kind of bug is what prodproxy is for: the trigger is in production's data, traffic or incidents, not in
 the code. It's early: ten runs, and in one of them prodproxy claimed more than the judge confirmed. Every run, with

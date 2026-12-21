@@ -1,0 +1,8 @@
+{"ts": "2026-12-21T10:05:21.198Z", "source": "managed-redis", "message": "Replication group ready: primary node-001, replica node-002; primary endpoint on port 6380"}
+{"ts": "2026-12-21T10:09:21.199Z", "source": "managed-redis", "message": "Engine upgrade started for the replication group"}
+{"ts": "2026-12-21T10:09:21.201Z", "source": "managed-redis", "message": "Failover to replica node node-002 started", "node": "node-002"}
+{"ts": "2026-12-21T10:09:21.211Z", "source": "managed-redis", "message": "Failover to replica node node-002 completed; node-001 is now a replica", "primary": "node-002", "replica": "node-001"}
+{"ts": "2026-12-21T10:10:51.231Z", "source": "managed-redis", "message": "Primary endpoint now resolves to node-002", "endpoint_node": "node-002"}
+{"ts": "2026-12-21T10:11:11.233Z", "source": "managed-redis", "message": "Restarting node node-001 for engine upgrade", "node": "node-001"}
+{"ts": "2026-12-21T10:11:11.467Z", "source": "managed-redis", "message": "Node node-001 restarted as a replica of node-002", "node": "node-001"}
+{"ts": "2026-12-21T10:11:11.467Z", "source": "managed-redis", "message": "Engine upgrade completed for the replication group"}

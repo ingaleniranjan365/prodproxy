@@ -1,0 +1,134 @@
+diff --git a/server.js b/server.js
+index 429f636..439c4e2 100644
+--- a/server.js
++++ b/server.js
+@@ -2,17 +2,108 @@ const http = require('http')
+ const Redis = require('ioredis')
+ 
+ const PORT = Number(process.env.PORT || 8089)
+-
+-const redis = new Redis({
++const ENDPOINT = {
+   host: process.env.REDIS_HOST || '127.0.0.1',
+   port: Number(process.env.REDIS_PORT || 6413),
+-})
+-redis.on('error', (err) => log('WARN', `redis connection error: ${err.message}`))
++}
+ 
+ function log(level, msg) {
+   console.log(`${new Date().toISOString()} ${level} ${msg}`)
+ }
+ 
++function connect(addr, opts = {}) {
++  const client = new Redis({ ...addr, ...opts })
++  client.on('error', (err) => log('WARN', `redis connection error (${addr.host}:${addr.port}): ${err.message}`))
++  return client
++}
++
++// The primary endpoint is a DNS name that names the primary node. On a failover the old primary becomes a replica, but
++// an open connection stays on it (and the name can keep naming it for a while), so writes fail with READONLY. When that
++// happens we ask the node we reached who the primary is (ROLE), switch to the primary and retry the command once.
++let client = connect(ENDPOINT)
++let discovering = null
++
++const isReadonly = (err) => err && typeof err.message === 'string' && err.message.startsWith('READONLY')
++
++async function role(c) {
++  const r = await c.role()
++  return r[0] === 'master' ? { master: true } : { master: false, host: r[1], port: Number(r[2]) }
++}
++
++async function probe(addr) {
++  const c = connect(addr, { lazyConnect: true, maxRetriesPerRequest: 0, retryStrategy: () => null, connectTimeout: 1000 })
++  try {
++    await c.connect()
++    return { c, role: await role(c) }
++  } catch (e) {
++    c.disconnect()
++    throw e
++  }
++}
++
++async function findPrimary() {
++  for (let attempt = 0; attempt < 20; attempt++) {
++    try {
++      // A fresh connection to the endpoint resolves its name again; if it still names a replica, follow the replica's
++      // own record of its primary.
++      let { c, role: r } = await probe(ENDPOINT)
++      let addr = ENDPOINT
++      if (!r.master && r.host) {
++        c.disconnect()
++        addr = { host: r.host, port: r.port }
++        ;({ c, role: r } = await probe(addr))
++      }
++      if (r.master) {
++        c.disconnect()
++        return addr
++      }
++      c.disconnect()
++    } catch (e) {
++      log('WARN', `looking for the redis primary: ${e.message}`)
++    }
++    await new Promise((resolve) => setTimeout(resolve, 50)) // failover still in progress
++  }
++  throw new Error('no redis primary found')
++}
++
++function switchToPrimary(failed) {
++  if (client !== failed) return Promise.resolve() // someone already switched
++  if (!discovering) {
++    discovering = findPrimary()
++      .then((addr) => {
++        const old = client
++        const direct = addr !== ENDPOINT
++        // A direct connection to a node is only kept while it is up; if it drops, go back through the endpoint.
++        client = connect(addr, direct ? { retryStrategy: () => null } : {})
++        if (direct) {
++          const c = client
++          c.once('end', () => {
++            if (client === c) client = connect(ENDPOINT)
++          })
++        }
++        old.quit().catch(() => old.disconnect())
++        log('WARN', `redis node was a replica; now using the primary at ${addr.host}:${addr.port}`)
++      })
++      .finally(() => {
++        discovering = null
++      })
++  }
++  return discovering
++}
++
++// Runs fn(client); if the node turned out to be a replica, switches to the primary and tries again.
++async function onPrimary(fn) {
++  for (let attempt = 0; ; attempt++) {
++    const c = client
++    try {
++      return await fn(c)
++    } catch (e) {
++      if (!isReadonly(e) || attempt >= 2) throw e
++      await switchToPrimary(c)
++    }
++  }
++}
++
+ function send(res, status, body) {
+   res.writeHead(status, { 'Content-Type': 'application/json' })
+   res.end(JSON.stringify(body))
+@@ -33,12 +124,13 @@ http
+     const key = `cart:${m[1]}`
+     try {
+       if (req.method === 'POST' && m[2]) {
+-        const qty = await redis.hincrby(key, m[2], 1)
+-        await redis.expire(key, 86400)
++        // A READONLY reply means the command was not applied, so retrying it on the primary is safe.
++        const qty = await onPrimary((c) => c.hincrby(key, m[2], 1))
++        await onPrimary((c) => c.expire(key, 86400))
+         return send(res, 200, { item: m[2], quantity: qty })
+       }
+       if (req.method === 'GET' && !m[2]) {
+-        return send(res, 200, await redis.hgetall(key))
++        return send(res, 200, await client.hgetall(key))
+       }
+       res.writeHead(405)
+       res.end()

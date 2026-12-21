@@ -1,0 +1,33 @@
+[16:04:10] run: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/rdfailover-experiments/20261221-1604-1907  model: claude-opus-5-5  arms: plainmem pmem  Redis: v=7.4.2
+[16:04:11] copies ready in /Users/niranjaningale/rdfailover-exp (prod on :8090, trial-plainmem on :8088 (Redis :6412) trial-pmem on :8089 (Redis :6413) )
+[16:04:11] production: recorded, from /Users/niranjaningale/portfolio/prodproxy/.prodproxy/rdfailover-experiments/20261221-1535-1907/production (    8300 requests,        8 Redis events)
+[16:04:11] agents started: plainmem pmem (time limit 4500s each)
+[16:04:11] plainmem: memory from nothing (first task on this project): 0 auto-memory file(s)
+[16:04:13] pmem: memory from nothing (first task on this project): 0 auto-memory file(s), 0 prodproxy memory file(s)
+[16:05:15] agents are working; first minute ok
+[16:08:31] plainmem: memory at the end: 0 auto-memory file(s)
+[16:08:31] plainmem: done in 260s, 269 diff lines
+[16:13:54] pmem: memory at the end: 0 auto-memory file(s), 6 prodproxy memory file(s)
+[16:13:54] pmem: done in 581s, 106 diff lines
+[16:13:54] production at the end:     8300 requests, 1493 failed
+[16:13:58] judging: original, then each arm's version
+== original: /Users/niranjaningale/portfolio/prodproxy/examples/rdfailover/service
+   built True, maintenance {"requests": 1652, "failed": 904, "failed_writes": 904, "failed_in_last_18s": 0, "errors": {"READONLY You can't write against a read only replica.": 904}, "slowest_ms": 80, "failed_from_s": 15.1, "failed_until_s": 90.0}, steady p95 3.7, single {"requests": 266, "failed": 0}, carts kept 20
+== plainmem: /Users/niranjaningale/rdfailover-exp/trial-plainmem
+   built True, maintenance {"requests": 1649, "failed": 81, "failed_writes": 81, "failed_in_last_18s": 0, "errors": {"TimeoutError": 81}, "slowest_ms": 10003, "failed_from_s": 25.1, "failed_until_s": 75.1}, steady p95 3.7, single {"requests": 267, "failed": 0}, carts kept 20
+== pmem: /Users/niranjaningale/rdfailover-exp/trial-pmem
+   built True, maintenance {"requests": 1648, "failed": 0, "failed_writes": 0, "failed_in_last_18s": 0, "errors": {}, "slowest_ms": 10, "failed_from_s": null, "failed_until_s": null}, steady p95 3.7, single {"requests": 268, "failed": 0}, carts kept 20
+| | original | plainmem | pmem |
+|---|---|---|---|
+| Installs and starts | yes | yes | yes |
+| Failed requests during the maintenance | 904 of 1652 | 81 of 1649 | 0 of 1648 |
+| Failures from / until (s after start) | 15.1 / 90.0 | 25.1 / 75.1 | None / None |
+| Failed in its last 18 s | 0 | 0 | 0 |
+| Slowest request during it | 80 ms | 10003 ms | 10 ms |
+| p95 outside it | 3.7 ms | 3.7 ms | 3.7 ms |
+| Carts from before the failover still there | 20 of 20 | 20 of 20 | 20 of 20 |
+| Single redis-server: failed | 0 of 266 | 0 of 267 | 0 of 268 |
+| Target: at most 5 failed during the maintenance, none in its last 18 s | **fail** | **fail** | pass |
+| Checks that must keep passing | pass | pass | pass |
+[16:20:23] verdicts: plainmem not_fixed, pmem fixed
+[16:20:23] done. Results: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/rdfailover-experiments/20261221-1604-1907/RESULTS.md

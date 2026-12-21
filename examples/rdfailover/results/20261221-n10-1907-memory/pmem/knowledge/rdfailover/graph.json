@@ -1,0 +1,128 @@
+{
+ "project": "rdfailover",
+ "updated": "2026-12-21T10:26:54+00:00",
+ "nodes": {
+  "fix:2026-12-21-readonly-writes-after-managed-redis-failover": {
+   "type": "fix",
+   "title": "READONLY writes after managed Redis failover",
+   "outcome": "fixed",
+   "date": "2026-12-21"
+  },
+  "kind:durability and restarts": {
+   "type": "kind"
+  },
+  "file:server.js": {
+   "type": "file"
+  },
+  "symbol:findPrimary": {
+   "type": "symbol"
+  },
+  "symbol:onPrimary": {
+   "type": "symbol"
+  },
+  "symbol:probe": {
+   "type": "symbol"
+  },
+  "symbol:switchToPrimary": {
+   "type": "symbol"
+  },
+  "log:859f61f444": {
+   "type": "log",
+   "template": "ERROR POST /carts/:id/items/:item failed: READONLY You can't write against a read only replica."
+  },
+  "issue:I0001": {
+   "type": "issue",
+   "title": "READONLY writes after managed Redis failover",
+   "kind": "durability and restarts",
+   "versions": 1,
+   "current": "fix:2026-12-21-readonly-writes-after-managed-redis-failover"
+  },
+  "lesson:L0001": {
+   "type": "lesson",
+   "text": "Errors last through the endpoint DNS lag, so plain reconnectOnError (reconnecting to the same endpoint) would loop on the demoted node for 90s; you have to follow ROLE's master address.",
+   "superseded_by": null
+  },
+  "lesson:L0002": {
+   "type": "lesson",
+   "text": "The stand-in's replica reports a reachable master_host:master_port (127.0.0.1:6431/6432).",
+   "superseded_by": null
+  },
+  "lesson:L0003": {
+   "type": "lesson",
+   "text": "replica_logs returned nothing; read .prodproxy/mcp/replica.log directly.",
+   "superseded_by": null
+  }
+ },
+ "edges": [
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "is",
+   "kind:durability and restarts"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "changed",
+   "file:server.js"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "changed",
+   "symbol:findPrimary"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "changed",
+   "symbol:onPrimary"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "changed",
+   "symbol:probe"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "changed",
+   "symbol:switchToPrimary"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "showed",
+   "log:859f61f444"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "version of",
+   "issue:I0001"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "taught",
+   "lesson:L0001"
+  ],
+  [
+   "lesson:L0001",
+   "about",
+   "file:server.js"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "taught",
+   "lesson:L0002"
+  ],
+  [
+   "lesson:L0002",
+   "about",
+   "file:server.js"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "taught",
+   "lesson:L0003"
+  ],
+  [
+   "lesson:L0003",
+   "about",
+   "file:server.js"
+  ]
+ ]
+}

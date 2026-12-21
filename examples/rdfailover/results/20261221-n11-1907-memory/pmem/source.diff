@@ -1,0 +1,106 @@
+diff --git a/server.js b/server.js
+index 429f636..49c5fd4 100644
+--- a/server.js
++++ b/server.js
+@@ -3,16 +3,87 @@ const Redis = require('ioredis')
+ 
+ const PORT = Number(process.env.PORT || 8089)
+ 
+-const redis = new Redis({
++// The primary endpoint (in production a DNS name in front of a managed replication group).
++const ENDPOINT = {
+   host: process.env.REDIS_HOST || '127.0.0.1',
+   port: Number(process.env.REDIS_PORT || 6413),
+-})
+-redis.on('error', (err) => log('WARN', `redis connection error: ${err.message}`))
++}
+ 
+ function log(level, msg) {
+   console.log(`${new Date().toISOString()} ${level} ${msg}`)
+ }
+ 
++// During a failover the node we are connected to is demoted to a replica but keeps our connection open, so every
++// write fails with READONLY until that node restarts. Reconnecting through the endpoint is not enough either: the
++// endpoint keeps naming the old node for a while after the failover. So when a write is refused with READONLY we ask
++// the node we are on who its primary is (ROLE), connect straight to that node and retry the write once. If that node
++// later goes away we fall back to the endpoint.
++function connectEndpoint() {
++  const client = new Redis(ENDPOINT)
++  client.on('error', (err) => log('WARN', `redis connection error: ${err.message}`))
++  return client
++}
++
++function connectPinned(host, port) {
++  // No reconnects to a pinned node: if it goes away we go back to the endpoint, which names the current primary.
++  const client = new Redis({ host, port, retryStrategy: () => null })
++  client.on('error', (err) => log('WARN', `redis connection error (${host}:${port}): ${err.message}`))
++  client.once('end', () => {
++    if (redis === client) {
++      log('WARN', `connection to primary ${host}:${port} closed; going back to the endpoint`)
++      redis = connectEndpoint()
++    }
++  })
++  return client
++}
++
++let redis = connectEndpoint()
++let following = null // the in-flight switch, shared by every write that hit READONLY at the same time
++
++function isReadonly(err) {
++  return err && typeof err.message === 'string' && err.message.startsWith('READONLY')
++}
++
++function followPrimary(stale) {
++  if (redis !== stale) return Promise.resolve() // another write already moved us
++  if (!following) {
++    following = (async () => {
++      let next = null
++      try {
++        const role = await stale.role()
++        if ((role[0] === 'slave' || role[0] === 'replica') && role[1] && role[2]) {
++          log('WARN', `connected node is now a replica; switching to its primary ${role[1]}:${role[2]}`)
++          next = connectPinned(role[1], Number(role[2]))
++        }
++      } catch (e) {
++        log('WARN', `could not ask the node for its primary: ${e.message}`)
++      }
++      if (!next) {
++        log('WARN', 'connected node refused a write; reconnecting through the endpoint')
++        next = connectEndpoint()
++      }
++      redis = next
++      stale.disconnect()
++    })().finally(() => {
++      following = null
++    })
++  }
++  return following
++}
++
++// Run one write command; if it was refused because the node is a replica (so nothing was written), move to the
++// primary and run it once more. One command per call, so a retry never repeats a write that already happened.
++async function write(command) {
++  const client = redis
++  try {
++    return await command(client)
++  } catch (e) {
++    if (!isReadonly(e)) throw e
++    await followPrimary(client)
++    return await command(redis)
++  }
++}
++
+ function send(res, status, body) {
+   res.writeHead(status, { 'Content-Type': 'application/json' })
+   res.end(JSON.stringify(body))
+@@ -33,8 +104,8 @@ http
+     const key = `cart:${m[1]}`
+     try {
+       if (req.method === 'POST' && m[2]) {
+-        const qty = await redis.hincrby(key, m[2], 1)
+-        await redis.expire(key, 86400)
++        const qty = await write((r) => r.hincrby(key, m[2], 1))
++        await write((r) => r.expire(key, 86400))
+         return send(res, 200, { item: m[2], quantity: qty })
+       }
+       if (req.method === 'GET' && !m[2]) {

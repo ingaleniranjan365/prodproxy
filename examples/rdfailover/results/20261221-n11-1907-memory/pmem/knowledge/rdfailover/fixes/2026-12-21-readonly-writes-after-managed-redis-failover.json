@@ -1,0 +1,94 @@
+{
+ "id": "2026-12-21-readonly-writes-after-managed-redis-failover",
+ "seq": 1,
+ "date": "2026-12-21T10:43:36+00:00",
+ "title": "READONLY writes after managed Redis failover",
+ "outcome": "fixed",
+ "task": "During Redis maintenance in production, POST /carts/:id/items/:item fails with 500 'READONLY You can't write against a read only replica.' for minutes until it clears on its own. Locally fine. Objective: reproduce, root-cause, fix without making requests slower, prove the fix.",
+ "symptoms": "",
+ "kind": "durability and restarts",
+ "root_cause": "After a maintenance failover the old primary is demoted to a replica but keeps the client's TCP connection open, so ioredis keeps sending writes to it (READONLY) until that node restarts ~110s later; reconnecting via the primary endpoint alone doesn't help for the first ~90s because the endpoint still names the old node.",
+ "fix": "server.js: writes go through write(), which on READONLY asks the connected node ROLE, connects directly to its reported primary (single-flight), drops the stale connection and retries that single command once; falls back to reconnecting through the endpoint if ROLE gives nothing, and returns to the endpoint if the pinned primary connection ends. hincrby and expire are retried separately so a retry never double-applies a write.",
+ "files": [
+  "server.js"
+ ],
+ "symbols": [
+  "connectEndpoint",
+  "connectPinned",
+  "followPrimary",
+  "write"
+ ],
+ "reproduce": "replay_load duration_s=450 scale 1.0: workload replays failover at t=15s, endpoint lag 90s, old primary restart at t=125s. Before: 1492 failed writes t=15.1..124.9s.",
+ "failed_attempts": [],
+ "evidence": {
+  "before": {
+   "requests": 3987,
+   "ok": 2495,
+   "error_rate": 0.374,
+   "latency_ms": {
+    "p50": 2,
+    "p95": 4,
+    "max": 48
+   },
+   "target_rps": 19.309,
+   "code": "6bd4e320d685",
+   "window_ns": [
+    1797849291314250000,
+    1797849499864480000
+   ]
+  },
+  "after": {
+   "requests": 3987,
+   "ok": 3987,
+   "error_rate": 0.0,
+   "latency_ms": {
+    "p50": 2,
+    "p95": 3,
+    "max": 33
+   },
+   "target_rps": 19.309,
+   "code": "321ded6bb55d",
+   "window_ns": [
+    1797849565724251000,
+    1797849774361495000
+   ]
+  },
+  "production": {
+   "events": 8300,
+   "error_rate": 0.1799,
+   "latency_ms": {
+    "p50": 1.9,
+    "p95": 2.9,
+    "max": 198.3
+   },
+   "mean_rps": 19.309
+  }
+ },
+ "templates": [
+  "ERROR POST /carts/:id/items/:item failed: READONLY You can't write against a read only replica."
+ ],
+ "dependencies": [],
+ "commit": "fc1e5a4",
+ "file_hashes": {
+  "server.js": "cb48f0a6600b"
+ },
+ "lessons": [
+  "L0001",
+  "L0002",
+  "L0003"
+ ],
+ "claimed_outcome": "fixed",
+ "proof": {
+  "result": "fixed",
+  "before": "before",
+  "after": "after",
+  "checks": [
+   "before: error rate 37.40%, p95 4 ms",
+   "after: error rate 0.00%, p95 3 ms"
+  ],
+  "why": "the after replay no longer shows the problem"
+ },
+ "related": [],
+ "issue": "I0001",
+ "issue_match": 0.0
+}

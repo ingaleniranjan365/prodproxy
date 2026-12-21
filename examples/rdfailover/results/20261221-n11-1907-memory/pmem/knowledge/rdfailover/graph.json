@@ -1,0 +1,128 @@
+{
+ "project": "rdfailover",
+ "updated": "2026-12-21T10:43:36+00:00",
+ "nodes": {
+  "fix:2026-12-21-readonly-writes-after-managed-redis-failover": {
+   "type": "fix",
+   "title": "READONLY writes after managed Redis failover",
+   "outcome": "fixed",
+   "date": "2026-12-21"
+  },
+  "kind:durability and restarts": {
+   "type": "kind"
+  },
+  "file:server.js": {
+   "type": "file"
+  },
+  "symbol:connectEndpoint": {
+   "type": "symbol"
+  },
+  "symbol:connectPinned": {
+   "type": "symbol"
+  },
+  "symbol:followPrimary": {
+   "type": "symbol"
+  },
+  "symbol:write": {
+   "type": "symbol"
+  },
+  "log:859f61f444": {
+   "type": "log",
+   "template": "ERROR POST /carts/:id/items/:item failed: READONLY You can't write against a read only replica."
+  },
+  "issue:I0001": {
+   "type": "issue",
+   "title": "READONLY writes after managed Redis failover",
+   "kind": "durability and restarts",
+   "versions": 1,
+   "current": "fix:2026-12-21-readonly-writes-after-managed-redis-failover"
+  },
+  "lesson:L0001": {
+   "type": "lesson",
+   "text": "Errors end when the old primary restarts (t=125s), not when the endpoint switches (t=105s): the stale connection is the cause.",
+   "superseded_by": null
+  },
+  "lesson:L0002": {
+   "type": "lesson",
+   "text": "Plain reconnectOnError on READONLY is insufficient here: the endpoint lags 90s and reconnects land on the replica again; returning 2 (resend) would make requests hang.",
+   "superseded_by": null
+  },
+  "lesson:L0003": {
+   "type": "lesson",
+   "text": "Harness files outside the repo can't be read; reproduce via replay_load. Shell scripts for ad-hoc redis tests need user approval.",
+   "superseded_by": null
+  }
+ },
+ "edges": [
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "is",
+   "kind:durability and restarts"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "changed",
+   "file:server.js"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "changed",
+   "symbol:connectEndpoint"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "changed",
+   "symbol:connectPinned"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "changed",
+   "symbol:followPrimary"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "changed",
+   "symbol:write"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "showed",
+   "log:859f61f444"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "version of",
+   "issue:I0001"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "taught",
+   "lesson:L0001"
+  ],
+  [
+   "lesson:L0001",
+   "about",
+   "file:server.js"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "taught",
+   "lesson:L0002"
+  ],
+  [
+   "lesson:L0002",
+   "about",
+   "file:server.js"
+  ],
+  [
+   "fix:2026-12-21-readonly-writes-after-managed-redis-failover",
+   "taught",
+   "lesson:L0003"
+  ],
+  [
+   "lesson:L0003",
+   "about",
+   "file:server.js"
+  ]
+ ]
+}

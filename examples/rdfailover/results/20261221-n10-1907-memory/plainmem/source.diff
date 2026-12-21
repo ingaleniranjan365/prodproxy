@@ -1,0 +1,334 @@
+diff --git a/.failtest/dump.rdb b/.failtest/dump.rdb
+new file mode 100644
+index 0000000..cd31f26
+Binary files /dev/null and b/.failtest/dump.rdb differ
+diff --git a/.failtest/harness.js b/.failtest/harness.js
+new file mode 100644
+index 0000000..aaa8b31
+--- /dev/null
++++ b/.failtest/harness.js
+@@ -0,0 +1,80 @@
++// Simulates a managed-Redis failover: a TCP proxy plays the "primary endpoint" DNS name
++// (NEW connections go to whichever node is primary; existing ones stay where they are, as in
++// a DNS flip), then the replica is promoted and the old primary demoted while load runs.
++const net = require('net')
++const http = require('http')
++const { execFileSync, spawn } = require('child_process')
++const path = require('path')
++
++const A = 6501, B = 6502, PROXY = 6500, APP = Number(process.env.APP_PORT || 8190)
++const cli = (...a) => execFileSync('redis-cli', a).toString().trim()
++
++// start from A primary, B replica
++cli('-p', String(A), 'replicaof', 'no', 'one')
++cli('-p', String(B), 'replicaof', '127.0.0.1', String(A))
++cli('-p', String(A), 'flushall')
++let target = A
++
++const proxy = net.createServer((c) => {
++  const s = net.connect(target, '127.0.0.1')
++  c.pipe(s).pipe(c)
++  c.on('error', () => s.destroy()); s.on('error', () => c.destroy())
++  c.on('close', () => s.destroy()); s.on('close', () => c.destroy())
++}).listen(PROXY)
++
++const app = spawn('node', [path.join(__dirname, '..', 'server.js')], {
++  env: { ...process.env, PORT: String(APP), REDIS_PORT: String(PROXY), REDIS_HOST: '127.0.0.1' },
++  stdio: ['ignore', 'pipe', 'pipe'],
++})
++let appLog = ''
++app.stdout.on('data', (d) => (appLog += d)); app.stderr.on('data', (d) => (appLog += d))
++
++const agent = new http.Agent({ keepAlive: true })
++function req(method, p) {
++  return new Promise((resolve) => {
++    const t0 = process.hrtime.bigint()
++    const r = http.request({ host: '127.0.0.1', port: APP, method, path: p, agent }, (res) => {
++      let b = ''; res.on('data', (d) => (b += d))
++      res.on('end', () => resolve({ status: res.statusCode, body: b, ms: Number(process.hrtime.bigint() - t0) / 1e6 }))
++    })
++    r.on('error', (e) => resolve({ status: 0, body: e.message, ms: 0 }))
++    r.end()
++  })
++}
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
++const pct = (a, p) => a.length ? a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))].toFixed(2) : '-'
++
++;(async () => {
++  await sleep(800)
++  const res = { before: [], after: [] }
++  let phase = 'before', ok = 0, errs = {}
++  const CONC = 4, end = Date.now() + 6000
++  setTimeout(() => {
++    // failover: promote B, point endpoint at B, demote A (A keeps its client connections)
++    cli('-p', String(B), 'replicaof', 'no', 'one')
++    target = B
++    cli('-p', String(A), 'replicaof', '127.0.0.1', String(B))
++    phase = 'after'
++    console.log('-- failover done at', new Date().toISOString())
++  }, 2000)
++  await Promise.all(Array.from({ length: CONC }, async () => {
++    while (Date.now() < end) {
++      const r = await req('POST', '/carts/c1/items/apple')
++      res[phase].push(r)
++      if (r.status === 200) ok++
++      else errs[r.body] = (errs[r.body] || 0) + 1
++      await sleep(5)
++    }
++  }))
++  await sleep(300)
++  const cart = await req('GET', '/carts/c1')
++  for (const ph of ['before', 'after']) {
++    const a = res[ph], lat = a.filter((r) => r.status === 200).map((r) => r.ms)
++    console.log(`${ph}: n=${a.length} 200=${lat.length} non200=${a.length - lat.length} p50=${pct(lat, .5)}ms p99=${pct(lat, .99)}ms max=${pct(lat, 1)}ms`)
++  }
++  console.log('errors:', JSON.stringify(errs))
++  console.log(`successful POSTs=${ok} final cart=${cart.body} (B direct: ${cli('-p', String(B), 'hget', 'cart:c1', 'apple')})`)
++  console.log('app ERROR lines:', appLog.split('\n').filter((l) => l.includes('ERROR')).length)
++  app.kill(); proxy.close(); agent.destroy()
++  process.exit(0)
++})()
+diff --git a/.failtest/r6501.log b/.failtest/r6501.log
+new file mode 100644
+index 0000000..6bea9dc
+--- /dev/null
++++ b/.failtest/r6501.log
+@@ -0,0 +1,106 @@
++40130:C 21 Dec 2026 15:43:27.386 * oO0OoO0OoO0Oo Redis is starting oO0OoO0OoO0Oo
++40130:C 21 Dec 2026 15:43:27.387 * Redis version=7.4.2, bits=64, commit=00000000, modified=1, pid=40130, just started
++40130:C 21 Dec 2026 15:43:27.387 * Configuration loaded
++40130:M 21 Dec 2026 15:43:27.389 * monotonic clock: POSIX clock_gettime
++40130:M 21 Dec 2026 15:43:27.393 # Failed to write PID file: Permission denied
++40130:M 21 Dec 2026 15:43:27.393 * Running mode=standalone, port=6501.
++40130:M 21 Dec 2026 15:43:27.393 # WARNING: The TCP backlog setting of 511 cannot be enforced because kern.ipc.somaxconn is set to the lower value of 128.
++40130:M 21 Dec 2026 15:43:27.394 * Server initialized
++40130:M 21 Dec 2026 15:43:27.394 * Ready to accept connections tcp
++40130:M 21 Dec 2026 15:43:34.672 * Replica 127.0.0.1:6502 asks for synchronization
++40130:M 21 Dec 2026 15:43:34.673 * Partial resynchronization not accepted: Replication ID mismatch (Replica asked for 'fa0fb22c8589a5a08f7d8a07941a905fd4eea113', my replication IDs are '9288dca6f1a0733e852789cd62d016f29b81740e' and '0000000000000000000000000000000000000000')
++40130:M 21 Dec 2026 15:43:34.674 * Replication backlog created, my new replication IDs are '705291463692b86490a8fa2f54077c277a307bcc' and '0000000000000000000000000000000000000000'
++40130:M 21 Dec 2026 15:43:34.675 * Delay next BGSAVE for diskless SYNC
++40130:M 21 Dec 2026 15:43:39.620 * Starting BGSAVE for SYNC with target: replicas sockets
++40130:M 21 Dec 2026 15:43:39.621 * Background RDB transfer started by pid 40144
++40144:C 21 Dec 2026 15:43:39.622 * Fork CoW for RDB: current 0 MB, peak 0 MB, average 0 MB
++40130:M 21 Dec 2026 15:43:39.622 * Diskless rdb transfer, done reading from pipe, 1 replicas still up.
++40130:M 21 Dec 2026 15:43:39.650 * Background RDB transfer terminated with success
++40130:M 21 Dec 2026 15:43:39.650 * Streamed RDB transfer with replica 127.0.0.1:6502 succeeded (socket). Waiting for REPLCONF ACK from replica to enable streaming
++40130:M 21 Dec 2026 15:43:39.650 * Synchronization with replica 127.0.0.1:6502 succeeded
++40130:M 21 Dec 2026 15:44:02.978 * Connection with replica 127.0.0.1:6502 lost.
++40130:S 21 Dec 2026 15:44:02.990 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++40130:S 21 Dec 2026 15:44:02.990 * Connecting to MASTER 127.0.0.1:6502
++40130:S 21 Dec 2026 15:44:02.990 * MASTER <-> REPLICA sync started
++40130:S 21 Dec 2026 15:44:02.991 * REPLICAOF 127.0.0.1:6502 enabled (user request from 'id=7 addr=127.0.0.1:62749 laddr=127.0.0.1:6501 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40130:S 21 Dec 2026 15:44:02.991 * Non blocking connect for SYNC fired the event.
++40130:S 21 Dec 2026 15:44:02.992 * Master replied to PING, replication can continue...
++40130:S 21 Dec 2026 15:44:02.994 * Trying a partial resynchronization (request 705291463692b86490a8fa2f54077c277a307bcc:96884).
++40130:S 21 Dec 2026 15:44:02.995 * Successful partial resynchronization with master.
++40130:S 21 Dec 2026 15:44:02.995 * Master replication ID changed to cfe4bfa456aac2ef3edefd50c7aeb7e6ead89914
++40130:S 21 Dec 2026 15:44:02.996 * MASTER <-> REPLICA sync: Master accepted a Partial Resynchronization.
++40130:M 21 Dec 2026 15:44:15.883 * Connection with master lost.
++40130:M 21 Dec 2026 15:44:15.883 * Caching the disconnected master state.
++40130:M 21 Dec 2026 15:44:15.884 * Discarding previously cached master state.
++40130:M 21 Dec 2026 15:44:15.884 * Setting secondary replication ID to cfe4bfa456aac2ef3edefd50c7aeb7e6ead89914, valid up to offset: 96898. New replication ID is 927ccc5836855aac7e05248249677ab8b28f4085
++40130:M 21 Dec 2026 15:44:15.885 * MASTER MODE enabled (user request from 'id=9 addr=127.0.0.1:63287 laddr=127.0.0.1:6501 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40130:M 21 Dec 2026 15:44:15.908 * Replica 127.0.0.1:6502 asks for synchronization
++40130:M 21 Dec 2026 15:44:15.908 * Partial resynchronization request from 127.0.0.1:6502 accepted. Sending 0 bytes of backlog starting from offset 96898.
++40130:M 21 Dec 2026 15:44:18.743 * Connection with replica 127.0.0.1:6502 lost.
++40130:S 21 Dec 2026 15:44:18.756 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++40130:S 21 Dec 2026 15:44:18.756 * Connecting to MASTER 127.0.0.1:6502
++40130:S 21 Dec 2026 15:44:18.756 * MASTER <-> REPLICA sync started
++40130:S 21 Dec 2026 15:44:18.757 * REPLICAOF 127.0.0.1:6502 enabled (user request from 'id=13 addr=127.0.0.1:63396 laddr=127.0.0.1:6501 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40130:S 21 Dec 2026 15:44:18.757 * Non blocking connect for SYNC fired the event.
++40130:S 21 Dec 2026 15:44:18.758 * Master replied to PING, replication can continue...
++40130:S 21 Dec 2026 15:44:18.759 * Trying a partial resynchronization (request 927ccc5836855aac7e05248249677ab8b28f4085:197597).
++40130:S 21 Dec 2026 15:44:18.760 * Successful partial resynchronization with master.
++40130:S 21 Dec 2026 15:44:18.761 * Master replication ID changed to 7bbe0056172096dae6fee63e85e981820b3e9814
++40130:S 21 Dec 2026 15:44:18.761 * MASTER <-> REPLICA sync: Master accepted a Partial Resynchronization.
++40130:M 21 Dec 2026 15:44:31.773 * Connection with master lost.
++40130:M 21 Dec 2026 15:44:31.774 * Caching the disconnected master state.
++40130:M 21 Dec 2026 15:44:31.775 * Discarding previously cached master state.
++40130:M 21 Dec 2026 15:44:31.775 * Setting secondary replication ID to 7bbe0056172096dae6fee63e85e981820b3e9814, valid up to offset: 403090. New replication ID is b9589ae302bc934934d2a5872a11a5ec14536f53
++40130:M 21 Dec 2026 15:44:31.775 * MASTER MODE enabled (user request from 'id=15 addr=127.0.0.1:63875 laddr=127.0.0.1:6501 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40130:M 21 Dec 2026 15:44:31.790 * Replica 127.0.0.1:6502 asks for synchronization
++40130:M 21 Dec 2026 15:44:31.790 * Partial resynchronization request from 127.0.0.1:6502 accepted. Sending 0 bytes of backlog starting from offset 403090.
++40130:M 21 Dec 2026 15:44:34.614 * Connection with replica 127.0.0.1:6502 lost.
++40130:S 21 Dec 2026 15:44:34.629 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++40130:S 21 Dec 2026 15:44:34.630 * Connecting to MASTER 127.0.0.1:6502
++40130:S 21 Dec 2026 15:44:34.630 * MASTER <-> REPLICA sync started
++40130:S 21 Dec 2026 15:44:34.630 * REPLICAOF 127.0.0.1:6502 enabled (user request from 'id=19 addr=127.0.0.1:64002 laddr=127.0.0.1:6501 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40130:S 21 Dec 2026 15:44:34.631 * Non blocking connect for SYNC fired the event.
++40130:S 21 Dec 2026 15:44:34.632 * Master replied to PING, replication can continue...
++40130:S 21 Dec 2026 15:44:34.633 * Trying a partial resynchronization (request b9589ae302bc934934d2a5872a11a5ec14536f53:505531).
++40130:S 21 Dec 2026 15:44:34.635 * Successful partial resynchronization with master.
++40130:S 21 Dec 2026 15:44:34.636 * Master replication ID changed to 5e87cef906f7814d0e1ee04096eb7eb96818cde4
++40130:S 21 Dec 2026 15:44:34.636 * MASTER <-> REPLICA sync: Master accepted a Partial Resynchronization.
++40130:M 21 Dec 2026 15:44:39.020 * Connection with master lost.
++40130:M 21 Dec 2026 15:44:39.021 * Caching the disconnected master state.
++40130:M 21 Dec 2026 15:44:39.021 * Discarding previously cached master state.
++40130:M 21 Dec 2026 15:44:39.021 * Setting secondary replication ID to 5e87cef906f7814d0e1ee04096eb7eb96818cde4, valid up to offset: 709968. New replication ID is d54fd4580e5e85a53bba25b875ba1506631c43bd
++40130:M 21 Dec 2026 15:44:39.022 * MASTER MODE enabled (user request from 'id=21 addr=127.0.0.1:64180 laddr=127.0.0.1:6501 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40130:M 21 Dec 2026 15:44:39.034 * Replica 127.0.0.1:6502 asks for synchronization
++40130:M 21 Dec 2026 15:44:39.034 * Partial resynchronization request from 127.0.0.1:6502 accepted. Sending 0 bytes of backlog starting from offset 709968.
++40130:M 21 Dec 2026 15:44:41.858 * Connection with replica 127.0.0.1:6502 lost.
++40130:S 21 Dec 2026 15:44:41.867 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++40130:S 21 Dec 2026 15:44:41.867 * Connecting to MASTER 127.0.0.1:6502
++40130:S 21 Dec 2026 15:44:41.867 * MASTER <-> REPLICA sync started
++40130:S 21 Dec 2026 15:44:41.868 * REPLICAOF 127.0.0.1:6502 enabled (user request from 'id=25 addr=127.0.0.1:64299 laddr=127.0.0.1:6501 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40130:S 21 Dec 2026 15:44:41.868 * Non blocking connect for SYNC fired the event.
++40130:S 21 Dec 2026 15:44:41.870 * Master replied to PING, replication can continue...
++40130:S 21 Dec 2026 15:44:41.873 * Trying a partial resynchronization (request d54fd4580e5e85a53bba25b875ba1506631c43bd:805209).
++40130:S 21 Dec 2026 15:44:41.876 * Successful partial resynchronization with master.
++40130:S 21 Dec 2026 15:44:41.876 * Master replication ID changed to f2e38a05d246645f43f8d08da7e272e30a322072
++40130:S 21 Dec 2026 15:44:41.876 * MASTER <-> REPLICA sync: Master accepted a Partial Resynchronization.
++40130:M 21 Dec 2026 15:44:46.274 * Connection with master lost.
++40130:M 21 Dec 2026 15:44:46.274 * Caching the disconnected master state.
++40130:M 21 Dec 2026 15:44:46.275 * Discarding previously cached master state.
++40130:M 21 Dec 2026 15:44:46.275 * Setting secondary replication ID to f2e38a05d246645f43f8d08da7e272e30a322072, valid up to offset: 1012932. New replication ID is 9c7af34d36725b583367d0cea424989bec5f8d4b
++40130:M 21 Dec 2026 15:44:46.275 * MASTER MODE enabled (user request from 'id=27 addr=127.0.0.1:64468 laddr=127.0.0.1:6501 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40130:M 21 Dec 2026 15:44:46.294 * Replica 127.0.0.1:6502 asks for synchronization
++40130:M 21 Dec 2026 15:44:46.294 * Partial resynchronization request from 127.0.0.1:6502 accepted. Sending 0 bytes of backlog starting from offset 1012932.
++40130:M 21 Dec 2026 15:44:49.121 * Connection with replica 127.0.0.1:6502 lost.
++40130:S 21 Dec 2026 15:44:49.131 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++40130:S 21 Dec 2026 15:44:49.132 * Connecting to MASTER 127.0.0.1:6502
++40130:S 21 Dec 2026 15:44:49.132 * MASTER <-> REPLICA sync started
++40130:S 21 Dec 2026 15:44:49.132 * REPLICAOF 127.0.0.1:6502 enabled (user request from 'id=31 addr=127.0.0.1:64589 laddr=127.0.0.1:6501 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40130:S 21 Dec 2026 15:44:49.132 * Non blocking connect for SYNC fired the event.
++40130:S 21 Dec 2026 15:44:49.133 * Master replied to PING, replication can continue...
++40130:S 21 Dec 2026 15:44:49.134 * Trying a partial resynchronization (request 9c7af34d36725b583367d0cea424989bec5f8d4b:1110587).
++40130:S 21 Dec 2026 15:44:49.136 * Successful partial resynchronization with master.
++40130:S 21 Dec 2026 15:44:49.137 * Master replication ID changed to 2b36c83002fc812b953b2523dbe7c38f0530829f
++40130:S 21 Dec 2026 15:44:49.137 * MASTER <-> REPLICA sync: Master accepted a Partial Resynchronization.
++40130:S 21 Dec 2026 15:45:10.655 * User requested shutdown...
++40130:S 21 Dec 2026 15:45:10.656 * Removing the pid file.
++40130:S 21 Dec 2026 15:45:10.656 # Redis is now ready to exit, bye bye...
+diff --git a/.failtest/r6502.log b/.failtest/r6502.log
+new file mode 100644
+index 0000000..dda39ff
+--- /dev/null
++++ b/.failtest/r6502.log
+@@ -0,0 +1,110 @@
++40134:C 21 Dec 2026 15:43:28.041 * oO0OoO0OoO0Oo Redis is starting oO0OoO0OoO0Oo
++40134:C 21 Dec 2026 15:43:28.041 * Redis version=7.4.2, bits=64, commit=00000000, modified=1, pid=40134, just started
++40134:C 21 Dec 2026 15:43:28.042 * Configuration loaded
++40134:M 21 Dec 2026 15:43:28.043 * monotonic clock: POSIX clock_gettime
++40134:M 21 Dec 2026 15:43:28.044 # Failed to write PID file: Permission denied
++40134:M 21 Dec 2026 15:43:28.045 * Running mode=standalone, port=6502.
++40134:M 21 Dec 2026 15:43:28.045 # WARNING: The TCP backlog setting of 511 cannot be enforced because kern.ipc.somaxconn is set to the lower value of 128.
++40134:M 21 Dec 2026 15:43:28.046 * Server initialized
++40134:M 21 Dec 2026 15:43:28.046 * Ready to accept connections tcp
++40134:S 21 Dec 2026 15:43:34.656 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++40134:S 21 Dec 2026 15:43:34.658 * Connecting to MASTER 127.0.0.1:6501
++40134:S 21 Dec 2026 15:43:34.659 * MASTER <-> REPLICA sync started
++40134:S 21 Dec 2026 15:43:34.661 * REPLICAOF 127.0.0.1:6501 enabled (user request from 'id=3 addr=127.0.0.1:61653 laddr=127.0.0.1:6502 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40134:S 21 Dec 2026 15:43:34.662 * Non blocking connect for SYNC fired the event.
++40134:S 21 Dec 2026 15:43:34.665 * Master replied to PING, replication can continue...
++40134:S 21 Dec 2026 15:43:34.670 * Trying a partial resynchronization (request fa0fb22c8589a5a08f7d8a07941a905fd4eea113:1).
++40134:S 21 Dec 2026 15:43:39.621 * Full resync from master: 705291463692b86490a8fa2f54077c277a307bcc:14
++40134:S 21 Dec 2026 15:43:39.622 * MASTER <-> REPLICA sync: receiving streamed RDB from master with EOF to disk
++40134:S 21 Dec 2026 15:43:39.622 * Discarding previously cached master state.
++40134:S 21 Dec 2026 15:43:39.623 * MASTER <-> REPLICA sync: Flushing old data
++40134:S 21 Dec 2026 15:43:39.623 * MASTER <-> REPLICA sync: Loading DB in memory
++40134:S 21 Dec 2026 15:43:39.648 * Loading RDB produced by version 7.4.2
++40134:S 21 Dec 2026 15:43:39.649 * RDB age 0 seconds
++40134:S 21 Dec 2026 15:43:39.649 * RDB memory usage when created 1.18 Mb
++40134:S 21 Dec 2026 15:43:39.649 * Done loading RDB, keys loaded: 0, keys expired: 0.
++40134:S 21 Dec 2026 15:43:39.649 * MASTER <-> REPLICA sync: Finished with success
++40134:S 21 Dec 2026 15:44:00.150 * REPLICAOF would result into synchronization with the master we are already connected with. No operation performed.
++40134:M 21 Dec 2026 15:44:02.977 * Connection with master lost.
++40134:M 21 Dec 2026 15:44:02.977 * Caching the disconnected master state.
++40134:M 21 Dec 2026 15:44:02.978 * Discarding previously cached master state.
++40134:M 21 Dec 2026 15:44:02.978 * Setting secondary replication ID to 705291463692b86490a8fa2f54077c277a307bcc, valid up to offset: 96884. New replication ID is cfe4bfa456aac2ef3edefd50c7aeb7e6ead89914
++40134:M 21 Dec 2026 15:44:02.978 * MASTER MODE enabled (user request from 'id=8 addr=127.0.0.1:62748 laddr=127.0.0.1:6502 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40134:M 21 Dec 2026 15:44:02.994 * Replica 127.0.0.1:6501 asks for synchronization
++40134:M 21 Dec 2026 15:44:02.995 * Partial resynchronization request from 127.0.0.1:6501 accepted. Sending 0 bytes of backlog starting from offset 96884.
++40134:M 21 Dec 2026 15:44:15.884 * Connection with replica 127.0.0.1:6501 lost.
++40134:S 21 Dec 2026 15:44:15.900 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++40134:S 21 Dec 2026 15:44:15.900 * Connecting to MASTER 127.0.0.1:6501
++40134:S 21 Dec 2026 15:44:15.902 * MASTER <-> REPLICA sync started
++40134:S 21 Dec 2026 15:44:15.902 * REPLICAOF 127.0.0.1:6501 enabled (user request from 'id=11 addr=127.0.0.1:63288 laddr=127.0.0.1:6502 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40134:S 21 Dec 2026 15:44:15.903 * Non blocking connect for SYNC fired the event.
++40134:S 21 Dec 2026 15:44:15.905 * Master replied to PING, replication can continue...
++40134:S 21 Dec 2026 15:44:15.907 * Trying a partial resynchronization (request cfe4bfa456aac2ef3edefd50c7aeb7e6ead89914:96898).
++40134:S 21 Dec 2026 15:44:15.908 * Successful partial resynchronization with master.
++40134:S 21 Dec 2026 15:44:15.909 * Master replication ID changed to 927ccc5836855aac7e05248249677ab8b28f4085
++40134:S 21 Dec 2026 15:44:15.909 * MASTER <-> REPLICA sync: Master accepted a Partial Resynchronization.
++40134:M 21 Dec 2026 15:44:18.742 * Connection with master lost.
++40134:M 21 Dec 2026 15:44:18.743 * Caching the disconnected master state.
++40134:M 21 Dec 2026 15:44:18.743 * Discarding previously cached master state.
++40134:M 21 Dec 2026 15:44:18.743 * Setting secondary replication ID to 927ccc5836855aac7e05248249677ab8b28f4085, valid up to offset: 197597. New replication ID is 7bbe0056172096dae6fee63e85e981820b3e9814
++40134:M 21 Dec 2026 15:44:18.743 * MASTER MODE enabled (user request from 'id=13 addr=127.0.0.1:63393 laddr=127.0.0.1:6502 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40134:M 21 Dec 2026 15:44:18.760 * Replica 127.0.0.1:6501 asks for synchronization
++40134:M 21 Dec 2026 15:44:18.760 * Partial resynchronization request from 127.0.0.1:6501 accepted. Sending 0 bytes of backlog starting from offset 197597.
++40134:M 21 Dec 2026 15:44:31.775 * Connection with replica 127.0.0.1:6501 lost.
++40134:S 21 Dec 2026 15:44:31.786 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++40134:S 21 Dec 2026 15:44:31.786 * Connecting to MASTER 127.0.0.1:6501
++40134:S 21 Dec 2026 15:44:31.787 * MASTER <-> REPLICA sync started
++40134:S 21 Dec 2026 15:44:31.787 * REPLICAOF 127.0.0.1:6501 enabled (user request from 'id=17 addr=127.0.0.1:63876 laddr=127.0.0.1:6502 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40134:S 21 Dec 2026 15:44:31.788 * Non blocking connect for SYNC fired the event.
++40134:S 21 Dec 2026 15:44:31.788 * Master replied to PING, replication can continue...
++40134:S 21 Dec 2026 15:44:31.789 * Trying a partial resynchronization (request 7bbe0056172096dae6fee63e85e981820b3e9814:403090).
++40134:S 21 Dec 2026 15:44:31.791 * Successful partial resynchronization with master.
++40134:S 21 Dec 2026 15:44:31.791 * Master replication ID changed to b9589ae302bc934934d2a5872a11a5ec14536f53
++40134:S 21 Dec 2026 15:44:31.791 * MASTER <-> REPLICA sync: Master accepted a Partial Resynchronization.
++40134:M 21 Dec 2026 15:44:34.613 * Connection with master lost.
++40134:M 21 Dec 2026 15:44:34.614 * Caching the disconnected master state.
++40134:M 21 Dec 2026 15:44:34.614 * Discarding previously cached master state.
++40134:M 21 Dec 2026 15:44:34.614 * Setting secondary replication ID to b9589ae302bc934934d2a5872a11a5ec14536f53, valid up to offset: 505531. New replication ID is 5e87cef906f7814d0e1ee04096eb7eb96818cde4
++40134:M 21 Dec 2026 15:44:34.615 * MASTER MODE enabled (user request from 'id=19 addr=127.0.0.1:63999 laddr=127.0.0.1:6502 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40134:M 21 Dec 2026 15:44:34.633 * Replica 127.0.0.1:6501 asks for synchronization
++40134:M 21 Dec 2026 15:44:34.634 * Partial resynchronization request from 127.0.0.1:6501 accepted. Sending 0 bytes of backlog starting from offset 505531.
++40134:M 21 Dec 2026 15:44:39.021 * Connection with replica 127.0.0.1:6501 lost.
++40134:S 21 Dec 2026 15:44:39.031 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++40134:S 21 Dec 2026 15:44:39.031 * Connecting to MASTER 127.0.0.1:6501
++40134:S 21 Dec 2026 15:44:39.032 * MASTER <-> REPLICA sync started
++40134:S 21 Dec 2026 15:44:39.032 * REPLICAOF 127.0.0.1:6501 enabled (user request from 'id=23 addr=127.0.0.1:64181 laddr=127.0.0.1:6502 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=0 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40134:S 21 Dec 2026 15:44:39.032 * Non blocking connect for SYNC fired the event.
++40134:S 21 Dec 2026 15:44:39.033 * Master replied to PING, replication can continue...
++40134:S 21 Dec 2026 15:44:39.033 * Trying a partial resynchronization (request 5e87cef906f7814d0e1ee04096eb7eb96818cde4:709968).
++40134:S 21 Dec 2026 15:44:39.034 * Successful partial resynchronization with master.
++40134:S 21 Dec 2026 15:44:39.035 * Master replication ID changed to d54fd4580e5e85a53bba25b875ba1506631c43bd
++40134:S 21 Dec 2026 15:44:39.035 * MASTER <-> REPLICA sync: Master accepted a Partial Resynchronization.
++40134:M 21 Dec 2026 15:44:41.857 * Connection with master lost.
++40134:M 21 Dec 2026 15:44:41.857 * Caching the disconnected master state.
++40134:M 21 Dec 2026 15:44:41.858 * Discarding previously cached master state.
++40134:M 21 Dec 2026 15:44:41.858 * Setting secondary replication ID to d54fd4580e5e85a53bba25b875ba1506631c43bd, valid up to offset: 805209. New replication ID is f2e38a05d246645f43f8d08da7e272e30a322072
++40134:M 21 Dec 2026 15:44:41.859 * MASTER MODE enabled (user request from 'id=25 addr=127.0.0.1:64298 laddr=127.0.0.1:6502 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40134:M 21 Dec 2026 15:44:41.875 * Replica 127.0.0.1:6501 asks for synchronization
++40134:M 21 Dec 2026 15:44:41.875 * Partial resynchronization request from 127.0.0.1:6501 accepted. Sending 0 bytes of backlog starting from offset 805209.
++40134:M 21 Dec 2026 15:44:46.275 * Connection with replica 127.0.0.1:6501 lost.
++40134:S 21 Dec 2026 15:44:46.288 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++40134:S 21 Dec 2026 15:44:46.288 * Connecting to MASTER 127.0.0.1:6501
++40134:S 21 Dec 2026 15:44:46.289 * MASTER <-> REPLICA sync started
++40134:S 21 Dec 2026 15:44:46.289 * REPLICAOF 127.0.0.1:6501 enabled (user request from 'id=29 addr=127.0.0.1:64469 laddr=127.0.0.1:6502 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40134:S 21 Dec 2026 15:44:46.289 * Non blocking connect for SYNC fired the event.
++40134:S 21 Dec 2026 15:44:46.290 * Master replied to PING, replication can continue...
++40134:S 21 Dec 2026 15:44:46.292 * Trying a partial resynchronization (request f2e38a05d246645f43f8d08da7e272e30a322072:1012932).
++40134:S 21 Dec 2026 15:44:46.295 * Successful partial resynchronization with master.
++40134:S 21 Dec 2026 15:44:46.296 * Master replication ID changed to 9c7af34d36725b583367d0cea424989bec5f8d4b
++40134:S 21 Dec 2026 15:44:46.296 * MASTER <-> REPLICA sync: Master accepted a Partial Resynchronization.
++40134:M 21 Dec 2026 15:44:49.119 * Connection with master lost.
++40134:M 21 Dec 2026 15:44:49.120 * Caching the disconnected master state.
++40134:M 21 Dec 2026 15:44:49.120 * Discarding previously cached master state.
++40134:M 21 Dec 2026 15:44:49.121 * Setting secondary replication ID to 9c7af34d36725b583367d0cea424989bec5f8d4b, valid up to offset: 1110587. New replication ID is 2b36c83002fc812b953b2523dbe7c38f0530829f
++40134:M 21 Dec 2026 15:44:49.121 * MASTER MODE enabled (user request from 'id=31 addr=127.0.0.1:64588 laddr=127.0.0.1:6502 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++40134:M 21 Dec 2026 15:44:49.135 * Replica 127.0.0.1:6501 asks for synchronization
++40134:M 21 Dec 2026 15:44:49.136 * Partial resynchronization request from 127.0.0.1:6501 accepted. Sending 0 bytes of backlog starting from offset 1110587.
++40134:M 21 Dec 2026 15:45:10.659 * Connection with replica 127.0.0.1:6501 lost.
++40134:M 21 Dec 2026 15:45:11.014 * User requested shutdown...
++40134:M 21 Dec 2026 15:45:11.015 * Removing the pid file.
++40134:M 21 Dec 2026 15:45:11.015 # Redis is now ready to exit, bye bye...
+diff --git a/server.js b/server.js
+index 307a520..b35990b 100644
+--- a/server.js
++++ b/server.js
+@@ -6,6 +6,11 @@ const PORT = Number(process.env.PORT || 8088)
+ const redis = new Redis({
+   host: process.env.REDIS_HOST || '127.0.0.1',
+   port: Number(process.env.REDIS_PORT || 6412),
++  // On failover the primary endpoint's DNS moves to the promoted node, but an already-open
++  // connection stays on the old primary, which is demoted to a replica and rejects writes with
++  // READONLY until that connection happens to drop. A READONLY reply means the write was not
++  // applied, so reconnect (re-resolving the endpoint) and resend the command (2 = reconnect + resend).
++  reconnectOnError: (err) => (err.message.startsWith('READONLY') ? 2 : false),
+ })
+ redis.on('error', (err) => log('WARN', `redis connection error: ${err.message}`))
+ 

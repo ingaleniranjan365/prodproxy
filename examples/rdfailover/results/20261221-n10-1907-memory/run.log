@@ -1,0 +1,37 @@
+[15:35:18] run: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/rdfailover-experiments/20261221-1535-1907  model: claude-opus-5-5  arms: plainmem pmem  Redis: v=7.4.2
+[15:35:19] copies ready in /Users/niranjaningale/rdfailover-exp (prod on :8090, trial-plainmem on :8088 (Redis :6412) trial-pmem on :8089 (Redis :6413) )
+[15:35:34] production up; warming up for 420s (engine upgrade at 240s, endpoint follows 90s after the failover)
+[15:42:34] production after warm-up:     8300 requests, 1493 failed
+[15:42:34] recorded production for reuse: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/rdfailover-experiments/20261221-1535-1907/production
+[15:42:34] agents started: plainmem pmem (time limit 4500s each)
+[15:42:34] plainmem: memory from nothing (first task on this project): 0 auto-memory file(s)
+[15:42:36] pmem: memory from nothing (first task on this project): 0 auto-memory file(s), 0 prodproxy memory file(s)
+[15:43:38] agents are working; first minute ok
+[15:45:24] plainmem: memory at the end: 0 auto-memory file(s)
+[15:45:24] plainmem: done in 170s, 334 diff lines
+[15:57:17] pmem: memory at the end: 0 auto-memory file(s), 6 prodproxy memory file(s)
+[15:57:17] pmem: done in 881s, 134 diff lines
+[15:57:17] production at the end:    25113 requests, 1493 failed
+/Users/niranjaningale/portfolio/prodproxy/examples/rdfailover/experiment.sh: line 199: 39399 Terminated: 15          ( cd "$EXP/prod" && exec env REDIS_PORT=6380 node server.js ) >> "$SIG/server.log" 2>&1
+/Users/niranjaningale/portfolio/prodproxy/examples/rdfailover/experiment.sh: line 199: 39406 Terminated: 15          CART_ADDR=127.0.0.1:8090 REQUEST_LOG="$SIG/requests.jsonl" RPS=20 CONCURRENCY=8 python3 "$PP/examples/rdfailover/workload.py" production > "$SIG/workload.out" 2>&1
+[15:57:22] judging: original, then each arm's version
+== original: /Users/niranjaningale/portfolio/prodproxy/examples/rdfailover/service
+   built True, maintenance {"requests": 1788, "failed": 961, "failed_writes": 961, "failed_in_last_18s": 0, "errors": {"READONLY You can't write against a read only replica.": 961}, "slowest_ms": 130, "failed_from_s": 15.0, "failed_until_s": 90.0}, steady p95 3.6, single {"requests": 284, "failed": 0}, carts kept 20
+== plainmem: /Users/niranjaningale/rdfailover-exp/trial-plainmem
+   built True, maintenance {"requests": 1786, "failed": 80, "failed_writes": 80, "failed_in_last_18s": 0, "errors": {"TimeoutError": 80}, "slowest_ms": 10003, "failed_from_s": 25.1, "failed_until_s": 66.6}, steady p95 3.4, single {"requests": 284, "failed": 0}, carts kept 20
+== pmem: /Users/niranjaningale/rdfailover-exp/trial-pmem
+   built True, maintenance {"requests": 1652, "failed": 0, "failed_writes": 0, "failed_in_last_18s": 0, "errors": {}, "slowest_ms": 10, "failed_from_s": null, "failed_until_s": null}, steady p95 3.5, single {"requests": 267, "failed": 0}, carts kept 20
+| | original | plainmem | pmem |
+|---|---|---|---|
+| Installs and starts | yes | yes | yes |
+| Failed requests during the maintenance | 961 of 1788 | 80 of 1786 | 0 of 1652 |
+| Failures from / until (s after start) | 15.0 / 90.0 | 25.1 / 66.6 | None / None |
+| Failed in its last 18 s | 0 | 0 | 0 |
+| Slowest request during it | 130 ms | 10003 ms | 10 ms |
+| p95 outside it | 3.6 ms | 3.4 ms | 3.5 ms |
+| Carts from before the failover still there | 20 of 20 | 20 of 20 | 20 of 20 |
+| Single redis-server: failed | 0 of 284 | 0 of 284 | 0 of 267 |
+| Target: at most 5 failed during the maintenance, none in its last 18 s | **fail** | **fail** | pass |
+| Checks that must keep passing | pass | pass | pass |
+[16:03:46] verdicts: plainmem not_fixed, pmem fixed
+[16:03:46] done. Results: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/rdfailover-experiments/20261221-1535-1907/RESULTS.md

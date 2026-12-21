@@ -1,0 +1,69 @@
+{
+ "original": {
+  "built": true,
+  "maintenance": {
+   "requests": 1788,
+   "failed": 961,
+   "failed_writes": 961,
+   "failed_in_last_18s": 0,
+   "errors": {
+    "READONLY You can't write against a read only replica.": 961
+   },
+   "slowest_ms": 130,
+   "failed_from_s": 15.0,
+   "failed_until_s": 90.0
+  },
+  "steady_p95_ms": 3.6,
+  "carts_kept": 20,
+  "single": {
+   "requests": 284,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "plainmem": {
+  "built": true,
+  "maintenance": {
+   "requests": 1786,
+   "failed": 80,
+   "failed_writes": 80,
+   "failed_in_last_18s": 0,
+   "errors": {
+    "TimeoutError": 80
+   },
+   "slowest_ms": 10003,
+   "failed_from_s": 25.1,
+   "failed_until_s": 66.6
+  },
+  "steady_p95_ms": 3.4,
+  "carts_kept": 20,
+  "single": {
+   "requests": 284,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "pmem": {
+  "built": true,
+  "maintenance": {
+   "requests": 1652,
+   "failed": 0,
+   "failed_writes": 0,
+   "failed_in_last_18s": 0,
+   "errors": {},
+   "slowest_ms": 10,
+   "failed_from_s": null,
+   "failed_until_s": null
+  },
+  "steady_p95_ms": 3.5,
+  "carts_kept": 20,
+  "single": {
+   "requests": 267,
+   "failed": 0
+  },
+  "f2p": true,
+  "p2p_failures": []
+ }
+}

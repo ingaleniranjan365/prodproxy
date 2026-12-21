@@ -28,6 +28,13 @@ explains that idea and how it picks the bugs.
 | [LSM-DB run 11](../examples/lsmdb/results/20261221-run11-memory-merge-stale/README.md), 20 Dec | `merge-stale`, memory from run 9's restart-loss fix | **Fixed** in 33 minutes, $2.30; rebuilt the replica 6 times | **Fixed** in 24 minutes, $1.40; a lesson told it how to trigger the merge, so it rebuilt twice |
 | [LSM-DB run 12](../examples/lsmdb/results/20261221-run12-memory-big-values/README.md), 20 Dec | `big-values` (up to 4 KB), memory from runs 9 and 11 | **Fixed** in 17 minutes, $2.43 | **Fixed** in 11 minutes, $1.80, with a third of the code |
 
+**Open-source bugs with memory on** (plain Claude Code with its auto memory, against Claude Code with prodproxy, its
+auto memory and prodproxy's project memory; both start empty):
+
+| Run | Bug | Plain + memory | prodproxy + memory |
+|---|---|---|---|
+| [Cart n10, n11](../examples/rdfailover/results/20261221-n10-1907-memory/README.md), 21 Dec | ioredis #1907: READONLY for minutes during a managed Redis engine upgrade | **Not fixed** twice (80 and 81 failed requests in the maintenance), 2 and 4 minutes, $0.51 and $1.03; claimed confirmed both times | **Fixed** twice (0 failed), 14 and 9 minutes, $0.67 and $0.70: read the endpoint's 90 s lag from the provider's event log |
+
 **What runs 4 and 5 add.** The first case whose trigger was outside the code. The key decision, whether to store or
 reject big frames, can't be made from the code. Plain guessed, and guessed differently in the two runs: not fixed,
 then fixed. prodproxy read production's frame sizes and stored the frames both times, in about half the time and for

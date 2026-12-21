@@ -52,6 +52,7 @@ point.
   comments go out without that, and never text an agent wrote on its own.
 
 Showcases so far: node-postgres [#2112](../examples/pgidle/README.md) (connections dropped after idle behind a load
-balancer) and [#3884](../examples/pgorders/README.md); built and queued:
-[#2327](../examples/pgpooler/README.md) (prepared statements behind PgBouncer). Candidates are screened in
+balancer), [#3884](../examples/pgorders/README.md), [#2327](../examples/pgpooler/README.md) (prepared statements
+behind PgBouncer), and ioredis [#1907](../examples/rdfailover/README.md) (READONLY during managed Redis maintenance:
+plain not fixed twice, prodproxy fixed twice). Candidates are screened in
 [`suite/candidates.csv`](../suite/candidates.csv). How runs are done is in [STUDY_PLAN.md](STUDY_PLAN.md).

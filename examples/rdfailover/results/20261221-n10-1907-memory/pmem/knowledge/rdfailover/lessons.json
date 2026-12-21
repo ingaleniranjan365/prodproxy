@@ -1,0 +1,44 @@
+[
+ {
+  "id": "L0001",
+  "text": "Errors last through the endpoint DNS lag, so plain reconnectOnError (reconnecting to the same endpoint) would loop on the demoted node for 90s; you have to follow ROLE's master address.",
+  "from_fix": "2026-12-21-readonly-writes-after-managed-redis-failover",
+  "files": [
+   "server.js"
+  ],
+  "commit": "7c4e6cd",
+  "file_hashes": {
+   "server.js": "9a9967dd5b19"
+  },
+  "date": "2026-12-21T10:26:54+00:00",
+  "superseded_by": null
+ },
+ {
+  "id": "L0002",
+  "text": "The stand-in's replica reports a reachable master_host:master_port (127.0.0.1:6431/6432).",
+  "from_fix": "2026-12-21-readonly-writes-after-managed-redis-failover",
+  "files": [
+   "server.js"
+  ],
+  "commit": "7c4e6cd",
+  "file_hashes": {
+   "server.js": "9a9967dd5b19"
+  },
+  "date": "2026-12-21T10:26:54+00:00",
+  "superseded_by": null
+ },
+ {
+  "id": "L0003",
+  "text": "replica_logs returned nothing; read .prodproxy/mcp/replica.log directly.",
+  "from_fix": "2026-12-21-readonly-writes-after-managed-redis-failover",
+  "files": [
+   "server.js"
+  ],
+  "commit": "7c4e6cd",
+  "file_hashes": {
+   "server.js": "9a9967dd5b19"
+  },
+  "date": "2026-12-21T10:26:54+00:00",
+  "superseded_by": null
+ }
+]
