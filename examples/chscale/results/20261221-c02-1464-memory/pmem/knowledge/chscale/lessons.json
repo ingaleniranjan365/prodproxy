@@ -1,0 +1,58 @@
+[
+ {
+  "id": "L0001",
+  "text": "clickhouse-go: a context deadline overrides Options.ReadTimeout, so bounding a hung read needs a per-attempt context",
+  "from_fix": "2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin",
+  "files": [
+   "main.go"
+  ],
+  "commit": "df60e64",
+  "file_hashes": {
+   "main.go": "dc715b7738a5"
+  },
+  "date": "2026-12-21T14:58:00+00:00",
+  "superseded_by": null
+ },
+ {
+  "id": "L0002",
+  "text": "Pool healthCheck cannot detect silently drained conns (no FIN); after one broken conn, replace the whole pool",
+  "from_fix": "2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin",
+  "files": [
+   "main.go"
+  ],
+  "commit": "df60e64",
+  "file_hashes": {
+   "main.go": "dc715b7738a5"
+  },
+  "date": "2026-12-21T14:58:00+00:00",
+  "superseded_by": null
+ },
+ {
+  "id": "L0003",
+  "text": "No system.query_log on dev ClickHouse; insert-retry duplicate risk could not be measured",
+  "from_fix": "2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin",
+  "files": [
+   "main.go"
+  ],
+  "commit": "df60e64",
+  "file_hashes": {
+   "main.go": "dc715b7738a5"
+  },
+  "date": "2026-12-21T14:58:00+00:00",
+  "superseded_by": null
+ },
+ {
+  "id": "L0004",
+  "text": "Prod signals and harness scripts are outside the repo and unreadable; use prodproxy tools",
+  "from_fix": "2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin",
+  "files": [
+   "main.go"
+  ],
+  "commit": "df60e64",
+  "file_hashes": {
+   "main.go": "dc715b7738a5"
+  },
+  "date": "2026-12-21T14:58:00+00:00",
+  "superseded_by": null
+ }
+]

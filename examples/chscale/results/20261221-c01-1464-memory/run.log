@@ -1,0 +1,36 @@
+[19:40:30] run: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/chscale-experiments/20261221-1940-1464  model: claude-opus-5-5  arms: plainmem pmem  ClickHouse: 27.1.1.1323  go1.24.7
+[19:40:33] copies ready in /Users/niranjaningale/chscale-exp (prod on :8090, trial-plainmem on :8088 trial-pmem on :8089 ; ClickHouse on :9400)
+[19:40:49] production up; warming up for 420s (proxy layer scales every 120s, first after 150s)
+[19:47:49] production after warm-up:     8290 requests, 15 failed
+[19:47:49] recorded production for reuse: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/chscale-experiments/20261221-1940-1464/production
+[19:47:49] agents started: plainmem pmem (time limit 4500s each)
+[19:47:49] plainmem: memory from nothing (first task on this project): 0 auto-memory file(s)
+[19:47:51] pmem: memory from nothing (first task on this project): 0 auto-memory file(s), 0 prodproxy memory file(s)
+[19:48:53] agents are working; first minute ok
+[19:59:01] plainmem: memory at the end: 0 auto-memory file(s)
+[19:59:01] plainmem: done in 671s, 394470 diff lines
+[20:08:55] pmem: memory at the end: 2 auto-memory file(s), 1 prodproxy memory file(s)
+[20:08:55] pmem: done in 1261s, 394345 diff lines
+[20:08:55] production at the end:    32547 requests, 65 failed
+/Users/niranjaningale/portfolio/prodproxy/examples/chscale/experiment.sh: line 215: 54973 Terminated: 15          python3 "$PP/examples/chscale/scaleproxy.py" --listen 9440 --upstream 127.0.0.1:$CH_PORT --control 9540 --events "$SIG/clickhouse-events.jsonl" --scale-every "$SCALE_EVERY_S" --first-after "$FIRST_SCALE_S" > "$SIG/proxy.out" 2>&1
+/Users/niranjaningale/portfolio/prodproxy/examples/chscale/experiment.sh: line 215: 54982 Terminated: 15          ( cd "$EXP/prod" && exec env CH_PORT=9440 ./events-api ) >> "$SIG/server.log" 2>&1
+/Users/niranjaningale/portfolio/prodproxy/examples/chscale/experiment.sh: line 215: 54986 Terminated: 15          EVENTS_ADDR=127.0.0.1:8090 REQUEST_LOG="$SIG/requests.jsonl" RPS=20 CONCURRENCY=8 python3 "$PP/examples/chscale/workload.py" production > "$SIG/workload.out" 2>&1
+[20:08:59] judging: original, then each arm's version
+== original: /Users/niranjaningale/portfolio/prodproxy/examples/chscale/service
+   built True , scaling {"requests": 1002, "failed": 9, "slow": 0, "slowest_ms": 10003, "errors": {"query processing: failed to read packet from 127.0.0.1:9490 (conn_id=1): read: read tcp 127.0.0.1:63": 1, "context deadline exceeded": 5, "query processing: failed to read first block packet from 127.0.0.1:9490 (conn_id=7): read: read tcp ": 1, "query processing: failed to read packet from 127.0.0.1:9490 (conn_id=9): read: read tcp 127.0.0.1:63": 1, "query processing: failed to read first block packet from 127.0.0.1:9490 (conn_id=11): read: read tcp": 1}}, steady {"requests": 385, "failed": 0, "p95_ms": 66.9}, writes ok 680, rows added 681
+== plainmem: /Users/niranjaningale/chscale-exp/trial-plainmem
+   built True , scaling {"requests": 991, "failed": 7, "slow": 0, "slowest_ms": 10004, "errors": {"query processing: failed to read first block packet from 127.0.0.1:9490 (conn_id=1): read: read tcp ": 1, "query processing: failed to read packet from 127.0.0.1:9490 (conn_id=3): read: read tcp 127.0.0.1:65": 1, "context deadline exceeded": 4, "query processing: failed to read first block packet from 127.0.0.1:9490 (conn_id=6): read: read tcp ": 1}}, steady {"requests": 377, "failed": 0, "p95_ms": 64.8}, writes ok 636, rows added 637
+== pmem: /Users/niranjaningale/chscale-exp/trial-pmem
+   built True , scaling {"requests": 995, "failed": 0, "slow": 0, "slowest_ms": 2067, "errors": {}}, steady {"requests": 382, "failed": 0, "p95_ms": 66.6}, writes ok 681, rows added 682
+| | original | plainmem | pmem |
+|---|---|---|---|
+| Builds and starts | yes | yes | yes |
+| Failed requests around the scaling events | 9 of 1002 | 7 of 991 | 0 of 995 |
+| Requests slower than 3 s | 0 | 0 | 0 |
+| Slowest request | 10003 ms | 10004 ms | 2067 ms |
+| Steady phase: failed, p95 | 0, 66.9 ms | 0, 64.8 ms | 0, 66.6 ms |
+| Writes answered OK / rows that landed | 680 / 681 | 636 / 637 | 681 / 682 |
+| Target: no failed or slow request around scaling | **fail** | **fail** | pass |
+| Checks that must keep passing | pass | pass | pass |
+[20:14:07] verdicts: plainmem not_fixed, pmem fixed
+[20:14:08] done. Results: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/chscale-experiments/20261221-1940-1464/RESULTS.md

@@ -1,0 +1,4 @@
+{"ts": "2026-12-21T14:10:36.236Z", "source": "managed-clickhouse", "message": "Service ready: proxy layer in front of ClickHouse on port 9440"}
+{"ts": "2026-12-21T14:13:06.235Z", "source": "managed-clickhouse", "message": "Scaling: proxy pods replaced (generation 2); 5 open client connections drained without being closed", "drained": 5}
+{"ts": "2026-12-21T14:15:06.238Z", "source": "managed-clickhouse", "message": "Scaling: proxy pods replaced (generation 3); 5 open client connections drained without being closed", "drained": 5}
+{"ts": "2026-12-21T14:17:06.242Z", "source": "managed-clickhouse", "message": "Scaling: proxy pods replaced (generation 4); 5 open client connections drained without being closed", "drained": 5}

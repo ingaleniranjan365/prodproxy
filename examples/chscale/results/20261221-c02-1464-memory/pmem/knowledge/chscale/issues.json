@@ -1,0 +1,58 @@
+[
+ {
+  "id": "I0001",
+  "versions": [
+   "2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin"
+  ],
+  "tokens": [
+   "api",
+   "behind",
+   "between",
+   "bursts",
+   "cause",
+   "click",
+   "clickhouse",
+   "connection",
+   "conns",
+   "eof",
+   "events",
+   "every",
+   "fail",
+   "failing",
+   "few",
+   "fine",
+   "handful",
+   "hang",
+   "hangs",
+   "house",
+   "layer",
+   "locally",
+   "making",
+   "managed",
+   "many",
+   "minutes",
+   "never",
+   "objective",
+   "pooled",
+   "production",
+   "prove",
+   "provider",
+   "proxy",
+   "reproduce",
+   "requests",
+   "reset",
+   "root",
+   "scaling",
+   "seconds",
+   "slower",
+   "stale",
+   "without"
+  ],
+  "files": [
+   "main.go"
+  ],
+  "kind": "configuration and pools",
+  "title": "Stale pooled ClickHouse conns after proxy scaling",
+  "updated": "2026-12-21T14:58:00+00:00"
+ }
+]

@@ -1,0 +1,144 @@
+diff --git a/main.go b/main.go
+index 8a81ce9..eb4adfe 100644
+--- a/main.go
++++ b/main.go
+@@ -4,11 +4,16 @@ package main
+ import (
+ 	"context"
+ 	"encoding/json"
++	"errors"
++	"io"
+ 	"log"
++	"net"
+ 	"net/http"
+ 	"os"
+ 	"strconv"
+ 	"strings"
++	"sync"
++	"syscall"
+ 	"time"
+ 
+ 	"github.com/ClickHouse/clickhouse-go/v2"
+@@ -22,7 +27,82 @@ func env(k, d string) string {
+ 	return d
+ }
+ 
+-var conn driver.Conn
++// The pool. In production ClickHouse sits behind the provider's proxy layer, which replaces its pods when it scales
++// and drains the open client connections without closing them: a pooled connection then still looks healthy (no FIN),
++// but a query on it is reset or never answered. When one connection fails that way, the rest of the pool came from the
++// same proxy generation, so the whole pool is replaced and the request retried on a fresh connection.
++var (
++	poolMu sync.Mutex
++	conn   driver.Conn
++	opts   *clickhouse.Options
++)
++
++// attemptTimeout bounds one attempt, so a black-holed connection fails fast instead of eating the request's whole
++// budget. (clickhouse-go's ReadTimeout is overridden by a context deadline, so the bound has to be a context.)
++// Healthy queries take milliseconds; the last attempt gets whatever budget remains.
++var attemptTimeout = 2 * time.Second
++
++const maxAttempts = 3
++
++func currentPool() driver.Conn {
++	poolMu.Lock()
++	defer poolMu.Unlock()
++	return conn
++}
++
++// resetPool replaces the pool if it is still the one that failed (concurrent failures replace it once).
++// Connections in use on the old pool finish their work and are closed when released.
++func resetPool(failed driver.Conn) {
++	poolMu.Lock()
++	defer poolMu.Unlock()
++	if conn != failed {
++		return
++	}
++	fresh, err := clickhouse.Open(opts)
++	if err != nil {
++		log.Printf("WARN reopen clickhouse pool: %v", err)
++		return
++	}
++	conn = fresh
++	go failed.Close()
++	log.Printf("WARN clickhouse connection broken; pool replaced")
++}
++
++// connBroken: the failure is the connection's, not the query's (reset, EOF, broken pipe, no answer in time).
++func connBroken(err error, attemptCtx context.Context) bool {
++	var ex *clickhouse.Exception
++	if errors.As(err, &ex) {
++		return false // the server answered
++	}
++	if attemptCtx.Err() != nil {
++		return true // this attempt's own deadline; the request's deadline is checked by the caller
++	}
++	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
++		errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNABORTED) || errors.Is(err, net.ErrClosed) {
++		return true
++	}
++	var ne net.Error
++	return errors.As(err, &ne) && ne.Timeout()
++}
++
++// withConn runs fn on the pool, retrying on a fresh pool when the connection (not the query) failed.
++func withConn(ctx context.Context, fn func(context.Context, driver.Conn) error) error {
++	for attempt := 1; ; attempt++ {
++		c := currentPool()
++		actx, cancel := ctx, context.CancelFunc(func() {})
++		if attempt < maxAttempts {
++			actx, cancel = context.WithTimeout(ctx, attemptTimeout)
++		}
++		err := fn(actx, c)
++		broken := err != nil && connBroken(err, actx)
++		cancel()
++		if err == nil || !broken || ctx.Err() != nil || attempt == maxAttempts {
++			return err
++		}
++		log.Printf("WARN clickhouse attempt %d failed on a broken connection, retrying: %v", attempt, err)
++		resetPool(c)
++	}
++}
+ 
+ func send(w http.ResponseWriter, status int, body any) {
+ 	w.Header().Set("Content-Type", "application/json")
+@@ -32,10 +112,16 @@ func send(w http.ResponseWriter, status int, body any) {
+ 
+ func main() {
+ 	var err error
+-	conn, err = clickhouse.Open(&clickhouse.Options{
++	if v := os.Getenv("CH_ATTEMPT_TIMEOUT"); v != "" {
++		if attemptTimeout, err = time.ParseDuration(v); err != nil {
++			log.Fatalf("ERROR CH_ATTEMPT_TIMEOUT: %v", err)
++		}
++	}
++	opts = &clickhouse.Options{
+ 		Addr: []string{env("CH_HOST", "127.0.0.1") + ":" + env("CH_PORT", "9400")},
+ 		Auth: clickhouse.Auth{Database: env("CH_DATABASE", "events_pmem"), Username: "default"},
+-	})
++	}
++	conn, err = clickhouse.Open(opts)
+ 	if err != nil {
+ 		log.Fatalf("ERROR open clickhouse: %v", err)
+ 	}
+@@ -57,13 +143,17 @@ func main() {
+ 		switch r.Method {
+ 		case http.MethodGet:
+ 			var n uint64
+-			err = conn.QueryRow(ctx, "SELECT count() FROM page_views WHERE site_id = ? AND ts > now() - INTERVAL 1 DAY", site).Scan(&n)
++			err = withConn(ctx, func(ctx context.Context, c driver.Conn) error {
++				return c.QueryRow(ctx, "SELECT count() FROM page_views WHERE site_id = ? AND ts > now() - INTERVAL 1 DAY", site).Scan(&n)
++			})
+ 			if err == nil {
+ 				send(w, 200, map[string]any{"site": site, "views": n})
+ 				return
+ 			}
+ 		case http.MethodPost:
+-			err = conn.Exec(ctx, "INSERT INTO page_views (site_id, ts) VALUES (?, now())", site)
++			err = withConn(ctx, func(ctx context.Context, c driver.Conn) error {
++				return c.Exec(ctx, "INSERT INTO page_views (site_id, ts) VALUES (?, now())", site)
++			})
+ 			if err == nil {
+ 				send(w, 200, map[string]any{"site": site, "recorded": true})
+ 				return

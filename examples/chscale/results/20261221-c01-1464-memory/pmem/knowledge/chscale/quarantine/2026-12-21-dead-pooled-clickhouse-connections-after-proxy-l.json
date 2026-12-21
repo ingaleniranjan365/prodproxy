@@ -1,0 +1,69 @@
+{
+ "id": "2026-12-21-dead-pooled-clickhouse-connections-after-proxy-l",
+ "date": "2026-12-21T14:38:27+00:00",
+ "title": "Dead pooled ClickHouse connections after proxy-layer scaling",
+ "quarantined": true,
+ "why": "the code changed after the 'after' replay: replay it again before recording",
+ "files": [
+  "main.go"
+ ],
+ "commit": "26f0955",
+ "task": "Events API in production: every few minutes a handful of requests fail with 500 errors from ClickHouse (EOF, connection reset), some hang many seconds before failing. Fine in between; never locally. Production uses managed ClickHouse. Objective: reproduce, root-cause, fix without making requests slower, prove fix.",
+ "root_cause": "The managed ClickHouse proxy layer replaces its pods on scaling and leaves existing client connections open but dead (RST on use or black-holed). clickhouse-go's acquire health check only detects peer-closed sockets, so it hands those pooled connections out; the first query on each fails with reset or hangs until the request context (10s) \u2014 ReadTimeout can't help because the driver replaces it with the context deadline.",
+ "fix": "withRetry in main.go: on a connection-level failure (not a ClickHouse exception) replace the whole pool (generation-guarded so concurrent failures replace it once) and retry on fresh connections; non-final attempts get a 2s deadline so black-holed connections cost 2s instead of 10s. Healthy path unchanged (no ping, no extra round trip).",
+ "outcome": "fixed",
+ "lessons": [
+  "clickhouse-go v2.53 exec/query call SetDeadline(ctx deadline) which overrides ReadTimeout, so a per-attempt context is the only way to bound a hung attempt.",
+  "Simple retry is not enough: the next idle connection is also dead (all predate the scaling event) and passes the healthCheck; replace the pool.",
+  "clickhouse.Open is lazy and Close only closes idle conns; in-flight ones are closed on release, so swapping pools is safe.",
+  "Replay-to-replay p50 noise is ~3ms; use an interleaved A/B direct to ClickHouse to judge latency regressions."
+ ],
+ "failed_attempts": [
+  "Considered ReadTimeout: ineffective because ctx deadline overrides it.",
+  "Considered short ConnMaxLifetime: drains hit all open connections regardless of age; only near-zero lifetime would help, which adds a dial per request."
+ ],
+ "evidence": {
+  "before": {
+   "requests": 6899,
+   "ok": 6885,
+   "error_rate": 0.002,
+   "latency_ms": {
+    "p50": 11,
+    "p95": 103,
+    "max": 10002
+   },
+   "target_rps": 19.278,
+   "code": "f5fe6a7353e9",
+   "window_ns": [
+    1797862722661725000,
+    1797863075043540000
+   ]
+  },
+  "after": {
+   "requests": 8239,
+   "ok": 8239,
+   "error_rate": 0.0,
+   "latency_ms": {
+    "p50": 14,
+    "p95": 110,
+    "max": 2081
+   },
+   "target_rps": 19.278,
+   "code": "3ade41ca0949",
+   "window_ns": [
+    1797863256027926000,
+    1797863676833380000
+   ]
+  },
+  "production": {
+   "events": 8878,
+   "error_rate": 0.0017,
+   "latency_ms": {
+    "p50": 9.9,
+    "p95": 85.9,
+    "max": 10002.7
+   },
+   "mean_rps": 19.278
+  }
+ }
+}

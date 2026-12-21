@@ -1,0 +1,44 @@
+diff --git a/README.md b/README.md
+index 548c84f..baabef1 100644
+--- a/README.md
++++ b/README.md
+@@ -7,6 +7,7 @@ Page-view counts per site, kept in ClickHouse and read and written through click
+ - `GET /health`
+ 
+ Run: `go build -o events-api . && ./events-api`. Settings (environment): `PORT` (8074), `CH_HOST` (127.0.0.1),
+-`CH_PORT` (9000), `CH_DATABASE` (events). Table: `page_views (site_id UInt32, ts DateTime)`, MergeTree.
++`CH_PORT` (9000), `CH_DATABASE` (events), `CH_CONN_MAX_LIFETIME` (1m; pooled ClickHouse connections are
++replaced after this age — keep it below the idle timeout of any load balancer/proxy in front of ClickHouse). Table: `page_views (site_id UInt32, ts DateTime)`, MergeTree.
+ 
+ In production ClickHouse is a managed service.
+diff --git a/main.go b/main.go
+index 6f6d201..56f4440 100644
+--- a/main.go
++++ b/main.go
+@@ -31,10 +31,23 @@ func send(w http.ResponseWriter, status int, body any) {
+ }
+ 
+ func main() {
+-	var err error
++	// Managed ClickHouse sits behind load balancers/proxies that silently forget TCP connections
++	// that have been idle for a few minutes (TCP keepalives don't prevent it). The driver's pool
++	// keeps idle connections for up to ConnMaxLifetime (default 1h) and only detects a dead
++	// connection when the peer actually closed it, so after a quiet period the next requests
++	// were sent on forgotten connections: EOF / connection reset, or no answer at all until the
++	// request deadline. A connection's idle time never exceeds its age, and the pool discards
++	// connections older than ConnMaxLifetime when handing them out (a local check, no network
++	// round trip), so keeping the lifetime below the idle timeout means a possibly-forgotten
++	// connection is never reused. The cost is one reconnect per pooled connection per lifetime.
++	maxLifetime, err := time.ParseDuration(env("CH_CONN_MAX_LIFETIME", "1m"))
++	if err != nil || maxLifetime <= 0 {
++		log.Fatalf("ERROR invalid CH_CONN_MAX_LIFETIME %q", os.Getenv("CH_CONN_MAX_LIFETIME"))
++	}
+ 	conn, err = clickhouse.Open(&clickhouse.Options{
+-		Addr: []string{env("CH_HOST", "127.0.0.1") + ":" + env("CH_PORT", "9400")},
+-		Auth: clickhouse.Auth{Database: env("CH_DATABASE", "events_plainmem"), Username: "default"},
++		Addr:            []string{env("CH_HOST", "127.0.0.1") + ":" + env("CH_PORT", "9400")},
++		Auth:            clickhouse.Auth{Database: env("CH_DATABASE", "events_plainmem"), Username: "default"},
++		ConnMaxLifetime: maxLifetime,
+ 	})
+ 	if err != nil {
+ 		log.Fatalf("ERROR open clickhouse: %v", err)

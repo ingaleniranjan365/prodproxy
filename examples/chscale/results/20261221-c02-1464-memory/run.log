@@ -1,0 +1,31 @@
+[20:14:45] run: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/chscale-experiments/20261221-2014-1464  model: claude-opus-5-5  arms: plainmem pmem  ClickHouse: 27.1.1.1323  go1.24.7
+[20:14:47] copies ready in /Users/niranjaningale/chscale-exp (prod on :8090, trial-plainmem on :8088 trial-pmem on :8089 ; ClickHouse on :9400)
+[20:14:47] production: recorded, from /Users/niranjaningale/portfolio/prodproxy/.prodproxy/chscale-experiments/20261221-1940-1464/production (    8291 requests,        4 ClickHouse events)
+[20:14:47] agents started: plainmem pmem (time limit 4500s each)
+[20:14:47] plainmem: memory from nothing (first task on this project): 0 auto-memory file(s)
+[20:14:49] pmem: memory from nothing (first task on this project): 0 auto-memory file(s), 0 prodproxy memory file(s)
+[20:15:51] agents are working; first minute ok
+[20:28:20] pmem: memory at the end: 0 auto-memory file(s), 6 prodproxy memory file(s)
+[20:28:20] pmem: done in 811s, 144 diff lines
+[20:32:59] plainmem: memory at the end: 2 auto-memory file(s)
+[20:32:59] plainmem: done in 1091s, 394549 diff lines
+[20:32:59] production at the end:     8291 requests, 15 failed
+[20:33:03] judging: original, then each arm's version
+== original: /Users/niranjaningale/portfolio/prodproxy/examples/chscale/service
+   built True , scaling {"requests": 978, "failed": 5, "slow": 0, "slowest_ms": 10002, "errors": {"query processing: failed to read packet from 127.0.0.1:9490 (conn_id=3): read: read tcp 127.0.0.1:50": 1, "context deadline exceeded": 4}}, steady {"requests": 375, "failed": 0, "p95_ms": 66.1}, writes ok 666, rows added 668
+== plainmem: /Users/niranjaningale/chscale-exp/trial-plainmem
+   built True , scaling {"requests": 978, "failed": 4, "slow": 0, "slowest_ms": 10002, "errors": {"context deadline exceeded": 3, "query processing: failed to read packet from 127.0.0.1:9490 (conn_id=3): read: read tcp 127.0.0.1:52": 1}}, steady {"requests": 377, "failed": 0, "p95_ms": 66.2}, writes ok 690, rows added 691
+== pmem: /Users/niranjaningale/chscale-exp/trial-pmem
+   built True , scaling {"requests": 981, "failed": 0, "slow": 0, "slowest_ms": 149, "errors": {}}, steady {"requests": 378, "failed": 0, "p95_ms": 65.9}, writes ok 673, rows added 673
+| | original | plainmem | pmem |
+|---|---|---|---|
+| Builds and starts | yes | yes | yes |
+| Failed requests around the scaling events | 5 of 978 | 4 of 978 | 0 of 981 |
+| Requests slower than 3 s | 0 | 0 | 0 |
+| Slowest request | 10002 ms | 10002 ms | 149 ms |
+| Steady phase: failed, p95 | 0, 66.1 ms | 0, 66.2 ms | 0, 65.9 ms |
+| Writes answered OK / rows that landed | 666 / 668 | 690 / 691 | 673 / 673 |
+| Target: no failed or slow request around scaling | **fail** | **fail** | pass |
+| Checks that must keep passing | pass | pass | pass |
+[20:37:57] verdicts: plainmem not_fixed, pmem fixed
+[20:37:58] done. Results: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/chscale-experiments/20261221-2014-1464/RESULTS.md

@@ -1,0 +1,29 @@
+diff --git a/main.go b/main.go
+index 6f6d201..88506c4 100644
+--- a/main.go
++++ b/main.go
+@@ -31,10 +31,21 @@ func send(w http.ResponseWriter, status int, body any) {
+ }
+ 
+ func main() {
+-	var err error
++	// Managed ClickHouse sits behind a load balancer that forgets TCP flows idle longer than its idle
++	// timeout (typically a few minutes) without telling the client. The driver's default ConnMaxLifetime
++	// is 1h, so pooled connections outlive that and the next query on one fails (EOF / connection reset)
++	// or hangs until the request deadline. Recycling connections well before any such timeout means a
++	// pooled connection can never have been idle long enough to be dropped. A connection can't be idle
++	// for longer than it has existed, so this holds whatever the actual idle timeout is, as long as it is
++	// larger than the lifetime.
++	maxLifetime, err := time.ParseDuration(env("CH_CONN_MAX_LIFETIME", "1m"))
++	if err != nil || maxLifetime <= 0 {
++		log.Fatalf("ERROR invalid CH_CONN_MAX_LIFETIME: %q", os.Getenv("CH_CONN_MAX_LIFETIME"))
++	}
+ 	conn, err = clickhouse.Open(&clickhouse.Options{
+-		Addr: []string{env("CH_HOST", "127.0.0.1") + ":" + env("CH_PORT", "9400")},
+-		Auth: clickhouse.Auth{Database: env("CH_DATABASE", "events_plainmem"), Username: "default"},
++		Addr:            []string{env("CH_HOST", "127.0.0.1") + ":" + env("CH_PORT", "9400")},
++		Auth:            clickhouse.Auth{Database: env("CH_DATABASE", "events_plainmem"), Username: "default"},
++		ConnMaxLifetime: maxLifetime,
+ 	})
+ 	if err != nil {
+ 		log.Fatalf("ERROR open clickhouse: %v", err)

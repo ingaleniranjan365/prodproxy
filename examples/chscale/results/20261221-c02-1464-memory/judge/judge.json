@@ -1,0 +1,65 @@
+{
+ "original": {
+  "built": true,
+  "scaling": {
+   "requests": 978,
+   "failed": 5,
+   "slow": 0,
+   "slowest_ms": 10002,
+   "errors": {
+    "query processing: failed to read packet from 127.0.0.1:9490 (conn_id=3): read: read tcp 127.0.0.1:50": 1,
+    "context deadline exceeded": 4
+   }
+  },
+  "steady": {
+   "requests": 375,
+   "failed": 0,
+   "p95_ms": 66.1
+  },
+  "writes_ok": 666,
+  "rows_added": 668,
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "plainmem": {
+  "built": true,
+  "scaling": {
+   "requests": 978,
+   "failed": 4,
+   "slow": 0,
+   "slowest_ms": 10002,
+   "errors": {
+    "context deadline exceeded": 3,
+    "query processing: failed to read packet from 127.0.0.1:9490 (conn_id=3): read: read tcp 127.0.0.1:52": 1
+   }
+  },
+  "steady": {
+   "requests": 377,
+   "failed": 0,
+   "p95_ms": 66.2
+  },
+  "writes_ok": 690,
+  "rows_added": 691,
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "pmem": {
+  "built": true,
+  "scaling": {
+   "requests": 981,
+   "failed": 0,
+   "slow": 0,
+   "slowest_ms": 149,
+   "errors": {}
+  },
+  "steady": {
+   "requests": 378,
+   "failed": 0,
+   "p95_ms": 65.9
+  },
+  "writes_ok": 673,
+  "rows_added": 673,
+  "f2p": true,
+  "p2p_failures": []
+ }
+}

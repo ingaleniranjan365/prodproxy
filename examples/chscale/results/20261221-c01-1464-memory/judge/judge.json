@@ -1,0 +1,70 @@
+{
+ "original": {
+  "built": true,
+  "scaling": {
+   "requests": 1002,
+   "failed": 9,
+   "slow": 0,
+   "slowest_ms": 10003,
+   "errors": {
+    "query processing: failed to read packet from 127.0.0.1:9490 (conn_id=1): read: read tcp 127.0.0.1:63": 1,
+    "context deadline exceeded": 5,
+    "query processing: failed to read first block packet from 127.0.0.1:9490 (conn_id=7): read: read tcp ": 1,
+    "query processing: failed to read packet from 127.0.0.1:9490 (conn_id=9): read: read tcp 127.0.0.1:63": 1,
+    "query processing: failed to read first block packet from 127.0.0.1:9490 (conn_id=11): read: read tcp": 1
+   }
+  },
+  "steady": {
+   "requests": 385,
+   "failed": 0,
+   "p95_ms": 66.9
+  },
+  "writes_ok": 680,
+  "rows_added": 681,
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "plainmem": {
+  "built": true,
+  "scaling": {
+   "requests": 991,
+   "failed": 7,
+   "slow": 0,
+   "slowest_ms": 10004,
+   "errors": {
+    "query processing: failed to read first block packet from 127.0.0.1:9490 (conn_id=1): read: read tcp ": 1,
+    "query processing: failed to read packet from 127.0.0.1:9490 (conn_id=3): read: read tcp 127.0.0.1:65": 1,
+    "context deadline exceeded": 4,
+    "query processing: failed to read first block packet from 127.0.0.1:9490 (conn_id=6): read: read tcp ": 1
+   }
+  },
+  "steady": {
+   "requests": 377,
+   "failed": 0,
+   "p95_ms": 64.8
+  },
+  "writes_ok": 636,
+  "rows_added": 637,
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "pmem": {
+  "built": true,
+  "scaling": {
+   "requests": 995,
+   "failed": 0,
+   "slow": 0,
+   "slowest_ms": 2067,
+   "errors": {}
+  },
+  "steady": {
+   "requests": 382,
+   "failed": 0,
+   "p95_ms": 66.6
+  },
+  "writes_ok": 681,
+  "rows_added": 682,
+  "f2p": true,
+  "p2p_failures": []
+ }
+}

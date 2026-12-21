@@ -1,0 +1,134 @@
+{
+ "project": "chscale",
+ "updated": "2026-12-21T14:58:00+00:00",
+ "nodes": {
+  "fix:2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin": {
+   "type": "fix",
+   "title": "Stale pooled ClickHouse conns after proxy scaling",
+   "outcome": "fixed",
+   "date": "2026-12-21"
+  },
+  "kind:configuration and pools": {
+   "type": "kind"
+  },
+  "file:main.go": {
+   "type": "file"
+  },
+  "symbol:connBroken": {
+   "type": "symbol"
+  },
+  "symbol:currentPool": {
+   "type": "symbol"
+  },
+  "symbol:resetPool": {
+   "type": "symbol"
+  },
+  "symbol:withConn": {
+   "type": "symbol"
+  },
+  "issue:I0001": {
+   "type": "issue",
+   "title": "Stale pooled ClickHouse conns after proxy scaling",
+   "kind": "configuration and pools",
+   "versions": 1,
+   "current": "fix:2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin"
+  },
+  "lesson:L0001": {
+   "type": "lesson",
+   "text": "clickhouse-go: a context deadline overrides Options.ReadTimeout, so bounding a hung read needs a per-attempt context",
+   "superseded_by": null
+  },
+  "lesson:L0002": {
+   "type": "lesson",
+   "text": "Pool healthCheck cannot detect silently drained conns (no FIN); after one broken conn, replace the whole pool",
+   "superseded_by": null
+  },
+  "lesson:L0003": {
+   "type": "lesson",
+   "text": "No system.query_log on dev ClickHouse; insert-retry duplicate risk could not be measured",
+   "superseded_by": null
+  },
+  "lesson:L0004": {
+   "type": "lesson",
+   "text": "Prod signals and harness scripts are outside the repo and unreadable; use prodproxy tools",
+   "superseded_by": null
+  }
+ },
+ "edges": [
+  [
+   "fix:2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin",
+   "is",
+   "kind:configuration and pools"
+  ],
+  [
+   "fix:2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin",
+   "changed",
+   "file:main.go"
+  ],
+  [
+   "fix:2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin",
+   "changed",
+   "symbol:connBroken"
+  ],
+  [
+   "fix:2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin",
+   "changed",
+   "symbol:currentPool"
+  ],
+  [
+   "fix:2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin",
+   "changed",
+   "symbol:resetPool"
+  ],
+  [
+   "fix:2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin",
+   "changed",
+   "symbol:withConn"
+  ],
+  [
+   "fix:2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin",
+   "version of",
+   "issue:I0001"
+  ],
+  [
+   "fix:2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin",
+   "taught",
+   "lesson:L0001"
+  ],
+  [
+   "lesson:L0001",
+   "about",
+   "file:main.go"
+  ],
+  [
+   "fix:2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin",
+   "taught",
+   "lesson:L0002"
+  ],
+  [
+   "lesson:L0002",
+   "about",
+   "file:main.go"
+  ],
+  [
+   "fix:2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin",
+   "taught",
+   "lesson:L0003"
+  ],
+  [
+   "lesson:L0003",
+   "about",
+   "file:main.go"
+  ],
+  [
+   "fix:2026-12-21-stale-pooled-clickhouse-conns-after-proxy-scalin",
+   "taught",
+   "lesson:L0004"
+  ],
+  [
+   "lesson:L0004",
+   "about",
+   "file:main.go"
+  ]
+ ]
+}

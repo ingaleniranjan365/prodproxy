@@ -1,0 +1,16 @@
+2026/12/21 19:40:37 INFO events API on 8090
+2026/12/21 19:43:06 ERROR GET /sites/:id/views failed: query processing: failed to read first block packet from 127.0.0.1:9440 (conn_id=3): read: read tcp 127.0.0.1:50567->127.0.0.1:9440: read: connection reset by peer
+2026/12/21 19:43:06 ERROR POST /sites/:id/views failed: query processing: failed to read packet from 127.0.0.1:9440 (conn_id=5): read: read tcp 127.0.0.1:51258->127.0.0.1:9440: read: connection reset by peer
+2026/12/21 19:43:06 ERROR GET /sites/:id/views failed: query processing: failed to read first block packet from 127.0.0.1:9440 (conn_id=1): read: read tcp 127.0.0.1:50560->127.0.0.1:9440: read: connection reset by peer
+2026/12/21 19:43:16 ERROR GET /sites/:id/views failed: context deadline exceeded
+2026/12/21 19:43:16 ERROR POST /sites/:id/views failed: context deadline exceeded
+2026/12/21 19:45:06 ERROR GET /sites/:id/views failed: query processing: failed to read first block packet from 127.0.0.1:9440 (conn_id=11): read: read tcp 127.0.0.1:53437->127.0.0.1:9440: read: connection reset by peer
+2026/12/21 19:45:06 ERROR GET /sites/:id/views failed: query processing: failed to read first block packet from 127.0.0.1:9440 (conn_id=7): read: read tcp 127.0.0.1:53315->127.0.0.1:9440: read: connection reset by peer
+2026/12/21 19:45:16 ERROR GET /sites/:id/views failed: query processing: failed to read packet from 127.0.0.1:9440 (conn_id=14): read: read tcp 127.0.0.1:55172->127.0.0.1:9440: i/o timeout
+2026/12/21 19:45:16 ERROR POST /sites/:id/views failed: context deadline exceeded
+2026/12/21 19:45:16 ERROR POST /sites/:id/views failed: context deadline exceeded
+2026/12/21 19:47:06 ERROR POST /sites/:id/views failed: query processing: failed to read packet from 127.0.0.1:9440 (conn_id=21): read: read tcp 127.0.0.1:57604->127.0.0.1:9440: read: connection reset by peer
+2026/12/21 19:47:06 ERROR GET /sites/:id/views failed: query processing: failed to read first block packet from 127.0.0.1:9440 (conn_id=16): read: read tcp 127.0.0.1:55731->127.0.0.1:9440: read: connection reset by peer
+2026/12/21 19:47:16 ERROR POST /sites/:id/views failed: context deadline exceeded
+2026/12/21 19:47:16 ERROR GET /sites/:id/views failed: context deadline exceeded
+2026/12/21 19:47:16 ERROR GET /sites/:id/views failed: context deadline exceeded
