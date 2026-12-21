@@ -1,0 +1,14 @@
+{
+  "name": "prodproxy",
+  "displayName": "prodproxy",
+  "version": "0.1.0",
+  "description": "Your coding agent has never seen production. prodproxy shows it: it reads production's observability read-only, builds a replica of the service on your laptop, replays production-shaped traffic and recorded incidents, and proves each fix the same way.",
+  "author": {
+    "name": "Niranjan Ingale",
+    "url": "https://github.com/ingaleniranjan365"
+  },
+  "homepage": "https://github.com/ingaleniranjan365/prodproxy",
+  "repository": "https://github.com/ingaleniranjan365/prodproxy",
+  "license": "Apache-2.0",
+  "keywords": ["production", "observability", "reliability", "debugging", "opentelemetry", "replay", "mcp"]
+}

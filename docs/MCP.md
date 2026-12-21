@@ -43,9 +43,22 @@ agent mode; the prodproxy tools show up in the tools list.
 
 ### Claude Code
 
+The plugin is the easiest way: it adds the server, plus the `/prodproxy:fix-production-bug` and `/prodproxy:setup`
+skills ([plugin](../plugins/prodproxy/README.md)).
+
+```
+/plugin marketplace add ingaleniranjan365/prodproxy
+/plugin install prodproxy@prodproxy
+```
+
+Or the server alone:
+
 ```bash
 claude mcp add prodproxy -- uvx --from git+https://github.com/ingaleniranjan365/prodproxy prodproxy-mcp
 ```
+
+Read-only passwords can go in the project's `.prodproxy/.env` as `KEY=VALUE` lines; prodproxy reads it at start.
+`PRODPROXY_PROJECT_DIR` sets the folder prodproxy works in (the plugin sets it to the open project).
 
 To pick up a newer prodproxy, add `--refresh` after `uvx` once. Working on prodproxy itself? Use a clone instead:
 `uv --directory /path/to/prodproxy run prodproxy-mcp` (relative paths are then relative to the clone, as in the demo).

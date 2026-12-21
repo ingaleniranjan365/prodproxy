@@ -12,6 +12,19 @@ same outage again:
 
 ![Checkout p95 latency in the replica, same replayed outage and load: 8,034 ms before the fix, 478 ms after](docs/img/before-after.svg)
 
+## Install in Claude Code
+
+You need [uv](https://docs.astral.sh/uv/), and Docker or Podman if your service runs in containers. In Claude Code:
+
+```
+/plugin marketplace add ingaleniranjan365/prodproxy
+/plugin install prodproxy@prodproxy
+```
+
+Then describe the bug like a ticket: `/prodproxy:fix-production-bug Orders fail after the payment provider's outage`.
+On a new project, `/prodproxy:setup` drafts prodproxy's config from the repository first. The plugin is in
+[`plugins/prodproxy`](plugins/prodproxy/README.md); VS Code and other agents use the [MCP server](docs/MCP.md) directly.
+
 ## How it works
 
 Coding agents check their work against unit tests and mocks, but production bugs live in production's traffic, data
@@ -95,8 +108,8 @@ asks you only what it couldn't find.
 file and restarts), and from the CLI on a FastAPI + LLM service. It installs straight from GitHub and drafts its own
 config on a new project.
 
-**Next:** a Claude Code plugin, so prodproxy installs in two commands and can be listed in Anthropic's plugin
-directory ([backlog](suite/BACKLOG.md)); repeat runs and new scenarios on LSM-DB, then other projects; a run in VS Code on an unrelated project;
+**Next:** listing the Claude Code plugin in Anthropic's plugin directory; the autonomy gaps in the
+[harness backlog](docs/HARNESS_BACKLOG.md); repeat runs and new scenarios on LSM-DB, then other projects; a run in VS Code on an unrelated project;
 staging as a stand-in for production; keep incidents in prodproxy's own store so short trace retention can't lose
 them.
 

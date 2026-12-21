@@ -1,0 +1,15 @@
+{
+  "name": "prodproxy",
+  "description": "prodproxy: a harness that lets your coding agent reproduce production bugs from production's own evidence and prove the fix",
+  "owner": {
+    "name": "Niranjan Ingale",
+    "url": "https://github.com/ingaleniranjan365"
+  },
+  "plugins": [
+    {
+      "name": "prodproxy",
+      "source": "./plugins/prodproxy",
+      "description": "Reproduce a production bug on your laptop from production's read-only signals, fix it, and prove the fix by replaying production's traffic and incidents"
+    }
+  ]
+}

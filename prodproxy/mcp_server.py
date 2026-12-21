@@ -585,7 +585,22 @@ def _shutdown(*_: object) -> None:
                 pass
 
 
+def _project_setup() -> None:
+    """PRODPROXY_PROJECT_DIR (the Claude Code plugin sets it to the open project) is where prodproxy works. Read-only
+    passwords can live in that project's .prodproxy/.env (KEY=VALUE lines, gitignored); variables already set win."""
+    d = os.getenv("PRODPROXY_PROJECT_DIR", "").strip()
+    if d and Path(d).is_dir():
+        os.chdir(d)
+    env = Path(".prodproxy/.env")
+    if env.is_file():
+        for line in env.read_text().splitlines():
+            k, sep, v = line.strip().partition("=")
+            if sep and k and not k.startswith("#"):
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
 def main() -> None:
+    _project_setup()
     import atexit
     import signal as _signal
     atexit.register(_shutdown)
