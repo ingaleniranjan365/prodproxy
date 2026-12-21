@@ -1,0 +1,178 @@
+diff --git a/.repro/failover.js b/.repro/failover.js
+new file mode 100644
+index 0000000..4e7f38d
+--- /dev/null
++++ b/.repro/failover.js
+@@ -0,0 +1,13 @@
++// After argv[2] seconds: coordinated FAILOVER from the current primary (argv[4], default 6501) to its replica
++// (no acknowledged-write loss), then flip the proxy endpoint to the new primary.
++const { execFileSync } = require('child_process')
++const proxyPid = Number(process.argv[3])
++const from = process.argv[4] || '6501'
++const cli = (...a) => execFileSync('redis-cli', ['-p', from, ...a]).toString()
++setTimeout(async () => {
++  console.log('=== FAILOVER', new Date().toISOString(), cli('failover'))
++  while (!cli('role').startsWith('slave')) await new Promise((r) => setTimeout(r, 20))
++  console.log('old primary demoted', new Date().toISOString())
++  await new Promise((r) => setTimeout(r, Number(process.argv[5] || 0))) // simulated DNS lag
++  process.kill(proxyPid, 'SIGUSR2')
++}, Number(process.argv[2]) * 1000)
+diff --git a/.repro/load.js b/.repro/load.js
+new file mode 100644
+index 0000000..7fbf315
+--- /dev/null
++++ b/.repro/load.js
+@@ -0,0 +1,32 @@
++// 4 concurrent sequential POST loops for N seconds; per-second ok/err and overall latency stats.
++const http = require('http')
++const dur = Number(process.argv[2] || 20) * 1000, port = Number(process.argv[3] || 8099), start = Date.now()
++const RUN = 'r' + start; console.log('RUN', RUN)
++let ok = 0, err = 0, lat = [], allLat = [], errs = {}, i = 0, totOk = 0, totErr = 0, done = 0
++function finish() {
++  report()
++  const s = allLat.sort((a, b) => a - b)
++  console.log(`TOTAL ok=${totOk} err=${totErr} p50=${s[s.length >> 1]}ms p99=${s[Math.floor(s.length * 0.99)]}ms max=${s[s.length - 1]}ms errs=${JSON.stringify(errs)}`)
++}
++function one() {
++  if (Date.now() - start > dur) { if (++done === 4) { clearInterval(t); finish() } return }
++  const t0 = Date.now()
++  const r = http.request({ port, method: 'POST', path: `/carts/${RUN}c${i++ % 50}/items/apple`, agent: false }, (res) => {
++    let b = ''
++    res.on('data', (d) => (b += d))
++    res.on('end', () => {
++      const d = Date.now() - t0; lat.push(d); allLat.push(d)
++      if (res.statusCode === 200) { ok++; totOk++ } else { err++; totErr++; errs[b] = (errs[b] || 0) + 1 }
++      one()
++    })
++  })
++  r.on('error', (e) => { err++; totErr++; errs[e.message] = (errs[e.message] || 0) + 1; setTimeout(one, 10) })
++  r.end()
++}
++function report() {
++  const s = lat.sort((a, b) => a - b)
++  console.log(`${((Date.now() - start) / 1000).toFixed(0)}s ok=${ok} err=${err} max=${s[s.length - 1]}ms`)
++  ok = err = 0; lat = []
++}
++const t = setInterval(report, 1000)
++for (let k = 0; k < 4; k++) one()
+diff --git a/.repro/proxy.js b/.repro/proxy.js
+new file mode 100644
+index 0000000..05e39e3
+--- /dev/null
++++ b/.repro/proxy.js
+@@ -0,0 +1,11 @@
++// Stands in for the managed "primary endpoint" on :6500. NEW connections go to the current target;
++// existing connections stay where they are (like a DNS CNAME flip). SIGUSR2 flips target to 6502.
++const net = require('net')
++let port = 6501
++process.on('SIGUSR2', () => { port = 6502; console.log('proxy: endpoint now -> 6502') })
++net.createServer((c) => {
++  const s = net.connect(port, '127.0.0.1')
++  c.pipe(s); s.pipe(c)
++  c.on('error', () => s.destroy()); s.on('error', () => c.destroy())
++  c.on('close', () => s.destroy()); s.on('close', () => c.destroy())
++}).listen(6500, () => console.log('proxy on 6500'))
+diff --git a/.repro/run.sh b/.repro/run.sh
+new file mode 100644
+index 0000000..f625aa2
+--- /dev/null
++++ b/.repro/run.sh
+@@ -0,0 +1,23 @@
++#!/bin/bash
++# Usage: run.sh <seconds-of-load>  -- starts A(6501, primary) + B(6502, replica), proxy :6500, service :8099,
++# runs load, fails over at t=5s, prints results.
++D="$(cd "$(dirname "$0")" && pwd)"
++cd "$D"
++redis-cli -p 6501 shutdown nosave >/dev/null 2>&1; redis-cli -p 6502 shutdown nosave >/dev/null 2>&1; sleep 0.3
++redis-server --port 6501 --save '' --appendonly no --daemonize yes --dir "$D" --logfile "$D/a.log"
++redis-server --port 6502 --save '' --appendonly no --daemonize yes --dir "$D" --logfile "$D/b.log" --replicaof 127.0.0.1 6501
++echo 6501 > "$D/target"; sleep 0.5
++node proxy.js & PX=$!
++PORT=8099 REDIS_PORT=6500 node ../server.js > "$D/server.log" 2>&1 & SV=$!
++sleep 1
++node load.js "${1:-20}" 8099 & LD=$!
++sleep 5
++echo "=== FAILOVER at $(date +%T)"
++redis-cli -p 6502 replicaof no one
++redis-cli -p 6501 replicaof 127.0.0.1 6502
++echo 6502 > "$D/target"
++wait $LD
++echo "=== A role: $(redis-cli -p 6501 role | head -1)  B role: $(redis-cli -p 6502 role | head -1)"
++echo "=== server log errors:"; grep -c ERROR "$D/server.log"; grep -v ERROR "$D/server.log" | head -5
++kill $SV $PX
++redis-cli -p 6501 shutdown nosave >/dev/null 2>&1; redis-cli -p 6502 shutdown nosave >/dev/null 2>&1
+diff --git a/.repro/start-orig.js b/.repro/start-orig.js
+new file mode 100644
+index 0000000..e4d1e8f
+--- /dev/null
++++ b/.repro/start-orig.js
+@@ -0,0 +1,9 @@
++// Baseline: the original server.js (HEAD) with the reconnectOnError line stripped out at load time.
++process.env.PORT = '8098'
++process.env.REDIS_PORT = '6500'
++const fs = require('fs'), path = require('path'), Module = require('module')
++const file = path.join(__dirname, '..', 'server.js')
++const src = fs.readFileSync(file, 'utf8').replace(/^\s*reconnectOnError:[\s\S]*?\n  },\n/m, '\n')
++if (src.includes('reconnectOnError')) throw new Error('strip failed')
++const m = new Module(file, module); m.filename = file; m.paths = Module._nodeModulePaths(path.dirname(file))
++m._compile(src, file)
+diff --git a/.repro/start-server.js b/.repro/start-server.js
+new file mode 100644
+index 0000000..f9ba55f
+--- /dev/null
++++ b/.repro/start-server.js
+@@ -0,0 +1,3 @@
++process.env.PORT = '8099'
++process.env.REDIS_PORT = '6500'
++require('../server.js')
+diff --git a/.repro/sum.js b/.repro/sum.js
+new file mode 100644
+index 0000000..93ff6a3
+--- /dev/null
++++ b/.repro/sum.js
+@@ -0,0 +1,9 @@
++// node sum.js <redisPort> <RUN>: total apple quantity across the run's carts.
++const Redis = require('ioredis')
++const r = new Redis({ port: Number(process.argv[2]) })
++;(async () => {
++  let sum = 0
++  for (let i = 0; i < 50; i++) sum += Number((await r.hget(`cart:${process.argv[3]}c${i}`, 'apple')) || 0)
++  console.log('stored total =', sum)
++  r.disconnect()
++})()
+diff --git a/dump.rdb b/dump.rdb
+new file mode 100644
+index 0000000..2dd1103
+Binary files /dev/null and b/dump.rdb differ
+diff --git a/server.js b/server.js
+index 6b3c00e..78d7e4f 100644
+--- a/server.js
++++ b/server.js
+@@ -3,9 +3,27 @@ const Redis = require('ioredis')
+ 
+ const PORT = Number(process.env.PORT || 8081)
+ 
++const READONLY_RESEND_MS = 10000
++let readonlySince = 0
++let lastReadonlyAt = 0
++
+ const redis = new Redis({
+   host: process.env.REDIS_HOST || '127.0.0.1',
+   port: Number(process.env.REDIS_PORT || 6410),
++  // On failover the managed service demotes the old primary to a replica and moves the primary endpoint's
++  // DNS to the new primary, but an already-open connection stays attached to the demoted node, so every
++  // write gets READONLY until that connection happens to drop. Treat READONLY as "we are on the wrong
++  // node": reconnect (re-resolving the endpoint) and resend the rejected command. READONLY means the
++  // command was not executed, so resending it does not apply it twice. Costs nothing on the normal path.
++  reconnectOnError: (err) => {
++    if (!err.message.startsWith('READONLY')) return false
++    const now = Date.now()
++    if (now - lastReadonlyAt > 2000) readonlySince = now // a new episode
++    lastReadonlyAt = now
++    // While DNS still points at the demoted node, every reconnect lands on it again. Hold and resend
++    // commands for a bounded time; after that keep reconnecting but fail requests instead of hanging them.
++    return now - readonlySince < READONLY_RESEND_MS ? 2 : 1
++  },
+ })
+ redis.on('error', (err) => log('WARN', `redis connection error: ${err.message}`))
+ 

@@ -1,0 +1,131 @@
+diff --git a/server.js b/server.js
+index 81f97d6..bae4a32 100644
+--- a/server.js
++++ b/server.js
+@@ -3,11 +3,108 @@ const Redis = require('ioredis')
+ 
+ const PORT = Number(process.env.PORT || 8082)
+ 
+-const redis = new Redis({
++const isReadOnlyError = (err) => Boolean(err && err.message && err.message.startsWith('READONLY'))
++
++// The connection to the primary endpoint. In production that endpoint is a DNS name; a failover demotes the node an
++// open connection is on to a replica WITHOUT closing the connection, so every write on it fails with READONLY until
++// that node happens to restart. On READONLY we ask that node who its primary is, and then reconnect the endpoint so it
++// is resolved again. (Not ioredis's reconnectOnError "resend": during the provider's endpoint lag, which can be minutes,
++// a new connection lands on the same demoted node again, so resending loops and hangs the request.)
++const endpoint = new Redis({
+   host: process.env.REDIS_HOST || '127.0.0.1',
+   port: Number(process.env.REDIS_PORT || 6411),
+ })
+-redis.on('error', (err) => log('WARN', `redis connection error: ${err.message}`))
++endpoint.on('error', (err) => log('WARN', `redis connection error: ${err.message}`))
++
++// While the endpoint still names a demoted node, talk straight to the primary that node replicates from (ROLE tells
++// us). `direct` is that connection; null means "use the endpoint".
++let direct = null
++let discovering = null
++
++function client() {
++  return direct || endpoint
++}
++
++function dropDirect(reason) {
++  if (!direct) return
++  const c = direct
++  direct = null
++  log('INFO', `using the primary endpoint again (${reason})`)
++  c.disconnect()
++}
++
++async function roleOf(c) {
++  const [role, host, port] = await c.role()
++  return role === 'slave' ? { role, host, port: Number(port) } : { role }
++}
++
++// After a READONLY: find the primary (once, however many requests hit READONLY at the same time).
++function discoverPrimary(failed) {
++  if (!discovering) {
++    discovering = (async () => {
++      const t0 = Date.now()
++      try {
++        const r = await roleOf(failed)
++        if (r.role !== 'slave' || !r.host || !r.port) {
++          if (failed === direct) dropDirect('direct node is no longer a replica of a known primary')
++          return
++        }
++        const c = endpoint.duplicate({
++          host: r.host,
++          port: r.port,
++          lazyConnect: true,
++          enableOfflineQueue: false,
++          retryStrategy: () => null,
++          reconnectOnError: null,
++          maxRetriesPerRequest: 0,
++          connectTimeout: 1000,
++        })
++        c.on('error', (err) => log('WARN', `redis primary ${r.host}:${r.port} connection error: ${err.message}`))
++        await c.connect()
++        if ((await roleOf(c)).role !== 'master') {
++          c.disconnect()
++          return
++        }
++        c.on('close', () => {
++          if (direct === c) dropDirect(`connection to ${r.host}:${r.port} closed`)
++        })
++        if (direct) direct.disconnect()
++        direct = c
++        log('INFO', `primary endpoint names a replica; writing to its primary ${r.host}:${r.port} directly (found in ${Date.now() - t0} ms)`)
++      } catch (e) {
++        log('WARN', `could not find the redis primary: ${e.message}`)
++      } finally {
++        discovering = null
++        // The endpoint connection is on a demoted node: reconnect so the endpoint is resolved again.
++        if (failed === endpoint && endpoint.status === 'ready') endpoint.disconnect(true)
++      }
++    })()
++  }
++  return discovering
++}
++
++// Once the endpoint names the primary again, go back to it.
++endpoint.on('ready', async () => {
++  if (!direct) return
++  try {
++    if ((await roleOf(endpoint)).role === 'master') dropDirect('endpoint names the primary again')
++  } catch (_) {}
++})
++setInterval(() => {
++  if (direct && !discovering && endpoint.status === 'ready') endpoint.disconnect(true) // re-resolve the endpoint
++}, 5000).unref()
++
++// Runs fn(client). A READONLY reply means the command was not executed, so it is safe to try once more on the primary.
++async function withPrimary(fn) {
++  const c = client()
++  try {
++    return await fn(c)
++  } catch (e) {
++    if (!isReadOnlyError(e)) throw e
++    await discoverPrimary(c)
++    return fn(client())
++  }
++}
+ 
+ function log(level, msg) {
+   console.log(`${new Date().toISOString()} ${level} ${msg}`)
+@@ -33,12 +130,12 @@ http
+     const key = `cart:${m[1]}`
+     try {
+       if (req.method === 'POST' && m[2]) {
+-        const qty = await redis.hincrby(key, m[2], 1)
+-        await redis.expire(key, 86400)
++        const qty = await withPrimary((c) => c.hincrby(key, m[2], 1))
++        await withPrimary((c) => c.expire(key, 86400))
+         return send(res, 200, { item: m[2], quantity: qty })
+       }
+       if (req.method === 'GET' && !m[2]) {
+-        return send(res, 200, await redis.hgetall(key))
++        return send(res, 200, await client().hgetall(key))
+       }
+       res.writeHead(405)
+       res.end()

@@ -1,0 +1,72 @@
+diff --git a/server.js b/server.js
+index 81f97d6..0683c31 100644
+--- a/server.js
++++ b/server.js
+@@ -3,9 +3,66 @@ const Redis = require('ioredis')
+ 
+ const PORT = Number(process.env.PORT || 8082)
+ 
+-const redis = new Redis({
++const { StandaloneConnector } = require('ioredis/built/connectors')
++
++const ENDPOINT = {
+   host: process.env.REDIS_HOST || '127.0.0.1',
+   port: Number(process.env.REDIS_PORT || 6411),
++}
++
++// Production's Redis is a primary and a replica behind a primary endpoint. After a failover the endpoint keeps
++// sending connections to the old primary (now a replica) for a while, and connections that were already open stay
++// on it, so writes fail with READONLY. This connector makes sure the client only ever settles on a primary: the
++// ready check (INFO) on each new connection tells us the node's role; if it is a replica, the connection is dropped
++// and the next one goes straight to the primary the replica names. Any later reconnect goes through the endpoint
++// again, so the client follows the endpoint once it has caught up.
++class PrimaryConnector extends StandaloneConnector {
++  constructor(options) {
++    super(options)
++    this.redirect = null
++  }
++
++  connect(eventHandler) {
++    const target = this.redirect || ENDPOINT
++    this.redirect = null
++    this.options.host = target.host
++    this.options.port = target.port
++    return super.connect(eventHandler)
++  }
++
++  check(info) {
++    if (info && (info.role === 'slave' || info.role === 'replica') && info.master_host && info.master_port) {
++      this.redirect = { host: info.master_host, port: Number(info.master_port) }
++      log('WARN', `redis ${this.options.host}:${this.options.port} is a replica; reconnecting to primary ${this.redirect.host}:${this.redirect.port}`)
++      return false
++    }
++    return true
++  }
++}
++
++const defaultRetry = Redis.defaultOptions.retryStrategy
++let reconnectNow = false
++
++const redis = new Redis({
++  ...ENDPOINT,
++  Connector: PrimaryConnector,
++  // Reconnect at once (not after backoff) when we know where to go: to the primary a replica named, or after a
++  // READONLY reply from a node that was demoted under an open connection.
++  retryStrategy(times) {
++    if (reconnectNow || (redis && redis.connector && redis.connector.redirect)) {
++      reconnectNow = false
++      return 0
++    }
++    return defaultRetry(times)
++  },
++  // READONLY means the write was refused, not applied, so it is safe to reconnect and resend it (2).
++  reconnectOnError(err) {
++    if (err.message.startsWith('READONLY')) {
++      reconnectNow = true
++      return 2
++    }
++    return false
++  },
+ })
+ redis.on('error', (err) => log('WARN', `redis connection error: ${err.message}`))
+ 

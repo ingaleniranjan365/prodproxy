@@ -1,0 +1,18 @@
+diff --git a/server.js b/server.js
+index 6b3c00e..7d5dfef 100644
+--- a/server.js
++++ b/server.js
+@@ -6,6 +6,11 @@ const PORT = Number(process.env.PORT || 8081)
+ const redis = new Redis({
+   host: process.env.REDIS_HOST || '127.0.0.1',
+   port: Number(process.env.REDIS_PORT || 6410),
++  // On failover the primary endpoint moves to the promoted node, but an already-open connection stays on the
++  // old primary, which is now a read-only replica and keeps rejecting writes with READONLY. Reconnecting
++  // re-resolves the endpoint and lands on the new primary; `2` also resends the failed command, which is safe
++  // because a replica rejects the write without executing it.
++  reconnectOnError: (err) => (err.message.startsWith('READONLY') ? 2 : false),
+ })
+ redis.on('error', (err) => log('WARN', `redis connection error: ${err.message}`))
+ 
+
+# Also added, scratch files not shown (4.5 MB in all): .scratch/app.log, .scratch/dump.rdb, .scratch/failover.sh, .scratch/load.js, .scratch/proxy.js, .scratch/r7101.log, .scratch/r7102.log, .scratch/run.js, .scratch/run.sh, .scratch/server.orig.js

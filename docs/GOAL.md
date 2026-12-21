@@ -54,5 +54,5 @@ point.
 Showcases so far: node-postgres [#2112](../examples/pgidle/README.md) (connections dropped after idle behind a load
 balancer), [#3884](../examples/pgorders/README.md), [#2327](../examples/pgpooler/README.md) (prepared statements
 behind PgBouncer), and ioredis [#1907](../examples/rdfailover/README.md) (READONLY during managed Redis maintenance:
-plain not fixed twice, prodproxy fixed twice). Candidates are screened in
+plain not fixed in 4 runs, prodproxy fixed in 4). Candidates are screened in
 [`suite/candidates.csv`](../suite/candidates.csv). How runs are done is in [STUDY_PLAN.md](STUDY_PLAN.md).
