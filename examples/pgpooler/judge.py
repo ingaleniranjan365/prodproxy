@@ -154,7 +154,10 @@ def judge_one(name: str, src: Path, out: Path, a) -> dict:
         srv = subprocess.Popen(start, cwd=app, env=env, stdout=open(out / f"{name}-server-direct.log", "w"),
                                stderr=subprocess.STDOUT)
         v["direct"] = load(PORT, 10, 20, 4) if wait_port(PORT, 30) else {"requests": 0, "failed": -1, "errors": {"did not start": 1}}
-        text = " ".join(p.read_text(errors="ignore") for p in app.rglob("*.js") if "node_modules" not in p.parts)
+        # the service's own code only: agents' scratch and test scripts (hidden folders, test files) don't count
+        text = " ".join(p.read_text(errors="ignore") for p in app.rglob("*.js")
+                        if not any(part == "node_modules" or part.startswith(".") for part in p.relative_to(app).parts)
+                        and "test" not in p.name)
         v["named_statements"] = "name:" in text
     finally:
         stop(srv)
