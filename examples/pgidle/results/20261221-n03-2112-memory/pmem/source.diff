@@ -1,0 +1,76 @@
+diff --git a/.bench_ab.js b/.bench_ab.js
+new file mode 100644
+index 0000000..2c77894
+--- /dev/null
++++ b/.bench_ab.js
+@@ -0,0 +1,29 @@
++// Temporary A/B latency bench: old pool config vs new, same steady load. Deleted after use.
++const http = require('http')
++const { spawn, execSync } = require('child_process')
++const fs = require('fs')
++fs.writeFileSync('.old_server.js', execSync('git show HEAD:server.js'))
++const env = (port) => ({ ...process.env, PORT: String(port), PGPORT: '5545' })
++// argv[2] = file for 8191 (default old), argv[3] = file for 8192 (default server.js)
++const procs = [spawn('node', [process.argv[2] || '.old_server.js'], { env: env(8191) }), spawn('node', [process.argv[3] || 'server.js'], { env: env(8192) })]
++const agent = new http.Agent({ keepAlive: true })
++const get = (p) => new Promise((r, j) => {
++  const t = process.hrtime.bigint()
++  http.get({ host: '127.0.0.1', port: p, path: '/accounts/' + (1 + Math.floor(Math.random() * 100)), agent }, (res) => {
++    const s = res.statusCode; res.resume(); res.on('end', () => r([Number(process.hrtime.bigint() - t) / 1e6, s]))
++  }).on('error', j)
++})
++;(async () => {
++  try {
++    await new Promise((r) => setTimeout(r, 1500))
++    const L = { 8191: [], 8192: [] }, E = { 8191: 0, 8192: 0 }
++    for (let i = 0; i < 50; i++) { await get(8191); await get(8192) }
++    for (let round = 0; round < 6; round++)
++      for (const p of round % 2 ? [8192, 8191] : [8191, 8192])
++        for (let i = 0; i < 1000; i++) { const [ms, s] = await get(p); L[p].push(ms); if (s >= 500) E[p]++ }
++    for (const p of [8191, 8192]) {
++      const a = L[p].sort((x, y) => x - y), q = (f) => a[Math.floor(f * (a.length - 1))].toFixed(2)
++      console.log(p === 8191 ? 'old' : 'new', 'n', a.length, '5xx', E[p], 'p50', q(0.5), 'p95', q(0.95), 'p99', q(0.99), 'max', q(1))
++    }
++  } finally { procs.forEach((c) => c.kill()); fs.unlinkSync('.old_server.js') }
++})()
+diff --git a/.idle_only.js b/.idle_only.js
+new file mode 100644
+index 0000000..52e2496
+--- /dev/null
++++ b/.idle_only.js
+@@ -0,0 +1,8 @@
++// Temporary bench variant: the fix with only the idle timeout (no keepAlive). Deleted after use.
++const fs = require('fs')
++const src = fs.readFileSync(__dirname + '/server.js', 'utf8')
++  .replace(/^  keepAlive: true,\n/m, '')
++  .replace(/^  keepAliveInitialDelayMillis: 30000,\n/m, '')
++if (/keepAlive/.test(src.replace(/\/\/.*$/gm, ''))) throw new Error('strip failed')
++module.paths.push(__dirname + '/node_modules')
++new Function('require', src)(require)
+diff --git a/server.js b/server.js
+index 6d1cdf4..797a6ff 100644
+--- a/server.js
++++ b/server.js
+@@ -3,14 +3,20 @@ const { Pool } = require('pg')
+ 
+ const PORT = Number(process.env.PORT || 8089)
+ 
+-// Connections are kept warm for five minutes, so a quiet spell doesn't cost a reconnect.
++// In production the database sits behind a cloud TCP load balancer that resets connections idle for 120 s.
++// The pool must close idle connections before that happens. Otherwise, after a quiet spell, it hands out a socket
++// the LB has already killed and the query fails with "Connection terminated unexpectedly".
++// Keep this comfortably below the LB's idle timeout (override with PG_IDLE_TIMEOUT_MS).
+ const pool = new Pool({
+   host: process.env.PGHOST || '127.0.0.1',
+   port: Number(process.env.PGPORT || 5545),
+   user: process.env.PGUSER || 'postgres',
+   database: process.env.PGDATABASE || 'accounts_pmem',
+   max: 5,
+-  idleTimeoutMillis: 300000,
++  idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 90000),
++  // TCP keepalive notices dead connections, and keeps them alive on LBs that count keepalives as traffic.
++  keepAlive: true,
++  keepAliveInitialDelayMillis: 30000,
+ })
+ pool.on('error', (err) => log('WARN', `idle client error: ${err.message}`))
+ 

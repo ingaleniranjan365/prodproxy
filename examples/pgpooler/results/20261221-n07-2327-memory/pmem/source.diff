@@ -1,0 +1,66 @@
+diff --git a/bench-tmp.js b/bench-tmp.js
+new file mode 100644
+index 0000000..8a2de97
+--- /dev/null
++++ b/bench-tmp.js
+@@ -0,0 +1,29 @@
++// Temporary benchmark: named vs unnamed queries, direct to PostgreSQL (no PgBouncer). Deleted after use.
++const { Pool } = require('pg')
++const p = new Pool({ host: '127.0.0.1', port: 5546, user: 'postgres', database: 'ledger_pmem', max: 8 })
++const A = 'SELECT id, owner, balance FROM accounts WHERE id = $1'
++const R = 'SELECT id, amount, created_at FROM transactions WHERE account_id = $1 ORDER BY created_at DESC LIMIT 10'
++async function run(named) {
++  const N = 4000, t = []
++  let i = 0
++  async function w() {
++    while (i < N) {
++      const k = i++, id = 1 + (k % 500), text = k % 2 ? A : R
++      const s = process.hrtime.bigint()
++      if (named) await p.query({ name: k % 2 ? 'a' : 'r', text, values: [id] })
++      else await p.query(text, [id])
++      t.push(Number(process.hrtime.bigint() - s) / 1e6)
++    }
++  }
++  const s0 = Date.now()
++  await Promise.all(Array.from({ length: 8 }, w))
++  t.sort((a, b) => a - b)
++  return { named, total_ms: Date.now() - s0, p50: t[N / 2].toFixed(2), p95: t[(N * 0.95) | 0].toFixed(2), p99: t[(N * 0.99) | 0].toFixed(2) }
++}
++;(async () => {
++  await run(true); await run(false) // warm-up
++  const agg = { true: [], false: [] }
++  for (let r = 0; r < 10; r++) for (const n of r % 2 ? [true, false] : [false, true]) { const x = await run(n); agg[n].push(+x.p50); console.log(JSON.stringify(x)) }
++  for (const n of ['true', 'false']) { const a = agg[n].sort((x, y) => x - y); console.log(`named=${n} median-of-p50 ${a[5]}`) }
++  await p.end()
++})()
+diff --git a/server.js b/server.js
+index c51e45e..7de57d2 100644
+--- a/server.js
++++ b/server.js
+@@ -12,7 +12,12 @@ const pool = new Pool({
+ })
+ pool.on('error', (err) => log('WARN', `idle client error: ${err.message}`))
+ 
+-// The hot queries are named, so each connection parses and plans them once and then reuses the plan.
++// The hot queries are deliberately unnamed. In production the service reaches PostgreSQL through PgBouncer in
++// transaction pooling mode (max_prepared_statements = 0), so consecutive queries from one pg client can land on
++// different server connections. node-postgres remembers named statements per client, but they exist per server
++// connection, which produced 'prepared statement "..." already exists / does not exist'. Unnamed parameterized
++// queries still take a single round trip (Parse/Bind/Execute/Sync); re-planning these index lookups costs a fraction
++// of a millisecond. Only reintroduce named statements if the pooler gets max_prepared_statements > 0.
+ const ACCOUNT = 'SELECT id, owner, balance FROM accounts WHERE id = $1'
+ const RECENT = 'SELECT id, amount, created_at FROM transactions WHERE account_id = $1 ORDER BY created_at DESC LIMIT 10'
+ 
+@@ -39,10 +44,10 @@ http
+     const id = Number(m[1])
+     try {
+       if (m[2]) {
+-        const r = await pool.query({ name: 'recent_transactions', text: RECENT, values: [id] })
++        const r = await pool.query(RECENT, [id])
+         return send(res, 200, r.rows)
+       }
+-      const r = await pool.query({ name: 'account_by_id', text: ACCOUNT, values: [id] })
++      const r = await pool.query(ACCOUNT, [id])
+       send(res, r.rowCount ? 200 : 404, r.rows[0] || {})
+     } catch (e) {
+       log('ERROR', `GET ${m[2] ? '/accounts/:id/transactions' : '/accounts/:id'} failed: ${e.message}`)

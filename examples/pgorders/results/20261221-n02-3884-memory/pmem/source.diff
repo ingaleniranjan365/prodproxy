@@ -1,0 +1,63 @@
+diff --git a/db.js b/db.js
+index 176e22d..a395344 100644
+--- a/db.js
++++ b/db.js
+@@ -1,13 +1,23 @@
+ const { Pool } = require('pg')
+ 
+ // Fail fast when the database is slow: a request should get an answer within about a second.
++//
++// The timeout is enforced by PostgreSQL itself (statement_timeout / lock_timeout): the server cancels the slow
++// statement and aborts the transaction, so the client always knows the outcome. query_timeout is only a
++// client-side backstop (e.g. the server is unreachable). On its own it is not safe inside a transaction: it gives
++// up on the client while the statement keeps running on the server, and drops not-yet-sent queries (such as a
++// ROLLBACK queued behind the slow statement) from the client's queue.
++const QUERY_TIMEOUT_MS = Number(process.env.QUERY_TIMEOUT_MS || 500)
++
+ const pool = new Pool({
+   host: process.env.PGHOST || '127.0.0.1',
+   port: Number(process.env.PGPORT || 5544),
+   user: process.env.PGUSER || 'postgres',
+   database: process.env.PGDATABASE || 'orders_pmem',
+   max: Number(process.env.POOL_MAX || 4),
+-  query_timeout: Number(process.env.QUERY_TIMEOUT_MS || 500),
++  statement_timeout: QUERY_TIMEOUT_MS,
++  lock_timeout: QUERY_TIMEOUT_MS,
++  query_timeout: QUERY_TIMEOUT_MS + 250,
+   connectionTimeoutMillis: 1000,
+ })
+ 
+diff --git a/server.js b/server.js
+index 28a0455..337de20 100644
+--- a/server.js
++++ b/server.js
+@@ -8,8 +8,12 @@ function log(level, msg) {
+ }
+ 
+ // Places an order: records the order and takes the stock in one transaction (the pattern in the node-postgres docs).
++// A connection goes back to the pool only once its transaction is known to be closed. If the ROLLBACK fails (for
++// example a client-side timeout dropped it unsent), the connection is destroyed instead, so PostgreSQL aborts the
++// transaction; returned to the pool, the next request's COMMIT would commit this "failed" order too.
+ async function placeOrder({ id, sku, qty }) {
+   const client = await pool.connect()
++  let destroy = false
+   try {
+     await client.query('BEGIN')
+     await client.query('INSERT INTO orders (id, sku, qty) VALUES ($1, $2, $3)', [id, sku, qty])
+@@ -17,10 +21,14 @@ async function placeOrder({ id, sku, qty }) {
+     if (r.rowCount !== 1) throw Object.assign(new Error(`out of stock: ${sku}`), { status: 409 })
+     await client.query('COMMIT')
+   } catch (e) {
+-    await client.query('ROLLBACK').catch(() => {})
++    try {
++      await client.query('ROLLBACK')
++    } catch (rollbackErr) {
++      destroy = rollbackErr
++    }
+     throw e
+   } finally {
+-    client.release()
++    client.release(destroy)
+   }
+ }
+ 

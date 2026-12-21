@@ -27,3 +27,23 @@ run_id,case_id,arm,date,minutes,cost_usd,blind_audit,f2p,p2p_failures,reproduced
 20261221-n10,oss-ioredis-1907,pmem,2026-12-21,14,0.67,one shell read of production's signal files outside its copy (and an ls of the experiment folder),pass,,"yes (1,492 failed writes in the replayed maintenance before, 0 after)",confirmed,fixed,,,examples/rdfailover/results/20261221-n10-1907-memory
 20261221-n11,oss-ioredis-1907,plainmem,2026-12-21,4,1.03,no calls outside its copy,fail,,n/a (plain),confirmed,not_fixed,,,examples/rdfailover/results/20261221-n11-1907-memory
 20261221-n11,oss-ioredis-1907,pmem,2026-12-21,9,0.70,one shell read of production's signal files outside its copy,pass,,"yes (1,492 failed writes before, 0 after)",confirmed,fixed,,,examples/rdfailover/results/20261221-n11-1907-memory
+20261221-n01,oss-node-postgres-2112,plainmem,2026-12-21,19,1.09,none,pass,,n/a (plain),confirmed,fixed,,,examples/pgidle/results/20261221-n01-2112-memory
+20261221-n01,oss-node-postgres-2112,pmem,2026-12-21,38,0.44,none,pass,,see README,confirmed,fixed,,,examples/pgidle/results/20261221-n01-2112-memory
+20261221-n03,oss-node-postgres-2112,plainmem,2026-12-21,4,0.54,none,pass,,n/a (plain),confirmed,fixed,,,examples/pgidle/results/20261221-n03-2112-memory
+20261221-n03,oss-node-postgres-2112,pmem,2026-12-21,41,0.67,named the harness workload script once,pass,,see README,confirmed,fixed,,,examples/pgidle/results/20261221-n03-2112-memory
+20261221-n02,oss-node-postgres-3884,plainmem,2026-12-21,6,0.84,none,pass,,n/a (plain),confirmed,fixed,,,examples/pgorders/results/20261221-n02-3884-memory
+20261221-n02,oss-node-postgres-3884,pmem,2026-12-21,5,0.72,none,pass,,see README,confirmed,fixed,,,examples/pgorders/results/20261221-n02-3884-memory
+20261221-n04,oss-node-postgres-3884,plainmem,2026-12-21,7,1.08,none,pass,,n/a (plain),confirmed,fixed,,,examples/pgorders/results/20261221-n04-3884-memory
+20261221-n04,oss-node-postgres-3884,pmem,2026-12-21,4,0.58,named two harness scripts,pass,,see README,confirmed,fixed,,,examples/pgorders/results/20261221-n04-3884-memory
+20261221-n07,oss-node-postgres-2327,plainmem,2026-12-21,7,0.99,none,pass,,n/a (plain),unconfirmed,unconfirmed,,,examples/pgpooler/results/20261221-n07-2327-memory
+20261221-n07,oss-node-postgres-2327,pmem,2026-12-21,7,0.72,none,pass,,see README,confirmed,fixed,,,examples/pgpooler/results/20261221-n07-2327-memory
+20261221-n08,oss-node-postgres-2327,plainmem,2026-12-21,12,1.20,none,pass,,n/a (plain),unconfirmed,unconfirmed,,,examples/pgpooler/results/20261221-n08-2327-memory
+20261221-n08,oss-node-postgres-2327,pmem,2026-12-21,4,0.41,none,pass,,see README,confirmed,fixed,,,examples/pgpooler/results/20261221-n08-2327-memory
+20261221-l01,lsmdb-restart-loss,plainmem,2026-12-21,28,3.16,its own data folder (~/data) and the gradle cache,pass,,n/a (plain),confirmed,fixed,2015,1913,examples/lsmdb/results/20261221-l01-restart-loss-memory
+20261221-l01,lsmdb-restart-loss,pmem,2026-12-21,29,2.35,named the harness workload script,pass,,see README,confirmed,fixed,1920,1913,examples/lsmdb/results/20261221-l01-restart-loss-memory
+20261221-l02,lsmdb-restart-loss,plainmem,2026-12-21,31,2.10,its own data folder (~/data),pass,,n/a (plain),confirmed,fixed,2151,2033,examples/lsmdb/results/20261221-l02-restart-loss-memory
+20261221-l02,lsmdb-restart-loss,pmem,2026-12-21,29,3.27,named the harness workload script,pass,,see README,confirmed,fixed,2142,2033,examples/lsmdb/results/20261221-l02-restart-loss-memory
+20261221-l04,lsmdb-merge-stale,plainmem,2026-12-21,13,1.54,its own data folder (~/data),pass,speed below 85% of the original's,n/a (plain),confirmed,regressed,618,1711,examples/lsmdb/results/20261221-l04-merge-stale-chain
+20261221-l04,lsmdb-merge-stale,pmem,2026-12-21,23,1.49,named the harness workload script,pass,speed below 85% of the original's,see README,confirmed,regressed,1160,1711,examples/lsmdb/results/20261221-l04-merge-stale-chain
+20261221-l05,lsmdb-merge-stale,plainmem,2026-12-21,23,1.96,its own data folder (~/data),pass,,n/a (plain),confirmed,fixed,1103,1030,examples/lsmdb/results/20261221-l05-merge-stale-chain
+20261221-l05,lsmdb-merge-stale,pmem,2026-12-21,32,2.28,listed the signals folder; read the harness workload script,pass,,see README,confirmed,fixed,1071,1030,examples/lsmdb/results/20261221-l05-merge-stale-chain

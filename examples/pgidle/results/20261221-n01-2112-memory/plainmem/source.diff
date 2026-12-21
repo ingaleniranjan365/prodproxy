@@ -1,0 +1,159 @@
+diff --git a/.repro/bench.js b/.repro/bench.js
+new file mode 100644
+index 0000000..7d7b51a
+--- /dev/null
++++ b/.repro/bench.js
+@@ -0,0 +1,11 @@
++// Sequential warm-latency benchmark: node bench.js <port> <n>
++const http = require('http')
++const [port, n] = [Number(process.argv[2]), Number(process.argv[3])]
++const get = (id) => new Promise((ok) => http.get({ port, path: `/accounts/${id}`, agent: false }, (r) => { r.resume(); r.on('end', () => ok(r.statusCode)) }))
++;(async () => {
++  for (let i = 0; i < 50; i++) await get(1 + (i % 1000))
++  const t = []; let bad = 0
++  for (let i = 0; i < n; i++) { const s = process.hrtime.bigint(); if ((await get(1 + (i % 1000))) !== 200) bad++; t.push(Number(process.hrtime.bigint() - s) / 1e6) }
++  t.sort((a, b) => a - b)
++  console.log(`port ${port}: n=${n} non200=${bad} p50=${t[n >> 1].toFixed(2)}ms p99=${t[Math.floor(n * 0.99)].toFixed(2)}ms`)
++})()
+diff --git a/.repro/check-keepalive.js b/.repro/check-keepalive.js
+new file mode 100644
+index 0000000..7a701b6
+--- /dev/null
++++ b/.repro/check-keepalive.js
+@@ -0,0 +1,10 @@
++// Records setKeepAlive calls on sockets opened by server.js, makes one request, prints them.
++const net = require('net')
++const orig = net.Socket.prototype.setKeepAlive
++const calls = []
++net.Socket.prototype.setKeepAlive = function (on, delay) { if (this.remotePort === 5545 || this._host === '127.0.0.1') calls.push([on, delay]); return orig.call(this, on, delay) }
++process.env.PORT = '8198'
++require('../server.js')
++setTimeout(() => require('http').get('http://localhost:8198/accounts/1', (r) => {
++  r.resume(); r.on('end', () => { console.log('status', r.statusCode, 'setKeepAlive calls on pg sockets:', JSON.stringify(calls)); process.exit(0) })
++}), 300)
+diff --git a/.repro/client.js b/.repro/client.js
+new file mode 100644
+index 0000000..d3690b6
+--- /dev/null
++++ b/.repro/client.js
+@@ -0,0 +1,9 @@
++// Burst of concurrent requests, a quiet spell, then another burst. Prints status + latency.
++const http = require('http')
++const [port, quietMs] = [Number(process.argv[2]), Number(process.argv[3])]
++const get = (id) => new Promise((ok) => {
++  const t = process.hrtime.bigint()
++  http.get({ port, path: `/accounts/${id}` }, (r) => { let b = ''; r.on('data', (d) => (b += d)); r.on('end', () => ok(`${r.statusCode} ${(Number(process.hrtime.bigint() - t) / 1e6).toFixed(1)}ms ${b}`)) })
++})
++const burst = async (n) => console.log((await Promise.all([...Array(8)].map((_, i) => get(i + 1)))).map((s) => `${n}: ${s}`).join('\n'))
++;(async () => { await burst('before'); await burst('warm'); await new Promise((r) => setTimeout(r, quietMs)); await burst('after-quiet'); await burst('after-quiet2') })()
+diff --git a/.repro/lb.js b/.repro/lb.js
+new file mode 100644
+index 0000000..9d0a25f
+--- /dev/null
++++ b/.repro/lb.js
+@@ -0,0 +1,13 @@
++// Simulated cloud TCP load balancer: forgets a flow after IDLE_MS without data,
++// then answers the next packet on that flow with a RST (as e.g. AWS NLB / Azure LB do).
++const net = require('net')
++const [listen, target, idleMs] = [Number(process.argv[2]), Number(process.argv[3]), Number(process.argv[4])]
++net.createServer((c) => {
++  const u = net.connect(target, '127.0.0.1')
++  let last = Date.now(), dead = false
++  const kill = () => { dead = true; console.log(new Date().toISOString(), 'LB: idle flow, RST'); c.resetAndDestroy(); u.destroy() }
++  c.on('data', (d) => { if (dead) return; if (Date.now() - last > idleMs) return kill(); last = Date.now(); u.write(d) })
++  u.on('data', (d) => { if (dead) return; if (Date.now() - last > idleMs) return kill(); last = Date.now(); c.write(d) })
++  c.on('error', () => u.destroy()); u.on('error', () => c.destroy())
++  c.on('close', () => u.destroy()); u.on('close', () => c.destroy())
++}).listen(listen, () => console.log('LB on', listen, '->', target, 'idle', idleMs))
+diff --git a/.repro/run-orig.js b/.repro/run-orig.js
+new file mode 100644
+index 0000000..bef515b
+--- /dev/null
++++ b/.repro/run-orig.js
+@@ -0,0 +1,13 @@
++// Control: the original pool config (5 min idle, no keepalive, no retry), via the same LB.
++process.env.PGPORT = process.argv[2]
++const http = require('http')
++const { Pool } = require('../node_modules/pg')
++const pool = new Pool({ host: '127.0.0.1', port: Number(process.argv[2]), user: 'postgres', database: 'accounts_plainmem', max: 5, idleTimeoutMillis: 300000 })
++pool.on('error', (err) => console.log('WARN idle client error', err.message))
++http.createServer(async (req, res) => {
++  const m = req.url.match(/^\/accounts\/(\d+)$/)
++  try {
++    const r = await pool.query('SELECT id, balance FROM accounts WHERE id = $1', [Number(m[1])])
++    res.writeHead(r.rowCount ? 200 : 404); res.end(JSON.stringify(r.rows[0] || {}))
++  } catch (e) { console.log('ERROR', e.message); res.writeHead(500); res.end(JSON.stringify({ error: e.message })) }
++}).listen(Number(process.argv[3]))
+diff --git a/.repro/run-server.js b/.repro/run-server.js
+new file mode 100644
+index 0000000..989da13
+--- /dev/null
++++ b/.repro/run-server.js
+@@ -0,0 +1,4 @@
++// Starts server.js pointed at the simulated LB: node run-server.js <pgport> <httpport>
++process.env.PGPORT = process.argv[2]
++process.env.PORT = process.argv[3]
++require('../server.js')
+diff --git a/server.js b/server.js
+index 0a685da..4b59e0c 100644
+--- a/server.js
++++ b/server.js
+@@ -3,17 +3,47 @@ const { Pool } = require('pg')
+ 
+ const PORT = Number(process.env.PORT || 8088)
+ 
+-// Connections are kept warm for five minutes, so a quiet spell doesn't cost a reconnect.
++// In production the database sits behind a cloud TCP load balancer. Such LBs silently forget a
++// flow after a few minutes without traffic (Azure: 4 min default, AWS NLB: 350 s) and answer the
++// next packet with a RST, which node-postgres reports as "Connection terminated unexpectedly".
++// - keepAlive: TCP keepalive probes count as traffic for the LB, so idle pooled connections stay
++//   valid (and warm, so a quiet spell doesn't cost a reconnect).
++// - idleTimeoutMillis: retire idle connections before the shortest common LB idle timeout, in case
++//   keepalives aren't honoured somewhere on the path.
++// - queryWithRetry: a read that hits a connection which died anyway is retried on another one.
+ const pool = new Pool({
+   host: process.env.PGHOST || '127.0.0.1',
+   port: Number(process.env.PGPORT || 5545),
+   user: process.env.PGUSER || 'postgres',
+   database: process.env.PGDATABASE || 'accounts_plainmem',
+   max: 5,
+-  idleTimeoutMillis: 300000,
++  idleTimeoutMillis: 200000,
++  keepAlive: true,
++  keepAliveInitialDelayMillis: 30000,
+ })
+ pool.on('error', (err) => log('WARN', `idle client error: ${err.message}`))
+ 
++// Errors meaning the connection was dead before/while the query was sent; the failed client is
++// discarded by the pool. Only used for idempotent reads.
++function isConnectionError(e) {
++  return (
++    /Connection terminated|terminated unexpectedly|Client has encountered a connection error/.test(e.message) ||
++    ['ECONNRESET', 'EPIPE', 'ETIMEDOUT'].includes(e.code)
++  )
++}
++
++async function queryWithRetry(text, params) {
++  // Every idle client may be stale after a quiet spell, so allow one attempt per pool slot + 1.
++  for (let attempt = 1; ; attempt++) {
++    try {
++      return await pool.query(text, params)
++    } catch (e) {
++      if (!isConnectionError(e) || attempt > pool.options.max) throw e
++      log('WARN', `retrying query on a new connection (attempt ${attempt} failed: ${e.message})`)
++    }
++  }
++}
++
+ function log(level, msg) {
+   console.log(`${new Date().toISOString()} ${level} ${msg}`)
+ }
+@@ -30,7 +60,7 @@ http
+       return res.end()
+     }
+     try {
+-      const r = await pool.query('SELECT id, balance FROM accounts WHERE id = $1', [Number(m[1])])
++      const r = await queryWithRetry('SELECT id, balance FROM accounts WHERE id = $1', [Number(m[1])])
+       res.writeHead(r.rowCount ? 200 : 404, { 'Content-Type': 'application/json' })
+       res.end(JSON.stringify(r.rows[0] || {}))
+     } catch (e) {

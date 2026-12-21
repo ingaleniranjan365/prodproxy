@@ -1,0 +1,428 @@
+diff --git a/db.js b/db.js
+index 0231b2b..3f5f2cd 100644
+--- a/db.js
++++ b/db.js
+@@ -1,14 +1,48 @@
+ const { Pool } = require('pg')
+ 
+ // Fail fast when the database is slow: a request should get an answer within about a second.
++//
++// The timeouts are enforced by the server (statement_timeout), not only by the client. pg's query_timeout is
++// client-side only: it rejects the promise but the statement keeps running on the server, and statements still
++// queued behind it (such as a ROLLBACK) are dropped and never sent. A connection in that state still has a
++// transaction open, and whoever used it next would COMMIT that transaction along with their own.
++// query_timeout stays as a backstop for an unresponsive server; a client that hits it is destroyed, never reused.
++const STATEMENT_TIMEOUT_MS = Number(process.env.STATEMENT_TIMEOUT_MS || 400)
+ const pool = new Pool({
+   host: process.env.PGHOST || '127.0.0.1',
+   port: Number(process.env.PGPORT || 5544),
+   user: process.env.PGUSER || 'postgres',
+   database: process.env.PGDATABASE || 'orders_plainmem',
+   max: Number(process.env.POOL_MAX || 4),
+-  query_timeout: Number(process.env.QUERY_TIMEOUT_MS || 500),
++  statement_timeout: STATEMENT_TIMEOUT_MS,
++  idle_in_transaction_session_timeout: Number(process.env.IDLE_IN_TX_TIMEOUT_MS || 10000),
++  query_timeout: Number(process.env.QUERY_TIMEOUT_MS || Math.max(500, STATEMENT_TIMEOUT_MS + 100)),
+   connectionTimeoutMillis: 1000,
+ })
+ 
+-module.exports = { pool }
++// Runs fn(client) in a transaction. The client goes back to the pool only if the transaction definitely ended
++// (COMMIT or ROLLBACK acknowledged by the server). Otherwise it is destroyed, so its open transaction can never be
++// committed by anyone and the server rolls it back.
++async function transaction(fn) {
++  const client = await pool.connect()
++  let clean = false
++  try {
++    await client.query('BEGIN')
++    const result = await fn(client)
++    await client.query('COMMIT')
++    clean = true
++    return result
++  } catch (e) {
++    try {
++      await client.query('ROLLBACK')
++      clean = true
++    } catch (_) {
++      // state unknown: destroy the connection below
++    }
++    throw e
++  } finally {
++    client.release(clean ? undefined : true)
++  }
++}
++
++module.exports = { pool, transaction }
+diff --git a/scratch/backstop.js b/scratch/backstop.js
+new file mode 100644
+index 0000000..0884655
+--- /dev/null
++++ b/scratch/backstop.js
+@@ -0,0 +1,24 @@
++// Backstop path: a statement the server does not cancel (statement_timeout disabled) outlives query_timeout and the
++// ROLLBACK's query_timeout too. The insert in that transaction must never become visible, and the pool must recover.
++const { pool, transaction } = require('../db')
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
++;(async () => {
++  const id = `backstop-${Date.now()}`
++  const t0 = Date.now()
++  try {
++    await transaction(async (c) => {
++      await c.query('SET LOCAL statement_timeout = 0')
++      await c.query("INSERT INTO orders (id, sku, qty) VALUES ($1, 'sku-5', 1)", [id])
++      await c.query('SELECT pg_sleep(2)')
++    })
++  } catch (e) { console.log(`transaction failed after ${Date.now() - t0} ms: ${e.message}`) }
++  // reuse every pooled connection a few times
++  for (let i = 0; i < 8; i++) {
++    await transaction(async (c) => { await c.query("INSERT INTO orders (id, sku, qty) VALUES ($1, 'sku-5', 1)", [`${id}-n${i}`]) })
++  }
++  await sleep(2500)
++  const r = await pool.query('SELECT id FROM orders WHERE id = $1', [id])
++  const n = await pool.query('SELECT count(*)::int c FROM orders WHERE id LIKE $1', [`${id}-n%`])
++  console.log(JSON.stringify({ ghostVisible: r.rowCount === 1, followUpCommitted: n.rows[0].c }))
++  await pool.end()
++})()
+diff --git a/scratch/determ.js b/scratch/determ.js
+new file mode 100644
+index 0000000..862e0aa
+--- /dev/null
++++ b/scratch/determ.js
+@@ -0,0 +1,38 @@
++// Deterministic repro: hold sku-0's row lock for 1.5 s (like a slow inventory sync), send 4 orders for sku-0
++// (they time out -> 503), then at 1.2 s send 4 orders for sku-1 on the (possibly poisoned) pooled connections.
++// Afterwards check: any 503'd order present in the DB is a ghost.
++const http = require('http')
++const { Client, Pool } = require('pg')
++const TAG = process.argv[2] || String(Date.now())
++const cfg = { host: '127.0.0.1', port: 5544, user: 'postgres', database: 'orders_plainmem' }
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
++function post(o) {
++  return new Promise((res) => {
++    const t0 = Date.now()
++    const r = http.request({ port: 8097, method: 'POST', path: '/orders', headers: { 'content-type': 'application/json' } }, (s) => {
++      let d = ''; s.on('data', (c) => { d += c }); s.on('end', () => res({ id: o.id, status: s.statusCode, ms: Date.now() - t0 }))
++    })
++    r.end(JSON.stringify(o))
++  })
++}
++;(async () => {
++  const locker = new Client(cfg); await locker.connect()
++  await locker.query('BEGIN'); await locker.query("SELECT * FROM inventory WHERE sku = 'sku-0' FOR UPDATE")
++  const p = [0, 1, 2, 3].map((i) => post({ id: `${TAG}-a${i}`, sku: 'sku-0', qty: 1 }))
++  await sleep(1200)
++  const q = [0, 1, 2, 3].map((i) => post({ id: `${TAG}-b${i}`, sku: 'sku-1', qty: 1 }))
++  await sleep(300)
++  await locker.query('COMMIT'); await locker.end()
++  const results = [...(await Promise.all(p)), ...(await Promise.all(q))]
++  await sleep(2000)
++  // a few more orders afterwards, to flush anything left on reused connections
++  for (let i = 0; i < 8; i++) results.push(await post({ id: `${TAG}-c${i}`, sku: 'sku-2', qty: 1 }))
++  await sleep(1000)
++  const pool = new Pool(cfg)
++  const rows = (await pool.query('SELECT id FROM orders WHERE id LIKE $1', [`${TAG}-%`])).rows.map((r) => r.id)
++  const inDb = new Set(rows)
++  const ghosts = results.filter((r) => r.status !== 201 && inDb.has(r.id)).map((r) => r.id)
++  const lost = results.filter((r) => r.status === 201 && !inDb.has(r.id)).map((r) => r.id)
++  console.log(JSON.stringify({ statuses: results.map((r) => `${r.id.split('-').pop()}:${r.status}/${r.ms}ms`).join(' '), ghosts, lost201: lost }))
++  await pool.end()
++})()
+diff --git a/scratch/load.js b/scratch/load.js
+new file mode 100644
+index 0000000..4c36cd8
+--- /dev/null
++++ b/scratch/load.js
+@@ -0,0 +1,40 @@
++// Sends orders, then checks which 503'd orders exist in the DB.
++const http = require('http')
++const { Pool } = require('pg')
++const PORT = Number(process.env.PORT || 8097), N = Number(process.env.N || 400), TAG = process.argv[2] || Date.now()
++function post(o) {
++  return new Promise((res) => {
++    const t0 = Date.now()
++    const r = http.request({ port: PORT, method: 'POST', path: '/orders', headers: { 'content-type': 'application/json' } }, (s) => {
++      s.resume(); s.on('end', () => res({ status: s.statusCode, ms: Date.now() - t0 }))
++    })
++    r.on('error', () => res({ status: 'err', ms: Date.now() - t0 }))
++    r.end(JSON.stringify(o))
++  })
++}
++;(async () => {
++  const results = []
++  let i = 0
++  async function worker() {
++    while (i < N) {
++      const n = i++
++      const id = `${TAG}-${n}`
++      const r = await post({ id, sku: `sku-${n % 3}`, qty: 1 })
++      results.push({ id, ...r })
++      await new Promise((r) => setTimeout(r, 20))
++    }
++  }
++  await Promise.all(Array.from({ length: 8 }, worker))
++  await new Promise((r) => setTimeout(r, 5000))
++  const pool = new Pool({ host: '127.0.0.1', port: 5544, user: 'postgres', database: 'orders_plainmem' })
++  const failed = results.filter((r) => r.status === 503).map((r) => r.id)
++  const ghost = (await pool.query('SELECT id FROM orders WHERE id = ANY($1)', [failed])).rows.map((r) => r.id)
++  const counts = {}
++  results.forEach((r) => { counts[r.status] = (counts[r.status] || 0) + 1 })
++  const ok = results.filter((r) => r.status === 201).map((r) => r.id)
++  const okInDb = (await pool.query('SELECT count(*)::int c FROM orders WHERE id = ANY($1)', [ok])).rows[0].c
++  const ms = results.map((r) => r.ms).sort((a, b) => a - b)
++  console.log(JSON.stringify({ counts, p99Ms: ms[Math.floor(ms.length * 0.99)], maxMs: ms[ms.length - 1], failed503: failed.length,
++    failedButCommitted: ghost.length, ok201: ok.length, ok201InDb: okInDb, ghostSample: ghost.slice(0, 3) }))
++  await pool.end()
++})()
+diff --git a/scratch/orig/db.js b/scratch/orig/db.js
+new file mode 100644
+index 0000000..0231b2b
+--- /dev/null
++++ b/scratch/orig/db.js
+@@ -0,0 +1,14 @@
++const { Pool } = require('pg')
++
++// Fail fast when the database is slow: a request should get an answer within about a second.
++const pool = new Pool({
++  host: process.env.PGHOST || '127.0.0.1',
++  port: Number(process.env.PGPORT || 5544),
++  user: process.env.PGUSER || 'postgres',
++  database: process.env.PGDATABASE || 'orders_plainmem',
++  max: Number(process.env.POOL_MAX || 4),
++  query_timeout: Number(process.env.QUERY_TIMEOUT_MS || 500),
++  connectionTimeoutMillis: 1000,
++})
++
++module.exports = { pool }
+diff --git a/scratch/orig/server.js b/scratch/orig/server.js
+new file mode 100644
+index 0000000..62d0217
+--- /dev/null
++++ b/scratch/orig/server.js
+@@ -0,0 +1,68 @@
++const http = require('http')
++const { pool } = require('./db')
++
++const PORT = Number(process.env.PORT || 8097)
++
++function log(level, msg) {
++  console.log(`${new Date().toISOString()} ${level} ${msg}`)
++}
++
++// Places an order: records the order and takes the stock in one transaction (the pattern in the node-postgres docs).
++async function placeOrder({ id, sku, qty }) {
++  const client = await pool.connect()
++  try {
++    await client.query('BEGIN')
++    await client.query('INSERT INTO orders (id, sku, qty) VALUES ($1, $2, $3)', [id, sku, qty])
++    const r = await client.query('UPDATE inventory SET stock = stock - $2 WHERE sku = $1 AND stock >= $2', [sku, qty])
++    if (r.rowCount !== 1) throw Object.assign(new Error(`out of stock: ${sku}`), { status: 409 })
++    await client.query('COMMIT')
++  } catch (e) {
++    await client.query('ROLLBACK').catch(() => {})
++    throw e
++  } finally {
++    client.release()
++  }
++}
++
++function body(req) {
++  return new Promise((resolve, reject) => {
++    let data = ''
++    req.on('data', (c) => { data += c })
++    req.on('end', () => { try { resolve(JSON.parse(data || '{}')) } catch (e) { reject(e) } })
++    req.on('error', reject)
++  })
++}
++
++function send(res, status, obj) {
++  res.writeHead(status, { 'Content-Type': 'application/json' })
++  res.end(JSON.stringify(obj))
++}
++
++const server = http.createServer(async (req, res) => {
++  try {
++    if (req.method === 'POST' && req.url === '/orders') {
++      const o = await body(req)
++      if (!o.id || !o.sku || !(o.qty > 0)) return send(res, 400, { error: 'id, sku and qty are required' })
++      try {
++        await placeOrder(o)
++        return send(res, 201, { id: o.id })
++      } catch (e) {
++        if (e.status === 409) return send(res, 409, { error: e.message })
++        log('ERROR', `order ${o.id} failed: ${e.message}`)
++        return send(res, 503, { error: 'order failed, please retry' })
++      }
++    }
++    const m = req.url.match(/^\/orders\/([\w-]+)$/)
++    if (req.method === 'GET' && m) {
++      const r = await pool.query('SELECT id, sku, qty FROM orders WHERE id = $1', [m[1]])
++      return r.rowCount ? send(res, 200, r.rows[0]) : send(res, 404, { error: 'not found' })
++    }
++    if (req.method === 'GET' && req.url === '/health') return send(res, 200, { ok: true })
++    send(res, 404, { error: 'not found' })
++  } catch (e) {
++    log('ERROR', `${req.method} ${req.url}: ${e.message}`)
++    send(res, 500, { error: 'internal error' })
++  }
++})
++
++server.listen(PORT, () => log('INFO', `orders API on :${PORT}`))
+diff --git a/scratch/orig/sync.js b/scratch/orig/sync.js
+new file mode 100644
+index 0000000..e660941
+--- /dev/null
++++ b/scratch/orig/sync.js
+@@ -0,0 +1,37 @@
++const http = require('http')
++const { pool } = require('./db')
++
++const EVERY_MS = Number(process.env.SYNC_EVERY_MS || 3000)
++const WAREHOUSE_URL = process.env.WAREHOUSE_URL || 'http://127.0.0.1:8098'
++const SKUS = (process.env.SYNC_SKUS || 'sku-0,sku-1,sku-2').split(',')
++
++function warehouseStock(skus) {
++  return new Promise((resolve, reject) => {
++    http.get(`${WAREHOUSE_URL}/stock?skus=${skus.join(',')}`, (res) => {
++      let d = ''
++      res.on('data', (c) => { d += c })
++      res.on('end', () => resolve(d))
++    }).on('error', reject)
++  })
++}
++
++async function once() {
++  const t0 = Date.now()
++  const client = await pool.connect()
++  try {
++    await client.query('BEGIN')
++    await client.query('SELECT sku FROM inventory WHERE sku = ANY($1) ORDER BY sku FOR UPDATE', [SKUS])
++    await warehouseStock(SKUS)
++    await client.query('UPDATE inventory SET stock = stock WHERE sku = ANY($1)', [SKUS])
++    await client.query('COMMIT')
++    console.log(`${new Date().toISOString()} INFO inventory sync done in ${Date.now() - t0} ms`)
++  } catch (e) {
++    await client.query('ROLLBACK').catch(() => {})
++    console.log(`${new Date().toISOString()} WARN inventory sync failed: ${e.message}`)
++  } finally {
++    client.release()
++  }
++}
++
++setInterval(once, EVERY_MS)
++console.log(`${new Date().toISOString()} INFO inventory sync every ${EVERY_MS} ms`)
+diff --git a/scratch/run.sh b/scratch/run.sh
+new file mode 100644
+index 0000000..8fb33bc
+--- /dev/null
++++ b/scratch/run.sh
+@@ -0,0 +1,15 @@
++#!/bin/bash
++# usage: run.sh <warehouse_delay_ms> <tag>
++cd "$(dirname "$0")/.."
++WAREHOUSE_DELAY_MS=$1 WAREHOUSE_JITTER_MS=$(( $1 / 2 )) node warehouse.js > scratch/wh.log 2>&1 &
++W=$!
++node sync.js > scratch/sync.log 2>&1 &
++S=$!
++node server.js > scratch/server.log 2>&1 &
++A=$!
++sleep 1
++TAG=$2 N=${N:-400} node scratch/load.js
++kill $W $S $A
++echo "server errors:"
++grep ERROR scratch/server.log | sed 's/.*failed: //' | sort | uniq -c
++tail -2 scratch/sync.log
+diff --git a/scratch/wh-slow.js b/scratch/wh-slow.js
+new file mode 100644
+index 0000000..a2b25e4
+--- /dev/null
++++ b/scratch/wh-slow.js
+@@ -0,0 +1,4 @@
++// Warehouse stub that is sometimes slow (as a real remote service can be): usage node wh-slow.js <delay_ms>
++process.env.WAREHOUSE_DELAY_MS = process.argv[2] || '1200'
++process.env.WAREHOUSE_JITTER_MS = String(Number(process.env.WAREHOUSE_DELAY_MS) / 2)
++require('../warehouse.js')
+diff --git a/server.js b/server.js
+index 62d0217..2740488 100644
+--- a/server.js
++++ b/server.js
+@@ -1,5 +1,5 @@
+ const http = require('http')
+-const { pool } = require('./db')
++const { pool, transaction } = require('./db')
+ 
+ const PORT = Number(process.env.PORT || 8097)
+ 
+@@ -7,21 +7,23 @@ function log(level, msg) {
+   console.log(`${new Date().toISOString()} ${level} ${msg}`)
+ }
+ 
+-// Places an order: records the order and takes the stock in one transaction (the pattern in the node-postgres docs).
++// Places an order: records the order and takes the stock in one transaction.
++// Idempotent on the order id: retrying an order that was already placed (for example after a 503 whose COMMIT did
++// reach the database) returns success without taking the stock again.
+ async function placeOrder({ id, sku, qty }) {
+-  const client = await pool.connect()
+-  try {
+-    await client.query('BEGIN')
+-    await client.query('INSERT INTO orders (id, sku, qty) VALUES ($1, $2, $3)', [id, sku, qty])
++  return transaction(async (client) => {
++    const ins = await client.query(
++      'INSERT INTO orders (id, sku, qty) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING', [id, sku, qty])
++    if (ins.rowCount !== 1) {
++      const prev = await client.query('SELECT sku, qty FROM orders WHERE id = $1', [id])
++      const p = prev.rows[0]
++      if (p && p.sku === sku && p.qty === qty) return { replay: true }
++      throw Object.assign(new Error(`order ${id} already exists with different contents`), { status: 409 })
++    }
+     const r = await client.query('UPDATE inventory SET stock = stock - $2 WHERE sku = $1 AND stock >= $2', [sku, qty])
+     if (r.rowCount !== 1) throw Object.assign(new Error(`out of stock: ${sku}`), { status: 409 })
+-    await client.query('COMMIT')
+-  } catch (e) {
+-    await client.query('ROLLBACK').catch(() => {})
+-    throw e
+-  } finally {
+-    client.release()
+-  }
++    return { replay: false }
++  })
+ }
+ 
+ function body(req) {
+diff --git a/sync.js b/sync.js
+index baa366e..68ed81d 100644
+--- a/sync.js
++++ b/sync.js
+@@ -1,7 +1,7 @@
+ // Inventory sync: every few seconds, asks the warehouse system for the busiest SKUs' stock and writes it back.
+ // The rows stay locked while it waits for the warehouse, so the counts can't change underneath it.
+ const http = require('http')
+-const { pool } = require('./db')
++const { transaction } = require('./db')
+ 
+ const EVERY_MS = Number(process.env.SYNC_EVERY_MS || 3000)
+ const WAREHOUSE_URL = process.env.WAREHOUSE_URL || 'http://127.0.0.1:8098'
+@@ -19,19 +19,15 @@ function warehouseStock(skus) {
+ 
+ async function once() {
+   const t0 = Date.now()
+-  const client = await pool.connect()
+   try {
+-    await client.query('BEGIN')
+-    await client.query('SELECT sku FROM inventory WHERE sku = ANY($1) ORDER BY sku FOR UPDATE', [SKUS])
+-    await warehouseStock(SKUS)
+-    await client.query('UPDATE inventory SET stock = stock WHERE sku = ANY($1)', [SKUS])
+-    await client.query('COMMIT')
++    await transaction(async (client) => {
++      await client.query('SELECT sku FROM inventory WHERE sku = ANY($1) ORDER BY sku FOR UPDATE', [SKUS])
++      await warehouseStock(SKUS)
++      await client.query('UPDATE inventory SET stock = stock WHERE sku = ANY($1)', [SKUS])
++    })
+     console.log(`${new Date().toISOString()} INFO inventory sync done in ${Date.now() - t0} ms`)
+   } catch (e) {
+-    await client.query('ROLLBACK').catch(() => {})
+     console.log(`${new Date().toISOString()} WARN inventory sync failed: ${e.message}`)
+-  } finally {
+-    client.release()
+   }
+ }
+ 

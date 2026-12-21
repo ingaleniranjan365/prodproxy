@@ -1,0 +1,1297 @@
+diff --git a/src/main/java/com/lsmdb/LSM.java b/src/main/java/com/lsmdb/LSM.java
+index 5fa1128..836f4ab 100644
+--- a/src/main/java/com/lsmdb/LSM.java
++++ b/src/main/java/com/lsmdb/LSM.java
+@@ -5,31 +5,51 @@ import com.lsmdb.service.FileIOService;
+ import com.lsmdb.service.LSMService;
+ import com.lsmdb.service.MergeService;
+ import com.lsmdb.service.SegmentService;
++import com.lsmdb.service.WriteAheadLog;
++import lombok.extern.slf4j.Slf4j;
+ 
++import java.util.concurrent.ConcurrentSkipListMap;
++
++@Slf4j
+ public class LSM {
+ 
+         private static final String PATH_TO_HOME = System.getProperty("user.home");
+         private static final String DB_DIR = PATH_TO_HOME + "/data";
+-        private static final String WAL_PATH = DB_DIR + "/wal";
+-        private static final Integer BUFFER_SIZE = 1000;
++        /** Single-file WAL used by earlier versions; replayed once on startup and then removed. */
++        private static final String LEGACY_WAL_PATH = DB_DIR + "/wal";
++        private static final String WAL_DIR = DB_DIR + "/wal.d";
+         private static final String SEGMENTS_PATH = PATH_TO_HOME + "/data/segments";
+         private static final String CONFIG_PATH = PATH_TO_HOME + "/data/segmentState.json";
+         private static final int IN_MEMORY_RECORD_CNT_SOFT_LIMIT = 7000;
+-        private static final int IN_MEMORY_RECORD_CNT_HARD_LIMIT = 30000;
+ 
+         public static LSMService getLsmService() {
+-                final var fileIOService = new FileIOService(WAL_PATH, BUFFER_SIZE,
+-                        IN_MEMORY_RECORD_CNT_HARD_LIMIT);
+-                final var stateLoader = new StateLoader(fileIOService, SEGMENTS_PATH, CONFIG_PATH, WAL_PATH);
++                final var fileIOService = new FileIOService();
++                final var stateLoader = new StateLoader(fileIOService, SEGMENTS_PATH, CONFIG_PATH);
+                 final var segmentConfig = stateLoader.getSegmentConfig();
+                 final var indices = stateLoader.getIndices();
+-                final var mergeService = new MergeService(fileIOService);
++                final var mergeService = new MergeService();
+                 final var segmentService = new SegmentService(segmentConfig, fileIOService, CONFIG_PATH);
+-                final var memTable = stateLoader.getMemTableFromWAL();
+-                final var memTableWrapper = new MemTableWrapper(memTable, indices, fileIOService, segmentService,
+-                        IN_MEMORY_RECORD_CNT_SOFT_LIMIT, IN_MEMORY_RECORD_CNT_HARD_LIMIT);
+-                return new LSMService(memTableWrapper, indices, fileIOService, segmentService, mergeService);
+-        }
+ 
++                // Crash recovery: replay every WAL file left behind, persist the result as a segment, and only then
++                // drop those WAL files. The server then starts with an empty memtable and a fresh WAL file.
++                final var wal = new WriteAheadLog(LEGACY_WAL_PATH, WAL_DIR);
++                final var walFiles = wal.existingLogs();
++                final var recovered = stateLoader.recoverMemTable(walFiles, indices);
++                if (!recovered.isEmpty()) {
++                        final var segment = segmentService.getNewSegment();
++                        indices.addFirst(fileIOService.persist(segment, recovered));
++                        log.info("Recovered {} keys from WAL into {}", recovered.size(), segment.getSegmentName());
++                }
++                for (var walFile : walFiles) {
++                        if (!walFile.delete()) {
++                                log.warn("Could not delete replayed WAL {}", walFile);
++                        }
++                }
++                wal.open();
+ 
++                final var memTableWrapper = new MemTableWrapper(
++                        new MemTableWrapper.MemTable(new ConcurrentSkipListMap<>()), indices, fileIOService,
++                        segmentService, wal, IN_MEMORY_RECORD_CNT_SOFT_LIMIT);
++                return new LSMService(memTableWrapper, indices, fileIOService, segmentService, mergeService);
++        }
+ }
+diff --git a/src/main/java/com/lsmdb/StateLoader.java b/src/main/java/com/lsmdb/StateLoader.java
+index a0582c8..ce6ea07 100644
+--- a/src/main/java/com/lsmdb/StateLoader.java
++++ b/src/main/java/com/lsmdb/StateLoader.java
+@@ -1,123 +1,137 @@
+ package com.lsmdb;
+ 
+-import com.fasterxml.jackson.databind.ObjectMapper;
++import com.lsmdb.entity.MemTableWrapper;
+ import com.lsmdb.entity.SegmentIndex;
+ import com.lsmdb.service.FileIOService;
++import com.lsmdb.service.WriteAheadLog;
+ import io.vertx.core.buffer.Buffer;
++import lombok.extern.slf4j.Slf4j;
+ import org.apache.commons.lang3.tuple.ImmutablePair;
+ 
+ import java.io.File;
+-import java.io.IOException;
+-import java.io.RandomAccessFile;
+-import java.nio.ByteBuffer;
+ import java.time.Instant;
+ import java.util.Arrays;
++import java.util.Comparator;
+ import java.util.Deque;
++import java.util.List;
++import java.util.OptionalLong;
++import java.util.Set;
+ import java.util.concurrent.ConcurrentLinkedDeque;
+ import java.util.concurrent.ConcurrentSkipListMap;
++import java.util.regex.Pattern;
+ import java.util.stream.Collectors;
+-import java.util.stream.IntStream;
+ 
++@Slf4j
+ public class StateLoader {
+ 
++        private static final Pattern INDEX_NAME = Pattern.compile("index-(\\d+)");
++        private static final Pattern SEGMENT_NAME = Pattern.compile("segment-(\\d+)");
++
+         private final FileIOService fileIOService;
+         private final String segmentsPath;
+         private final String configPath;
+-        private final String walPath;
+-        private final ObjectMapper mapper = new ObjectMapper();
+ 
+-        public StateLoader(final FileIOService fileIOService, final String segmentsPath, final String configPath,
+-                           final String walPath) {
++        public StateLoader(final FileIOService fileIOService, final String segmentsPath, final String configPath) {
+                 this.fileIOService = fileIOService;
+                 this.segmentsPath = segmentsPath;
+                 this.configPath = configPath;
+-                this.walPath = walPath;
+         }
+ 
+         public SegmentConfig getSegmentConfig() {
+-                var segmentConfig = fileIOService.getSegmentConfig(configPath);
+-                if (segmentConfig.isPresent()) {
+-                        var config = segmentConfig.get();
+-                        config.setSegmentsPath(segmentsPath);
+-                        return config;
++                var dataDir = new File(configPath).getParentFile();
++                if (!dataDir.exists() && !dataDir.mkdirs()) {
++                        throw new RuntimeException("Failed to create data directory!");
+                 }
+-                var scratchSegmentConf = new SegmentConfig(segmentsPath, -1);
+-                persistScratchSegmentConf(scratchSegmentConf);
+-                return scratchSegmentConf;
++                var config = fileIOService.getSegmentConfig(configPath)
++                        .orElseGet(() -> new SegmentConfig(segmentsPath, -1));
++                config.setSegmentsPath(segmentsPath);
++                // Never reuse a segment number that is already on disk (e.g. if the config file was lost).
++                var maxOnDisk = maxNumber(new File(segmentsPath, "indices"), INDEX_NAME);
++                var maxSegment = maxNumber(new File(segmentsPath), SEGMENT_NAME);
++                config.setCount(Math.max(config.getCount(),
++                        Math.max(maxOnDisk.orElse(-1), maxSegment.orElse(-1))));
++                fileIOService.persistConfig(configPath, config);
++                return config;
+         }
+ 
+-        private void persistScratchSegmentConf(SegmentConfig scratchSegmentConf) {
+-                var configFile = new File(configPath);
+-                if (!configFile.getParentFile().exists() && !configFile.getParentFile().mkdirs()) {
+-                        throw new RuntimeException("Failed to create data directory!");
++        private static OptionalLong maxNumber(final File dir, final Pattern pattern) {
++                return Arrays.stream(listMatching(dir, pattern)).mapToLong(f -> number(f, pattern)).max();
++        }
++
++        private static File[] listMatching(final File dir, final Pattern pattern) {
++                var files = dir.listFiles((d, name) -> pattern.matcher(name).matches());
++                return files == null ? new File[0] : files;
++        }
++
++        private static long number(final File f, final Pattern pattern) {
++                var m = pattern.matcher(f.getName());
++                if (!m.matches()) {
++                        throw new IllegalArgumentException(f.getName());
+                 }
+-                fileIOService.persistConfig(configPath, scratchSegmentConf);
++                return Long.parseLong(m.group(1));
+         }
+ 
++        /**
++         * Loads all segment indices on disk, newest (highest number) first. Index files whose segment is missing,
++         * and segment files without an index (left by a crash mid-flush or mid-merge), are removed.
++         */
+         public Deque<SegmentIndex> getIndices() {
+-                var segmentConfig = fileIOService.getSegmentConfig(configPath);
+                 var indices = new ConcurrentLinkedDeque<SegmentIndex>();
+-                if (segmentConfig.isPresent()) {
+-                        var counter = segmentConfig.get().getCount();
+-                        while (counter >= 0) {
+-                                var index = fileIOService.getIndex(segmentsPath + "/indices/index-" + counter);
+-                                index.ifPresent(indices::addLast);
+-                                counter--;
++                var indexFiles = listMatching(new File(segmentsPath, "indices"), INDEX_NAME);
++                Arrays.sort(indexFiles, Comparator.comparingLong((File f) -> number(f, INDEX_NAME)).reversed());
++                for (var indexFile : indexFiles) {
++                        var index = fileIOService.getIndex(indexFile.getPath());
++                        if (index.isEmpty()) {
++                                continue;
++                        }
++                        // Segment files live next to the configured segments path, which may have moved.
++                        var segment = index.get().getSegment();
++                        segment.setSegmentPath(segmentsPath + "/" + segment.getSegmentName());
++                        segment.setIndexPath(indexFile.getPath());
++                        if (!new File(segment.getSegmentPath()).exists()) {
++                                log.warn("Segment {} missing, dropping its index", segment.getSegmentPath());
++                                indexFile.delete();
++                                continue;
++                        }
++                        indices.addLast(index.get());
++                }
++                // Index files are written (atomically) after their segment, so a segment without any index file is
++                // garbage. Segments whose index exists but is unreadable are left alone.
++                Set<Long> indexed = Arrays.stream(listMatching(new File(segmentsPath, "indices"), INDEX_NAME))
++                        .map(f -> number(f, INDEX_NAME)).collect(Collectors.toSet());
++                for (var segmentFile : listMatching(new File(segmentsPath), SEGMENT_NAME)) {
++                        if (!indexed.contains(number(segmentFile, SEGMENT_NAME))) {
++                                log.warn("Removing orphan segment file {}", segmentFile);
++                                segmentFile.delete();
+                         }
+                 }
+                 return indices;
+         }
+ 
+-        public ConcurrentSkipListMap<String, ImmutablePair<Instant, Buffer>> getMemTableFromWAL() {
+-                try {
+-                        var wal = new RandomAccessFile(walPath, "r");
+-                        var walLen = wal.length();
+-                        var recordSize = fileIOService.getRecordSize();
+-                        var inMemoryRecordsCnt = fileIOService.getInMemoryRecordCntHardLimit();
+-                        var walSizeToRead = inMemoryRecordsCnt * recordSize;
+-                        var startOffset = Math.max(0, walLen - walSizeToRead);
+-                        var walBytes = new byte[walSizeToRead];
+-                        wal.seek(startOffset);
+-                        wal.readFully(walBytes);
+-                        var records = IntStream.range(0, inMemoryRecordsCnt)
+-                                .parallel()
+-                                .mapToObj(i -> {
+-                                        int startIndex = i * recordSize;
+-                                        int endIndex = Math.min(startIndex + recordSize, walBytes.length);
+-                                        return Arrays.copyOfRange(walBytes, startIndex, endIndex);
+-                                }).map(
+-                                        b -> {
+-                                                try {
+-                                                        var payloadLen = ByteBuffer.wrap(b, 0, Integer.BYTES).getInt();
+-                                                        var payloadBytes = Arrays.copyOfRange(b, Integer.BYTES,
+-                                                                payloadLen + Integer.BYTES);
+-                                                        var timestamp =
+-                                                                Instant.parse(mapper.readTree(payloadBytes).get(
+-                                                                        "timestamp").toString().replace("\"", ""));
+-                                                        var id = mapper.readTree(payloadBytes).get("id").toString()
+-                                                                .replace("\"", "");
+-                                                        return ImmutablePair.of(id, ImmutablePair.of(timestamp,
+-                                                                Buffer.buffer(payloadBytes)));
+-                                                } catch (IOException e) {
+-                                                        e.printStackTrace();
+-                                                }
+-                                                return ImmutablePair.of("",
+-                                                        ImmutablePair.of(Instant.MIN, Buffer.buffer("")));
+-                                        }
+-                                ).collect(Collectors.toMap(
+-                                        ImmutablePair::getLeft,
+-                                        ImmutablePair::getRight,
+-                                        (existingValue, newValue) -> {
+-                                                Instant existingTimestamp = existingValue.getLeft();
+-                                                Instant newTimestamp = newValue.getLeft();
+-                                                return existingTimestamp.isAfter(newTimestamp) ? existingValue : newValue;
++        /**
++         * Rebuilds the un-flushed memtable from WAL files. A record only counts if it is at least as new as what
++         * the segments already hold; for the legacy WAL (which also contains already-flushed and even rejected
++         * writes) it must be strictly newer.
++         */
++        public ConcurrentSkipListMap<String, ImmutablePair<Instant, Buffer>> recoverMemTable(
++                final List<File> walFiles, final Deque<SegmentIndex> indices) {
++                var memTable = new ConcurrentSkipListMap<String, ImmutablePair<Instant, Buffer>>();
++                for (var walFile : walFiles) {
++                        var legacy = WriteAheadLog.isLegacy(walFile);
++                        WriteAheadLog.replay(walFile, entry -> {
++                                var newest = MemTableWrapper.newestInSegments(indices, entry.id());
++                                if (newest != null) {
++                                        var segmentInstant = newest.getIndex().get(entry.id()).getInstant();
++                                        if (entry.timestamp().isBefore(segmentInstant)
++                                                || (legacy && !entry.timestamp().isAfter(segmentInstant))) {
++                                                return;
+                                         }
+-                                ));
+-                        return new ConcurrentSkipListMap<>(records);
+-                } catch (RuntimeException | IOException e) {
+-                        e.printStackTrace();
++                                }
++                                MemTableWrapper.upsert(memTable, entry.id(),
++                                        ImmutablePair.of(entry.timestamp(), entry.payload()));
++                        });
++                        log.info("Replayed WAL {}", walFile);
+                 }
+-                return new ConcurrentSkipListMap<>();
++                return memTable;
+         }
+-
+ }
+diff --git a/src/main/java/com/lsmdb/entity/MemTableWrapper.java b/src/main/java/com/lsmdb/entity/MemTableWrapper.java
+index a8cce74..e0cd2c7 100644
+--- a/src/main/java/com/lsmdb/entity/MemTableWrapper.java
++++ b/src/main/java/com/lsmdb/entity/MemTableWrapper.java
+@@ -1,136 +1,235 @@
+ package com.lsmdb.entity;
+ 
++import com.lsmdb.exception.PayloadTooLargeException;
+ import com.lsmdb.service.FileIOService;
+ import com.lsmdb.service.SegmentService;
++import com.lsmdb.service.WriteAheadLog;
+ import io.vertx.core.buffer.Buffer;
+-import lombok.Getter;
+-import lombok.Setter;
+ import lombok.extern.slf4j.Slf4j;
+ import org.apache.commons.lang3.tuple.ImmutablePair;
+ 
++import java.io.File;
++import java.io.IOException;
++import java.io.UncheckedIOException;
+ import java.time.Instant;
+ import java.util.Deque;
+-import java.util.Map;
+ import java.util.Optional;
+ import java.util.concurrent.CompletableFuture;
+ import java.util.concurrent.ConcurrentSkipListMap;
++import java.util.concurrent.atomic.AtomicInteger;
+ import java.util.concurrent.locks.Lock;
+ import java.util.concurrent.locks.ReentrantLock;
+-import java.util.stream.Stream;
++import java.util.concurrent.locks.ReentrantReadWriteLock;
+ 
+-import static java.util.concurrent.CompletableFuture.runAsync;
+-import static java.util.concurrent.CompletableFuture.supplyAsync;
+-
+-@Getter
+-@Setter
+ @Slf4j
+ public class MemTableWrapper {
+ 
+-        public static boolean hardLimitBreached = false;
+-        private final Lock memTableLock = new ReentrantLock();
++        public static final int MAX_PAYLOAD_BYTES = 1000;
++
++        /** A memtable generation plus a cheap size counter (ConcurrentSkipListMap.size() is O(n)). */
++        public static final class MemTable {
++                final ConcurrentSkipListMap<String, ImmutablePair<Instant, Buffer>> map;
++                final AtomicInteger size;
++
++                public MemTable(final ConcurrentSkipListMap<String, ImmutablePair<Instant, Buffer>> map) {
++                        this.map = map;
++                        this.size = new AtomicInteger(map.size());
++                }
++        }
++
+         private final int memTableSoftLimit;
+-        private final int memTableHardLimit;
+-        private Deque<SegmentIndex> segmentIndices;
+-        private FileIOService fileIOService;
+-        private SegmentService segmentService;
+-        private Map<String, ImmutablePair<Instant, Buffer>> memTable;
+-        private Map<String, ImmutablePair<Instant, Buffer>> readOnlyMemTable;
++        private final Deque<SegmentIndex> segmentIndices;
++        private final FileIOService fileIOService;
++        private final SegmentService segmentService;
++        private final WriteAheadLog wal;
++
++        /**
++         * Writers hold the read lock while appending to the WAL and the memtable; a flush takes the write lock only
++         * to swap memtable + WAL file, so no write can land in a memtable after it has been frozen for flushing.
++         */
++        private final ReentrantReadWriteLock swapLock = new ReentrantReadWriteLock();
++        private final Lock flushLock = new ReentrantLock();
++
++        private volatile MemTable memTable;
++        /** The memtable currently being written to a segment, or null when no flush is in progress. */
++        private volatile MemTable flushingMemTable;
+ 
+         public MemTableWrapper(
+-                Map<String, ImmutablePair<Instant, Buffer>> memTable,
+-                Deque<SegmentIndex> indices,
+-                FileIOService fileIOService,
+-                SegmentService segmentService, int inMemoryRecordCntSoftLimit, int inMemoryRecordCntHardLimit) {
++                final MemTable memTable,
++                final Deque<SegmentIndex> indices,
++                final FileIOService fileIOService,
++                final SegmentService segmentService,
++                final WriteAheadLog wal,
++                final int inMemoryRecordCntSoftLimit) {
+                 this.segmentIndices = indices;
+                 this.fileIOService = fileIOService;
+                 this.memTable = memTable;
+-                this.readOnlyMemTable = memTable;
+                 this.segmentService = segmentService;
++                this.wal = wal;
+                 this.memTableSoftLimit = inMemoryRecordCntSoftLimit;
+-                this.memTableHardLimit = inMemoryRecordCntHardLimit;
+         }
+ 
++        /**
++         * Durably (WAL) and visibly (memtable) applies the write before returning, so a read issued after the
++         * write is acknowledged observes it. Flushing a full memtable happens in the background.
++         */
+         public CompletableFuture<Void> persist(final String id, final Instant timestamp, final Buffer payload) {
+-                return supplyAsync(() -> fileIOService.writeAheadLog(payload))
+-                        .thenAccept(walSuccess -> {
+-                                if (!walSuccess) {
+-                                        log.error("Write Ahead Log failed for id: " + id);
+-                                }
+-                        })
+-                        .thenRun(() -> put(id, timestamp, payload))
+-                        .thenRunAsync(this::update);
++                if (payload.length() > MAX_PAYLOAD_BYTES) {
++                        throw new PayloadTooLargeException("Payload larger than 1000 bytes");
++                }
++                try {
++                        write(id, timestamp, payload);
++                } catch (IOException e) {
++                        throw new UncheckedIOException("Write Ahead Log failed for id: " + id, e);
++                }
++                if (memTable.size.get() >= memTableSoftLimit) {
++                        CompletableFuture.runAsync(this::flushIfFull);
++                }
++                return CompletableFuture.completedFuture(null);
+         }
+ 
+-        public CompletableFuture<Void> persistCopy(final String id, final Instant timestamp, final Buffer payload) {
+-                return supplyAsync(() -> fileIOService.writeAheadLog(payload))
+-                        .thenComposeAsync(walSuccess -> {
+-                                if (!walSuccess) {
+-                                        log.error("Write Ahead Log failed for id: " + id);
++        private void write(final String id, final Instant timestamp, final Buffer payload) throws IOException {
++                swapLock.readLock().lock();
++                try {
++                        final var active = memTable;
++                        final var current = active.map.get(id);
++                        if (current != null) {
++                                if (timestamp.isBefore(current.left)) {
++                                        return;
++                                }
++                        } else {
++                                final var older = olderInstant(id);
++                                if (older != null && timestamp.isBefore(older)) {
++                                        return;
+                                 }
+-                                return CompletableFuture.completedFuture(null);
+-                        })
+-                        .thenComposeAsync(unused -> CompletableFuture.runAsync(() -> put(id, timestamp, payload)))
+-                        .thenComposeAsync(unused -> CompletableFuture.runAsync(this::update));
++                        }
++                        wal.append(id, timestamp, payload);
++                        if (upsert(active.map, id, ImmutablePair.of(timestamp, payload))) {
++                                active.size.incrementAndGet();
++                        }
++                } finally {
++                        swapLock.readLock().unlock();
++                }
++        }
++
++        /**
++         * Atomically keeps the value with the latest timestamp (ties: the later write wins).
++         *
++         * @return true if the key was newly added to the map
++         */
++        public static boolean upsert(final ConcurrentSkipListMap<String, ImmutablePair<Instant, Buffer>> map,
++                                     final String id, final ImmutablePair<Instant, Buffer> candidate) {
++                while (true) {
++                        final var existing = map.putIfAbsent(id, candidate);
++                        if (existing == null) {
++                                return true;
++                        }
++                        if (candidate.left.isBefore(existing.left)) {
++                                return false;
++                        }
++                        if (map.replace(id, existing, candidate)) {
++                                return false;
++                        }
++                }
+         }
+ 
+-        private void update() {
+-                if (memTableLock.tryLock()) {
+-                        try {
+-                                final var size = memTable.size();
+-                                final var isMemTableFull = size >= memTableSoftLimit;
+-                                if (isMemTableFull) {
+-                                        memTable = new ConcurrentSkipListMap<>();
+-                                        hardLimitBreached = size >= memTableHardLimit;
+-
+-                                        var segment = segmentService.getNewSegment();
+-                                        var index = fileIOService.persist(segment, readOnlyMemTable);
+-                                        segmentIndices.addFirst(index);
+-                                        readOnlyMemTable = memTable;
++        private void flushIfFull() {
++                if (!flushLock.tryLock()) {
++                        return;
++                }
++                try {
++                        while (memTable.size.get() >= memTableSoftLimit) {
++                                final MemTable frozen;
++                                final File frozenWal;
++                                swapLock.writeLock().lock();
++                                try {
++                                        frozen = memTable;
++                                        flushingMemTable = frozen;
++                                        memTable = new MemTable(new ConcurrentSkipListMap<>());
++                                        frozenWal = wal.rotate();
++                                } finally {
++                                        swapLock.writeLock().unlock();
++                                }
++                                final var segment = segmentService.getNewSegment();
++                                final var index = fileIOService.persist(segment, frozen.map);
++                                segmentIndices.addFirst(index);
++                                flushingMemTable = null;
++                                if (!frozenWal.delete()) {
++                                        log.warn("Could not delete flushed WAL file {}", frozenWal);
+                                 }
++                        }
++                } catch (Exception ex) {
++                        // The frozen WAL file is kept, so the data is recovered on restart.
++                        log.error("Failed to flush memtable", ex);
++                } finally {
++                        flushLock.unlock();
++                }
++        }
+ 
+-                        } catch (Exception ex) {
+-                                throw new RuntimeException(ex);
+-                        } finally {
+-                                memTableLock.unlock();
++        private Optional<ImmutablePair<Instant, Buffer>> get(final String id) {
++                final var active = memTable.map.get(id);
++                if (active != null) {
++                        return Optional.of(active);
++                }
++                final var flushing = flushingMemTable;
++                if (flushing != null) {
++                        final var value = flushing.map.get(id);
++                        if (value != null) {
++                                return Optional.of(value);
+                         }
+                 }
++                return getDataFromSegments(id);
+         }
+ 
+-        private void put(final String id, final Instant timestamp, final Buffer payload) {
+-                var prevTimestamp = get(id).orElse(ImmutablePair.of(timestamp.minusSeconds(1), null)).left;
+-                if (timestamp.isAfter(prevTimestamp) || timestamp.equals(prevTimestamp)) {
+-                        memTable.put(id, ImmutablePair.of(timestamp, payload));
++        /** Timestamp of the newest version of the key that is not in the active memtable (no disk I/O). */
++        private Instant olderInstant(final String id) {
++                final var flushing = flushingMemTable;
++                if (flushing != null) {
++                        final var value = flushing.map.get(id);
++                        if (value != null) {
++                                return value.left;
++                        }
+                 }
++                final var newest = newestInSegments(segmentIndices, id);
++                return newest == null ? null : newest.getIndex().get(id).getInstant();
+         }
+ 
+-        private Optional<ImmutablePair<Instant, Buffer>> get(final String id) {
+-                return Optional.ofNullable(memTable.get(id))
+-                        .or(() -> Stream.of(readOnlyMemTable)
+-                                .filter(x -> x.containsKey(id))
+-                                .findFirst()
+-                                .map(r -> r.get(id))
+-                        )
+-                        .or(() -> getDataFromSegments(id));
++        /**
++         * The segment holding the version of the key with the latest timestamp (ties: the earliest in the deque,
++         * i.e. the newest segment). Choosing by timestamp keeps lookups correct regardless of segment ordering.
++         */
++        public static SegmentIndex newestInSegments(final Iterable<SegmentIndex> indices, final String id) {
++                SegmentIndex best = null;
++                Instant bestInstant = null;
++                for (final var segmentIndex : indices) {
++                        final var metadata = segmentIndex.getIndex().get(id);
++                        if (metadata != null && (bestInstant == null || metadata.getInstant().isAfter(bestInstant))) {
++                                best = segmentIndex;
++                                bestInstant = metadata.getInstant();
++                        }
++                }
++                return best;
+         }
+ 
+         private Optional<ImmutablePair<Instant, Buffer>> getDataFromSegments(final String id) {
+-                var segmentIndex =
+-                        segmentIndices.stream().filter(x -> x.getIndex().containsKey(id)).findFirst();
+-                if (segmentIndex.isPresent()) {
+-                        var metadata = segmentIndex.get().getIndex().get(id);
+-                        var instant = metadata.getInstant();
+-                        var segment = segmentIndex.get().getSegment();
+-                        var segmentPath = segment.getSegmentPath();
+-                        var payload = fileIOService.getPayload(segmentPath, metadata);
++                // A concurrent merge may delete a segment file between finding its index and reading it; the merged
++                // index is published before old ones are removed, so a retry finds the data there.
++                for (int attempt = 0; attempt < 3; attempt++) {
++                        final var segmentIndex = newestInSegments(segmentIndices, id);
++                        if (segmentIndex == null) {
++                                return Optional.empty();
++                        }
++                        final var metadata = segmentIndex.getIndex().get(id);
++                        final var payload = fileIOService.getPayload(segmentIndex.getSegment().getSegmentPath(),
++                                metadata);
+                         if (payload.isPresent()) {
+-                                return Optional.of(ImmutablePair.of(instant, payload.get()));
++                                return Optional.of(ImmutablePair.of(metadata.getInstant(), payload.get()));
+                         }
+                 }
+                 return Optional.empty();
+         }
+ 
+-        public Optional<String> getData(String id) {
+-                var data = get(id);
+-                return data.map(instantBufferImmutablePair -> instantBufferImmutablePair.right.toString());
++        public Optional<String> getData(final String id) {
++                return get(id).map(pair -> pair.right.toString());
+         }
+ }
+diff --git a/src/main/java/com/lsmdb/service/FileIOService.java b/src/main/java/com/lsmdb/service/FileIOService.java
+index 1d34d91..e918322 100644
+--- a/src/main/java/com/lsmdb/service/FileIOService.java
++++ b/src/main/java/com/lsmdb/service/FileIOService.java
+@@ -5,9 +5,7 @@ import com.lsmdb.SegmentConfig;
+ import com.lsmdb.entity.Metadata;
+ import com.lsmdb.entity.Segment;
+ import com.lsmdb.entity.SegmentIndex;
+-import com.lsmdb.exception.PayloadTooLargeException;
+ import io.vertx.core.buffer.Buffer;
+-import lombok.Data;
+ import lombok.extern.slf4j.Slf4j;
+ import org.apache.commons.io.FileUtils;
+ import org.apache.commons.lang3.tuple.ImmutablePair;
+@@ -15,35 +13,23 @@ import org.springframework.util.SerializationUtils;
+ 
+ import java.io.ByteArrayInputStream;
+ import java.io.File;
+-import java.io.FileOutputStream;
+ import java.io.IOException;
+ import java.io.ObjectInputStream;
+ import java.io.RandomAccessFile;
+-import java.math.BigInteger;
+-import java.nio.ByteBuffer;
++import java.io.UncheckedIOException;
++import java.nio.file.Files;
++import java.nio.file.StandardCopyOption;
+ import java.time.Instant;
+ import java.util.HashMap;
+ import java.util.Map;
+ import java.util.Optional;
+ 
+ @Slf4j
+-@Data
+ public class FileIOService {
+ 
+         private final ObjectMapper mapper = new ObjectMapper();
+-        private final File wal_file;
+-        private final Integer buffer_size;
+-        private final int metadataSize;
+-        private final int inMemoryRecordCntHardLimit;
+-
+-        public FileIOService(final String walPath, final int buffer_size,
+-                             int inMemoryRecordCntHardLimit) {
+-                wal_file = new File(walPath);
+-                this.buffer_size = buffer_size;
+-                this.metadataSize = Integer.BYTES;
+-                this.inMemoryRecordCntHardLimit = inMemoryRecordCntHardLimit;
+-        }
+ 
++        /** Writes the memtable as a new segment + index. Throws if either cannot be written. */
+         public SegmentIndex persist(
+                 final Segment segment,
+                 final Map<String, ImmutablePair<Instant, Buffer>> memTable
+@@ -60,103 +46,83 @@ public class FileIOService {
+                         index.put(id, metadata);
+                 }
+ 
+-                File segmentFile = new File(segment.getSegmentPath());
+                 try {
+-                        FileUtils.writeByteArrayToFile(segmentFile, segmentBuffer.getBytes(), true);
++                        // Never append: offsets in the index are relative to the start of the file.
++                        FileUtils.writeByteArrayToFile(new File(segment.getSegmentPath()), segmentBuffer.getBytes(),
++                                false);
+                 } catch (IOException e) {
+-                        e.printStackTrace();
++                        throw new UncheckedIOException(e);
+                 }
+                 final var segmentIndex = new SegmentIndex(segment, index);
+                 persistIndex(segment.getIndexPath(), SerializationUtils.serialize(segmentIndex));
+                 return segmentIndex;
+         }
+ 
++        /** Atomically replaces the config file, so a crash cannot leave it truncated. */
+         public void persistConfig(final String configPath, final SegmentConfig config) {
+                 try {
+-                        var json = mapper.writeValueAsString(config);
+-                        FileOutputStream outputStream = new FileOutputStream(configPath);
+-                        outputStream.write(json.getBytes());
+-                        outputStream.close();
++                        var target = new File(configPath).toPath();
++                        var tmp = target.resolveSibling(target.getFileName() + ".tmp");
++                        Files.write(tmp, mapper.writeValueAsBytes(config));
++                        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                 } catch (IOException exception) {
+-                        exception.printStackTrace();
++                        log.error("Failed to persist segment config", exception);
+                 }
+         }
+ 
+         public byte[] readBytes(final String path, final Metadata metadata) throws IOException {
+-                RandomAccessFile raf = null;
+-                raf = new RandomAccessFile(path, "r");
+-                raf.seek(metadata.getOffset());
+-                byte[] in = new byte[(int) metadata.getSize()];
+-                raf.read(in, 0, (int) metadata.getSize());
+-                raf.close();
+-                return in;
++                try (var raf = new RandomAccessFile(path, "r")) {
++                        raf.seek(metadata.getOffset());
++                        byte[] in = new byte[(int) metadata.getSize()];
++                        raf.readFully(in);
++                        return in;
++                }
+         }
+ 
+         public Optional<SegmentConfig> getSegmentConfig(final String path) {
++                var file = new File(path);
++                if (!file.exists()) {
++                        return Optional.empty();
++                }
+                 try {
+-                        return Optional.of(
+-                                mapper.readValue(new File(path), SegmentConfig.class));
++                        return Optional.of(mapper.readValue(file, SegmentConfig.class));
+                 } catch (IOException e) {
+-                        e.printStackTrace();
++                        log.error("Unreadable segment config " + path, e);
+                         return Optional.empty();
+                 }
+         }
+ 
+         public Optional<SegmentIndex> getIndex(String path) {
+                 try {
+-                        File file = new File(path);
+-                        var in = FileUtils.readFileToByteArray(file);
+-                        ByteArrayInputStream bis = new ByteArrayInputStream(in);
+-                        ObjectInputStream ois = new ObjectInputStream(bis);
+-                        return Optional.of((SegmentIndex) ois.readObject());
++                        var in = FileUtils.readFileToByteArray(new File(path));
++                        try (var ois = new ObjectInputStream(new ByteArrayInputStream(in))) {
++                                return Optional.of((SegmentIndex) ois.readObject());
++                        }
+                 } catch (IOException | ClassNotFoundException e) {
+-                        e.printStackTrace();
++                        log.error("Unreadable index " + path, e);
+                         return Optional.empty();
+                 }
+         }
+ 
+         public Optional<Buffer> getPayload(final String path, final Metadata metadata) {
+                 try {
+-                        var in = readBytes(path, metadata);
+-                        return Optional.of(Buffer.buffer(in));
++                        return Optional.of(Buffer.buffer(readBytes(path, metadata)));
+                 } catch (IOException e) {
+-                        e.printStackTrace();
++                        log.warn("Failed to read {} at offset {}: {}", path, metadata.getOffset(), e.toString());
+                         return Optional.empty();
+                 }
+         }
+ 
++        /** Writes the index via a temp file + atomic rename, so a present index file is always complete. */
+         public void persistIndex(final String newIndexPath, final byte[] indicesBytes) {
+                 try {
+-                        var newIndexFile = new File(newIndexPath);
+-                        FileUtils.writeByteArrayToFile(newIndexFile, indicesBytes);
+-                } catch (IOException | RuntimeException ex) {
+-                        ex.printStackTrace();
+-                }
+-        }
+-
+-        public boolean writeAheadLog(Buffer payload) {
+-                var len = payload.length();
+-                if (len > 1000) {
+-                        throw new PayloadTooLargeException("Payload larger than 1000 bytes");
+-                }
+-                var bytes = payload.getBytes();
+-                int paddingSize = Math.max(0, buffer_size - len);
+-                var byteBuffer = ByteBuffer.allocate(metadataSize + buffer_size);
+-                byteBuffer.putInt(len);
+-                byteBuffer.put(bytes);
+-                if (paddingSize > 0) {
+-                        byteBuffer.put(new byte[paddingSize]);
+-                }
+-                try {
+-                        FileUtils.writeByteArrayToFile(wal_file, byteBuffer.array(), true);
+-                        return true;
++                        var target = new File(newIndexPath).toPath();
++                        Files.createDirectories(target.getParent());
++                        var tmp = target.resolveSibling(target.getFileName() + ".tmp");
++                        Files.write(tmp, indicesBytes);
++                        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                 } catch (IOException e) {
+-                        e.printStackTrace();
+-                        return false;
++                        throw new UncheckedIOException(e);
+                 }
+         }
+-
+-        public int getRecordSize() {
+-                return metadataSize + buffer_size;
+-        }
+ }
+diff --git a/src/main/java/com/lsmdb/service/LSMService.java b/src/main/java/com/lsmdb/service/LSMService.java
+index eee84c4..494d3a5 100644
+--- a/src/main/java/com/lsmdb/service/LSMService.java
++++ b/src/main/java/com/lsmdb/service/LSMService.java
+@@ -6,19 +6,17 @@ import com.lsmdb.exception.ElementNotFoundException;
+ import com.lsmdb.exception.HardLimitBreachedException;
+ import io.vertx.core.buffer.Buffer;
+ import lombok.extern.slf4j.Slf4j;
+-import org.apache.commons.lang3.tuple.ImmutablePair;
+ import org.springframework.scheduling.annotation.Scheduled;
+ import org.springframework.util.SerializationUtils;
+ 
+ import java.io.File;
+ import java.io.IOException;
+ import java.time.Instant;
++import java.util.ArrayList;
+ import java.util.Collections;
+ import java.util.Deque;
+-import java.util.Enumeration;
+-import java.util.List;
++import java.util.IdentityHashMap;
+ import java.util.concurrent.CompletableFuture;
+-import java.util.stream.Collectors;
+ 
+ @Slf4j
+ public class LSMService {
+@@ -42,49 +40,38 @@ public class LSMService {
+         }
+ 
+         @Scheduled(initialDelay = 10000, fixedDelay = 30000)
+-        public void merge() throws IOException {
++        public synchronized void merge() throws IOException {
+                 log.info("**************\nStarting scheduled merging!\n******************");
+-                final var segmentEnumeration = getSegmentIndexEnumeration();
+-                var segmentIndexCountToBeRemoved = segmentEnumeration.size();
+-                var mergedSegment = segmentService.getNewSegment();
+-                final var validSegmentEnumeration = segmentEnumeration.stream()
+-                        .filter(i -> new File(
+-                                segmentService.getPathForSegment(i.getRight().getSegment().getSegmentName())).exists())
++                // Snapshot (newest first). Segments flushed while merging are added to the head and are not touched.
++                final var snapshot = new ArrayList<>(indices);
++                final var valid = snapshot.stream()
++                        .filter(i -> new File(i.getSegment().getSegmentPath()).exists())
+                         .toList();
+-                if (validSegmentEnumeration.size() > 10) {
+-                        var mergedIndex =
+-                                mergeService.merge(validSegmentEnumeration, mergedSegment.getSegmentPath());
+-
+-                        var mergedSegmentIndex = new SegmentIndex(mergedSegment, mergedIndex);
+-                        fileIOService.persistIndex(mergedSegment.getIndexPath(), SerializationUtils.serialize(mergedSegmentIndex));
+-                        indices.addLast(mergedSegmentIndex);
+-                        indices.removeAll(getListOfMergedSegments(validSegmentEnumeration));
+-
+-                        deleteMergedSegments(segmentEnumeration);
++                if (valid.size() <= 10) {
++                        return;
+                 }
+-        }
+-
+-        private List<SegmentIndex> getListOfMergedSegments(
+-                List<ImmutablePair<Enumeration<String>, SegmentIndex>> segmentEnumeration) {
+-                return segmentEnumeration.stream().map(ImmutablePair::getRight).collect(Collectors.toList());
+-        }
+-
+-        private void deleteMergedSegments(
+-                final List<ImmutablePair<Enumeration<String>, SegmentIndex>> segmentIndexEnumeration) {
+-                segmentIndexEnumeration.parallelStream().map(x -> x.getRight().getSegment())
+-                        .forEach(segment -> {
+-                                try {
+-                                        new File(segment.getIndexPath()).delete();
+-                                        new File(segment.getSegmentPath()).delete();
+-                                } catch (RuntimeException exception) {
+-                                        exception.printStackTrace();
+-                                }
+-                        });
+-        }
+-
+-        public List<ImmutablePair<Enumeration<String>, SegmentIndex>> getSegmentIndexEnumeration() {
+-                return indices.stream()
+-                        .map(j -> ImmutablePair.of(Collections.enumeration(j.getIndex().keySet()), j)).toList();
++                final var mergedSegment = segmentService.getNewSegment();
++                final var mergedIndex = mergeService.merge(valid, mergedSegment.getSegmentPath());
++                final var mergedSegmentIndex = new SegmentIndex(mergedSegment, mergedIndex);
++                try {
++                        fileIOService.persistIndex(mergedSegment.getIndexPath(),
++                                SerializationUtils.serialize(mergedSegmentIndex));
++                } catch (RuntimeException e) {
++                        new File(mergedSegment.getSegmentPath()).delete();
++                        throw e;
++                }
++                // Publish the merged segment before retiring the old ones so readers always find the data.
++                indices.addLast(mergedSegmentIndex);
++                final var merged = Collections.newSetFromMap(new IdentityHashMap<SegmentIndex, Boolean>());
++                merged.addAll(snapshot);
++                indices.removeIf(merged::contains);
++                for (var segmentIndex : snapshot) {
++                        var segment = segmentIndex.getSegment();
++                        new File(segment.getIndexPath()).delete();
++                        new File(segment.getSegmentPath()).delete();
++                }
++                log.info("Merged {} segments into {} ({} keys)", valid.size(), mergedSegment.getSegmentName(),
++                        mergedIndex.size());
+         }
+ 
+         public CompletableFuture<Void> insert(final String id, final Instant timestamp, final Buffer payload) {
+diff --git a/src/main/java/com/lsmdb/service/MergeService.java b/src/main/java/com/lsmdb/service/MergeService.java
+index 8d0e4cb..61d25bd 100644
+--- a/src/main/java/com/lsmdb/service/MergeService.java
++++ b/src/main/java/com/lsmdb/service/MergeService.java
+@@ -2,111 +2,78 @@ package com.lsmdb.service;
+ 
+ import com.lsmdb.entity.Metadata;
+ import com.lsmdb.entity.SegmentIndex;
+-import com.lsmdb.entity.merge.HeapElement;
+-import org.apache.commons.io.FileUtils;
+-import org.apache.commons.lang3.tuple.ImmutablePair;
+ 
++import java.io.BufferedOutputStream;
+ import java.io.File;
++import java.io.FileOutputStream;
+ import java.io.IOException;
+-import java.util.Enumeration;
+-import java.util.LinkedHashMap;
+-import java.util.LinkedList;
++import java.io.RandomAccessFile;
++import java.util.ArrayList;
++import java.util.Comparator;
++import java.util.HashMap;
+ import java.util.List;
+ import java.util.Map;
+-import java.util.PriorityQueue;
+-
+-import static com.lsmdb.entity.merge.HeapElement.getHeapElementComparator;
+-import static com.lsmdb.entity.merge.HeapElement.isIdPresentInList;
+ 
+ public class MergeService {
+ 
+-        private final FileIOService fileIOService;
+-
+-        public MergeService(FileIOService fileIOService) {
+-                this.fileIOService = fileIOService;
+-        }
+-
+-        public Map<String, Metadata> merge(
+-                List<ImmutablePair<Enumeration<String>, SegmentIndex>> segmentIndexEnumeration,
+-                final String mergeSegmentPath
+-        )
++        /**
++         * Compacts the given segments into one new segment that holds exactly one value per key: the one with the
++         * latest timestamp (ties: the segment earliest in the list, i.e. the newest).
++         *
++         * @param segments segments ordered newest first
++         * @return index of the merged segment
++         */
++        public Map<String, Metadata> merge(final List<SegmentIndex> segments, final String mergeSegmentPath)
+                 throws IOException {
+-                var mergeSegment = new File(mergeSegmentPath);
+-                final Map<String, Metadata> mergedSegmentIndex = new LinkedHashMap<>();
+-                var heap = new PriorityQueue<>(getHeapElementComparator());
+-
+-                heap.addAll(getSeedElements(segmentIndexEnumeration));
+-
+-                var last = new HeapElement("", -1);
+-                while (!heap.isEmpty()) {
+-                        var candidate = findNextCandidate(segmentIndexEnumeration, heap, last);
+-                        if (couldNotFindNextElementToProcess(heap, last, candidate)) {
+-                                break;
++                final Map<String, Integer> winner = new HashMap<>();
++                for (int i = 0; i < segments.size(); i++) {
++                        for (var entry : segments.get(i).getIndex().entrySet()) {
++                                final int candidate = i;
++                                winner.merge(entry.getKey(), candidate, (current, ignored) -> {
++                                        var currentInstant = segments.get(current).getIndex().get(entry.getKey())
++                                                .getInstant();
++                                        return entry.getValue().getInstant().isAfter(currentInstant) ? candidate
++                                                : current;
++                                });
+                         }
+-                        var segmentIndex = segmentIndexEnumeration.get(candidate.getIndex()).right;
+-                        var metadata = segmentIndex.getIndex().get(candidate.getId());
+-                        var in = fileIOService.readBytes(
+-                                segmentIndex.getSegment().getSegmentPath(),
+-                                metadata
+-                        );
+-                        mergedSegmentIndex.put(candidate.getId(),
+-                                new Metadata(mergeSegment.length(), in.length, metadata.getInstant()));
+-                        FileUtils.writeByteArrayToFile(mergeSegment, in, true);
+-
+-                        addNextHeapElementForSegment(segmentIndexEnumeration, heap, candidate);
+-                        last = candidate;
+                 }
+-                return mergedSegmentIndex;
+-        }
+ 
+-        private HeapElement findNextCandidate(
+-                List<ImmutablePair<Enumeration<String>, SegmentIndex>> segmentIndexEnumeration,
+-                PriorityQueue<HeapElement> heap, HeapElement last) {
+-                var next = heap.remove();
+-                while (next.getId().equals(last.getId())) {
+-                        addNextHeapElementForSegment(segmentIndexEnumeration, heap, next);
+-                        if (heap.isEmpty()) {
+-                                break;
+-                        }
+-                        next = heap.remove();
+-                }
+-                return next;
+-        }
+-
+-        private boolean couldNotFindNextElementToProcess(PriorityQueue<HeapElement> heap, HeapElement last,
+-                                                         HeapElement next) {
+-                return heap.isEmpty() && next.getId().equals(last.getId());
+-        }
+-
+-        private void addNextHeapElementForSegment(
+-                List<ImmutablePair<Enumeration<String>, SegmentIndex>> segmentIndexEnumeration,
+-                PriorityQueue<HeapElement> heap, HeapElement next) {
+-                var iterator = segmentIndexEnumeration.get(next.getIndex()).left;
+-                if (iterator.hasMoreElements()) {
+-                        heap.add(new HeapElement(iterator.nextElement(), next.getIndex()));
+-                }
+-        }
+-
+-        private LinkedList<HeapElement> getSeedElements(
+-                List<ImmutablePair<Enumeration<String>, SegmentIndex>> segmentIndexEnumeration) {
+-                var firstElements = new LinkedList<HeapElement>();
+-                int itr = 0;
+-                while (itr < segmentIndexEnumeration.size()) {
+-                        var next = new HeapElement(segmentIndexEnumeration.get(itr).left.nextElement(), itr);
+-                        while (isIdPresentInList(firstElements, next.getId())) {
+-                                if (segmentIndexEnumeration.get(itr).left.hasMoreElements()) {
+-                                        next = new HeapElement(segmentIndexEnumeration.get(itr).left.nextElement(),
+-                                                itr);
+-                                } else {
+-                                        break;
++                final Map<String, Metadata> mergedIndex = new HashMap<>(winner.size() * 4 / 3 + 1);
++                final var mergeFile = new File(mergeSegmentPath);
++                long offset = 0;
++                try (var out = new BufferedOutputStream(new FileOutputStream(mergeFile, false), 1 << 16)) {
++                        for (int i = 0; i < segments.size(); i++) {
++                                final int segmentNo = i;
++                                final var segment = segments.get(i);
++                                final var entries = new ArrayList<Map.Entry<String, Metadata>>();
++                                for (var entry : segment.getIndex().entrySet()) {
++                                        if (winner.get(entry.getKey()) == segmentNo) {
++                                                entries.add(entry);
++                                        }
++                                }
++                                if (entries.isEmpty()) {
++                                        continue;
++                                }
++                                // Read in file order so source I/O is sequential.
++                                entries.sort(Comparator.comparingLong(e -> e.getValue().getOffset()));
++                                try (var in = new RandomAccessFile(segment.getSegment().getSegmentPath(), "r")) {
++                                        for (var entry : entries) {
++                                                var metadata = entry.getValue();
++                                                var bytes = new byte[(int) metadata.getSize()];
++                                                in.seek(metadata.getOffset());
++                                                in.readFully(bytes);
++                                                out.write(bytes);
++                                                mergedIndex.put(entry.getKey(),
++                                                        new Metadata(offset, bytes.length, metadata.getInstant()));
++                                                offset += bytes.length;
++                                        }
+                                 }
+                         }
+-                        if (!isIdPresentInList(firstElements, next.getId())) {
+-                                firstElements.add(next);
+-                        }
+-                        itr += 1;
++                } catch (IOException | RuntimeException e) {
++                        // Don't leave a partial merged segment behind.
++                        mergeFile.delete();
++                        throw e;
+                 }
+-                return firstElements;
++                return mergedIndex;
+         }
+-
+ }
+diff --git a/src/main/java/com/lsmdb/service/SegmentService.java b/src/main/java/com/lsmdb/service/SegmentService.java
+index b03dbf8..32ade3d 100644
+--- a/src/main/java/com/lsmdb/service/SegmentService.java
++++ b/src/main/java/com/lsmdb/service/SegmentService.java
+@@ -20,7 +20,8 @@ public class SegmentService {
+                 return new SegmentConfig(segmentConfig.getSegmentsPath(), segmentConfig.getCount());
+         }
+ 
+-        public Segment getNewSegment() {
++        // Called concurrently by memtable flushes and the merge job; must never hand out the same segment number twice.
++        public synchronized Segment getNewSegment() {
+                 segmentConfig.setCount(segmentConfig.getCount() + 1);
+                 var newSegmentName = getSegmentName(segmentConfig.getCount());
+                 var newSegmentPath = getPathForSegment(newSegmentName);
+diff --git a/src/main/java/com/lsmdb/service/WriteAheadLog.java b/src/main/java/com/lsmdb/service/WriteAheadLog.java
+new file mode 100644
+index 0000000..b01315e
+--- /dev/null
++++ b/src/main/java/com/lsmdb/service/WriteAheadLog.java
+@@ -0,0 +1,194 @@
++package com.lsmdb.service;
++
++import com.fasterxml.jackson.databind.ObjectMapper;
++import io.vertx.core.buffer.Buffer;
++import lombok.extern.slf4j.Slf4j;
++
++import java.io.BufferedInputStream;
++import java.io.DataInputStream;
++import java.io.EOFException;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.UncheckedIOException;
++import java.nio.ByteBuffer;
++import java.nio.charset.StandardCharsets;
++import java.time.Instant;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.Comparator;
++import java.util.List;
++
++/**
++ * Segmented write-ahead log. Each memtable generation gets its own log file (walDir/&lt;generation&gt;.log); when
++ * a memtable is flushed to a segment its log file is deleted, so the WAL only ever holds un-flushed writes.
++ * <p>
++ * Record format: [int bodyLen][int idLen][id utf-8][long epochSecond][int nano][payload]. The key and timestamp
++ * are stored explicitly (they come from the request path, not necessarily from the payload).
++ */
++@Slf4j
++public class WriteAheadLog {
++
++        /** Upper bound for a sane record body, used to detect a torn/corrupt tail on replay. */
++        private static final int MAX_BODY = 1 << 20;
++        private static final int LEGACY_RECORD_SIZE = Integer.BYTES + 1000;
++        private static final ObjectMapper MAPPER = new ObjectMapper();
++
++        private final File legacyWal;
++        private final File walDir;
++        private long generation;
++        private File current;
++        private FileOutputStream out;
++
++        public record Entry(String id, Instant timestamp, Buffer payload) {
++        }
++
++        public interface EntryConsumer {
++                void accept(Entry entry);
++        }
++
++        public WriteAheadLog(final String legacyWalPath, final String walDirPath) {
++                this.legacyWal = new File(legacyWalPath);
++                this.walDir = new File(walDirPath);
++        }
++
++        /** Log files left over from a previous run, oldest first (legacy single-file WAL first). */
++        public List<File> existingLogs() {
++                var logs = new ArrayList<File>();
++                if (legacyWal.isFile()) {
++                        logs.add(legacyWal);
++                }
++                logs.addAll(generationLogs());
++                return logs;
++        }
++
++        private List<File> generationLogs() {
++                var files = walDir.listFiles((d, name) -> name.matches("\\d+\\.log"));
++                if (files == null) {
++                        return List.of();
++                }
++                return Arrays.stream(files).sorted(Comparator.comparingLong(WriteAheadLog::generationOf)).toList();
++        }
++
++        private static long generationOf(final File f) {
++                return Long.parseLong(f.getName().substring(0, f.getName().length() - ".log".length()));
++        }
++
++        public static boolean isLegacy(final File f) {
++                return !f.getName().endsWith(".log");
++        }
++
++        /** Opens a fresh log file with a generation newer than any existing one. */
++        public synchronized void open() {
++                if (!walDir.exists() && !walDir.mkdirs()) {
++                        throw new UncheckedIOException(new IOException("Cannot create WAL dir " + walDir));
++                }
++                generation = generationLogs().stream().mapToLong(WriteAheadLog::generationOf).max().orElse(-1) + 1;
++                openCurrent();
++        }
++
++        private void openCurrent() {
++                current = new File(walDir, generation + ".log");
++                try {
++                        out = new FileOutputStream(current, true);
++                } catch (IOException e) {
++                        throw new UncheckedIOException(e);
++                }
++        }
++
++        public synchronized void append(final String id, final Instant timestamp, final Buffer payload)
++                throws IOException {
++                var idBytes = id.getBytes(StandardCharsets.UTF_8);
++                var payloadBytes = payload.getBytes();
++                int bodyLen = Integer.BYTES + idBytes.length + Long.BYTES + Integer.BYTES + payloadBytes.length;
++                var bb = ByteBuffer.allocate(Integer.BYTES + bodyLen);
++                bb.putInt(bodyLen).putInt(idBytes.length).put(idBytes)
++                        .putLong(timestamp.getEpochSecond()).putInt(timestamp.getNano()).put(payloadBytes);
++                out.write(bb.array());
++        }
++
++        /**
++         * Closes the current log and starts a new one. Returns the closed log, which may be deleted once the
++         * memtable it backs has been persisted as a segment.
++         */
++        public synchronized File rotate() {
++                var old = current;
++                try {
++                        out.close();
++                } catch (IOException e) {
++                        log.error("Failed to close WAL " + old, e);
++                }
++                generation++;
++                openCurrent();
++                return old;
++        }
++
++        /** Replays a log file; a torn/corrupt tail (e.g. from a crash mid-append) ends the replay of that file. */
++        public static void replay(final File file, final EntryConsumer consumer) {
++                if (isLegacy(file)) {
++                        replayLegacy(file, consumer);
++                        return;
++                }
++                try (var in = new DataInputStream(new BufferedInputStream(new FileInputStream(file), 1 << 16))) {
++                        while (true) {
++                                int bodyLen;
++                                try {
++                                        bodyLen = in.readInt();
++                                } catch (EOFException eof) {
++                                        return;
++                                }
++                                if (bodyLen <= 0 || bodyLen > MAX_BODY) {
++                                        log.warn("Corrupt WAL record in {}, stopping replay of this file", file);
++                                        return;
++                                }
++                                var body = new byte[bodyLen];
++                                in.readFully(body);
++                                var bb = ByteBuffer.wrap(body);
++                                int idLen = bb.getInt();
++                                if (idLen < 0 || idLen > bodyLen - Integer.BYTES - Long.BYTES - Integer.BYTES) {
++                                        log.warn("Corrupt WAL record in {}, stopping replay of this file", file);
++                                        return;
++                                }
++                                var id = new String(body, Integer.BYTES, idLen, StandardCharsets.UTF_8);
++                                bb.position(Integer.BYTES + idLen);
++                                var ts = Instant.ofEpochSecond(bb.getLong(), bb.getInt());
++                                var payload = Arrays.copyOfRange(body, bb.position(), bodyLen);
++                                consumer.accept(new Entry(id, ts, Buffer.buffer(payload)));
++                        }
++                } catch (EOFException eof) {
++                        log.warn("Torn record at end of WAL {}, ignoring it", file);
++                } catch (IOException e) {
++                        throw new UncheckedIOException(e);
++                }
++        }
++
++        /** Old format: fixed 1004-byte records [int len][payload padded to 1000]; key/timestamp taken from JSON. */
++        private static void replayLegacy(final File file, final EntryConsumer consumer) {
++                try (var in = new DataInputStream(new BufferedInputStream(new FileInputStream(file), 1 << 16))) {
++                        var record = new byte[LEGACY_RECORD_SIZE];
++                        while (true) {
++                                try {
++                                        in.readFully(record);
++                                } catch (EOFException eof) {
++                                        return;
++                                }
++                                try {
++                                        int len = ByteBuffer.wrap(record, 0, Integer.BYTES).getInt();
++                                        if (len <= 0 || len > 1000) {
++                                                continue;
++                                        }
++                                        var payload = Arrays.copyOfRange(record, Integer.BYTES, Integer.BYTES + len);
++                                        var json = MAPPER.readTree(payload);
++                                        var ts = Instant.parse(json.get("timestamp").asText());
++                                        var id = json.get("id").asText();
++                                        consumer.accept(new Entry(id, ts, Buffer.buffer(payload)));
++                                } catch (Exception e) {
++                                        log.warn("Skipping unreadable legacy WAL record in {}", file);
++                                }
++                        }
++                } catch (IOException e) {
++                        throw new UncheckedIOException(e);
++                }
++        }
++}

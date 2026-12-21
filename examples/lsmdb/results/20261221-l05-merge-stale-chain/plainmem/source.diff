@@ -1,0 +1,241 @@
+diff --git a/src/main/java/com/lsmdb/entity/MemTableWrapper.java b/src/main/java/com/lsmdb/entity/MemTableWrapper.java
+index a8cce74..c9ca7cc 100644
+--- a/src/main/java/com/lsmdb/entity/MemTableWrapper.java
++++ b/src/main/java/com/lsmdb/entity/MemTableWrapper.java
+@@ -33,8 +33,9 @@ public class MemTableWrapper {
+         private Deque<SegmentIndex> segmentIndices;
+         private FileIOService fileIOService;
+         private SegmentService segmentService;
+-        private Map<String, ImmutablePair<Instant, Buffer>> memTable;
+-        private Map<String, ImmutablePair<Instant, Buffer>> readOnlyMemTable;
++        // Swapped by the flushing thread and read by every request thread: must be volatile.
++        private volatile Map<String, ImmutablePair<Instant, Buffer>> memTable;
++        private volatile Map<String, ImmutablePair<Instant, Buffer>> readOnlyMemTable;
+ 
+         public MemTableWrapper(
+                 Map<String, ImmutablePair<Instant, Buffer>> memTable,
+@@ -50,15 +51,20 @@ public class MemTableWrapper {
+                 this.memTableHardLimit = inMemoryRecordCntHardLimit;
+         }
+ 
++        /**
++         * Completes once the write is visible to readers. The flush check runs afterwards in the
++         * background so the request that happens to trigger a flush does not wait for it.
++         */
+         public CompletableFuture<Void> persist(final String id, final Instant timestamp, final Buffer payload) {
+-                return supplyAsync(() -> fileIOService.writeAheadLog(payload))
++                final var applied = supplyAsync(() -> fileIOService.writeAheadLog(payload))
+                         .thenAccept(walSuccess -> {
+                                 if (!walSuccess) {
+                                         log.error("Write Ahead Log failed for id: " + id);
+                                 }
+                         })
+-                        .thenRun(() -> put(id, timestamp, payload))
+-                        .thenRunAsync(this::update);
++                        .thenRun(() -> put(id, timestamp, payload));
++                applied.thenRunAsync(this::update);
++                return applied;
+         }
+ 
+         public CompletableFuture<Void> persistCopy(final String id, final Instant timestamp, final Buffer payload) {
+@@ -97,26 +103,47 @@ public class MemTableWrapper {
+         }
+ 
+         private void put(final String id, final Instant timestamp, final Buffer payload) {
+-                var prevTimestamp = get(id).orElse(ImmutablePair.of(timestamp.minusSeconds(1), null)).left;
+-                if (timestamp.isAfter(prevTimestamp) || timestamp.equals(prevTimestamp)) {
+-                        memTable.put(id, ImmutablePair.of(timestamp, payload));
+-                }
++                final var entry = ImmutablePair.of(timestamp, payload);
++                Map<String, ImmutablePair<Instant, Buffer>> target;
++                do {
++                        target = memTable;
++                        // Timestamp of the newest version in the older layers (read-only memtable, segments).
++                        final var olderTimestamp = getFromOlderLayers(id, target).map(p -> p.left).orElse(null);
++                        // Atomic compare-and-set per key, so two concurrent writes of the same id cannot let the
++                        // older timestamp overwrite the newer one.
++                        target.compute(id, (k, current) -> {
++                                final var prev = current != null ? current.left : olderTimestamp;
++                                return prev == null || !timestamp.isBefore(prev) ? entry : current;
++                        });
++                        // If a flush swapped the memtable while we were writing, our entry may have landed in a
++                        // table that has already been persisted (and will be dropped). Apply it again to the
++                        // current memtable; the timestamp check makes this idempotent.
++                } while (target != memTable);
+         }
+ 
+         private Optional<ImmutablePair<Instant, Buffer>> get(final String id) {
+-                return Optional.ofNullable(memTable.get(id))
+-                        .or(() -> Stream.of(readOnlyMemTable)
+-                                .filter(x -> x.containsKey(id))
+-                                .findFirst()
+-                                .map(r -> r.get(id))
+-                        )
++                final var active = memTable;
++                return Optional.ofNullable(active.get(id)).or(() -> getFromOlderLayers(id, active));
++        }
++
++        private Optional<ImmutablePair<Instant, Buffer>> getFromOlderLayers(
++                final String id, final Map<String, ImmutablePair<Instant, Buffer>> active) {
++                return Stream.of(readOnlyMemTable)
++                        .filter(x -> x != active && x.containsKey(id))
++                        .findFirst()
++                        .map(r -> r.get(id))
+                         .or(() -> getDataFromSegments(id));
+         }
+ 
+         private Optional<ImmutablePair<Instant, Buffer>> getDataFromSegments(final String id) {
+-                var segmentIndex =
+-                        segmentIndices.stream().filter(x -> x.getIndex().containsKey(id)).findFirst();
+-                if (segmentIndex.isPresent()) {
++                // A concurrent merge can delete a segment file between picking its index and reading it; the
++                // merged segment is already in segmentIndices by then, so one retry finds the data there.
++                for (int attempt = 0; attempt < 2; attempt++) {
++                        var segmentIndex =
++                                segmentIndices.stream().filter(x -> x.getIndex().containsKey(id)).findFirst();
++                        if (segmentIndex.isEmpty()) {
++                                return Optional.empty();
++                        }
+                         var metadata = segmentIndex.get().getIndex().get(id);
+                         var instant = metadata.getInstant();
+                         var segment = segmentIndex.get().getSegment();
+diff --git a/src/main/java/com/lsmdb/entity/merge/HeapElement.java b/src/main/java/com/lsmdb/entity/merge/HeapElement.java
+index 63950f8..160175b 100644
+--- a/src/main/java/com/lsmdb/entity/merge/HeapElement.java
++++ b/src/main/java/com/lsmdb/entity/merge/HeapElement.java
+@@ -20,7 +20,8 @@ public class HeapElement {
+                 return (e1, e2) -> {
+                         int comparison = e1.getId().compareTo(e2.getId());
+                         if (comparison == 0) {
+-                                return String.valueOf(e1.getIndex()).compareTo(String.valueOf(e2.getIndex()));
++                                // Lower index = newer segment; must win ties. Numeric, not lexicographic ("10" < "2").
++                                return Integer.compare(e1.getIndex(), e2.getIndex());
+                         }
+                         return comparison;
+                 };
+diff --git a/src/main/java/com/lsmdb/service/LSMService.java b/src/main/java/com/lsmdb/service/LSMService.java
+index eee84c4..a411a02 100644
+--- a/src/main/java/com/lsmdb/service/LSMService.java
++++ b/src/main/java/com/lsmdb/service/LSMService.java
+@@ -17,6 +17,7 @@ import java.util.Collections;
+ import java.util.Deque;
+ import java.util.Enumeration;
+ import java.util.List;
++import java.util.TreeSet;
+ import java.util.concurrent.CompletableFuture;
+ import java.util.stream.Collectors;
+ 
+@@ -83,8 +84,10 @@ public class LSMService {
+         }
+ 
+         public List<ImmutablePair<Enumeration<String>, SegmentIndex>> getSegmentIndexEnumeration() {
++                // The k-way merge requires each segment's keys in sorted order; flushed indices are HashMaps.
+                 return indices.stream()
+-                        .map(j -> ImmutablePair.of(Collections.enumeration(j.getIndex().keySet()), j)).toList();
++                        .map(j -> ImmutablePair.of(Collections.enumeration(new TreeSet<>(j.getIndex().keySet())), j))
++                        .toList();
+         }
+ 
+         public CompletableFuture<Void> insert(final String id, final Instant timestamp, final Buffer payload) {
+diff --git a/src/main/java/com/lsmdb/service/MergeService.java b/src/main/java/com/lsmdb/service/MergeService.java
+index 8d0e4cb..363a941 100644
+--- a/src/main/java/com/lsmdb/service/MergeService.java
++++ b/src/main/java/com/lsmdb/service/MergeService.java
+@@ -16,7 +16,6 @@ import java.util.Map;
+ import java.util.PriorityQueue;
+ 
+ import static com.lsmdb.entity.merge.HeapElement.getHeapElementComparator;
+-import static com.lsmdb.entity.merge.HeapElement.isIdPresentInList;
+ 
+ public class MergeService {
+ 
+@@ -89,22 +88,14 @@ public class MergeService {
+ 
+         private LinkedList<HeapElement> getSeedElements(
+                 List<ImmutablePair<Enumeration<String>, SegmentIndex>> segmentIndexEnumeration) {
++                // Seed the heap with the head of every non-empty segment. Duplicate ids across segments are
++                // resolved by the main loop (the newest segment, i.e. the lowest index, is popped first).
+                 var firstElements = new LinkedList<HeapElement>();
+-                int itr = 0;
+-                while (itr < segmentIndexEnumeration.size()) {
+-                        var next = new HeapElement(segmentIndexEnumeration.get(itr).left.nextElement(), itr);
+-                        while (isIdPresentInList(firstElements, next.getId())) {
+-                                if (segmentIndexEnumeration.get(itr).left.hasMoreElements()) {
+-                                        next = new HeapElement(segmentIndexEnumeration.get(itr).left.nextElement(),
+-                                                itr);
+-                                } else {
+-                                        break;
+-                                }
++                for (int itr = 0; itr < segmentIndexEnumeration.size(); itr++) {
++                        var keys = segmentIndexEnumeration.get(itr).left;
++                        if (keys.hasMoreElements()) {
++                                firstElements.add(new HeapElement(keys.nextElement(), itr));
+                         }
+-                        if (!isIdPresentInList(firstElements, next.getId())) {
+-                                firstElements.add(next);
+-                        }
+-                        itr += 1;
+                 }
+                 return firstElements;
+         }
+diff --git a/src/main/java/com/lsmdb/service/SegmentService.java b/src/main/java/com/lsmdb/service/SegmentService.java
+index b03dbf8..b671822 100644
+--- a/src/main/java/com/lsmdb/service/SegmentService.java
++++ b/src/main/java/com/lsmdb/service/SegmentService.java
+@@ -20,7 +20,8 @@ public class SegmentService {
+                 return new SegmentConfig(segmentConfig.getSegmentsPath(), segmentConfig.getCount());
+         }
+ 
+-        public Segment getNewSegment() {
++        // Called from both memtable flushes and the scheduled merge thread; must not hand out the same number twice.
++        public synchronized Segment getNewSegment() {
+                 segmentConfig.setCount(segmentConfig.getCount() + 1);
+                 var newSegmentName = getSegmentName(segmentConfig.getCount());
+                 var newSegmentPath = getPathForSegment(newSegmentName);
+diff --git a/src/main/java/com/vertx/http/HttpHandler.java b/src/main/java/com/vertx/http/HttpHandler.java
+index 9e4412e..2079e5f 100644
+--- a/src/main/java/com/vertx/http/HttpHandler.java
++++ b/src/main/java/com/vertx/http/HttpHandler.java
+@@ -1,6 +1,7 @@
+ package com.vertx.http;
+ 
+ import com.lsmdb.service.LSMService;
++import io.vertx.core.Future;
+ import io.vertx.core.Vertx;
+ import io.vertx.ext.web.RoutingContext;
+ import lombok.extern.slf4j.Slf4j;
+@@ -27,17 +28,24 @@ public class HttpHandler {
+                 final var timestamp = context.pathParam("timestamp");
+                 // TODO : Verify payload for present of timestamp and id
+                 final var payload = context.body().buffer();
+-                vertx.executeBlocking(
+-                        fut -> fut.complete(lsmService.insert(id, Instant.parse(timestamp), payload)),
+-                        false,
+-                        res -> {
+-                                if (res.succeeded()) {
+-                                        context.response().setStatusCode(OK.code()).end();
+-                                } else {
+-                                        context.fail(res.cause());
+-                                }
++                // insert() is asynchronous (it returns before the write is applied). Acknowledge only once the
++                // returned future completes, otherwise a client can read an older value right after its own PUT
++                // returned 200, and write failures are never reported.
++                final Future<Void> write;
++                try {
++                        write = Future.fromCompletionStage(
++                                lsmService.insert(id, Instant.parse(timestamp), payload), vertx.getOrCreateContext());
++                } catch (RuntimeException e) {
++                        context.fail(e);
++                        return;
++                }
++                write.onComplete(res -> {
++                        if (res.succeeded()) {
++                                context.response().setStatusCode(OK.code()).end();
++                        } else {
++                                context.fail(res.cause());
+                         }
+-                );
++                });
+         }
+ 
+         public void handleRead(final RoutingContext context) {

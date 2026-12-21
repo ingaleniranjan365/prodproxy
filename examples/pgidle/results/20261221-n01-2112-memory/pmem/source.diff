@@ -1,0 +1,26 @@
+diff --git a/server.js b/server.js
+index 6d1cdf4..0023922 100644
+--- a/server.js
++++ b/server.js
+@@ -3,14 +3,19 @@ const { Pool } = require('pg')
+ 
+ const PORT = Number(process.env.PORT || 8089)
+ 
+-// Connections are kept warm for five minutes, so a quiet spell doesn't cost a reconnect.
++// In production PostgreSQL is reached through a TCP load balancer that resets connections idle for
++// 120 s. The pool must close idle clients well before that, or the next query after a quiet spell
++// goes out on a connection the load balancer has already killed ("Connection terminated unexpectedly").
++// TCP keepalive is on as well, for load balancers that count keepalive probes as activity.
+ const pool = new Pool({
+   host: process.env.PGHOST || '127.0.0.1',
+   port: Number(process.env.PGPORT || 5545),
+   user: process.env.PGUSER || 'postgres',
+   database: process.env.PGDATABASE || 'accounts_pmem',
+   max: 5,
+-  idleTimeoutMillis: 300000,
++  idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 60000),
++  keepAlive: true,
++  keepAliveInitialDelayMillis: 30000,
+ })
+ pool.on('error', (err) => log('WARN', `idle client error: ${err.message}`))
+ 

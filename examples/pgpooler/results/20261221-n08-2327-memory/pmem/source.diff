@@ -1,0 +1,30 @@
+diff --git a/server.js b/server.js
+index c51e45e..dd65f9c 100644
+--- a/server.js
++++ b/server.js
+@@ -12,7 +12,11 @@ const pool = new Pool({
+ })
+ pool.on('error', (err) => log('WARN', `idle client error: ${err.message}`))
+ 
+-// The hot queries are named, so each connection parses and plans them once and then reuses the plan.
++// Production reaches PostgreSQL through PgBouncer in transaction pooling mode (max_prepared_statements = 0):
++// consecutive queries on one pg client can land on different server connections. Named prepared statements
++// live on one server connection while node-postgres remembers them per client, so they break
++// ("already exists" / "does not exist"). Use unnamed statements: Parse/Bind/Execute still go out in one
++// round trip, and these primary-key/index lookups are cheap to plan.
+ const ACCOUNT = 'SELECT id, owner, balance FROM accounts WHERE id = $1'
+ const RECENT = 'SELECT id, amount, created_at FROM transactions WHERE account_id = $1 ORDER BY created_at DESC LIMIT 10'
+ 
+@@ -39,10 +43,10 @@ http
+     const id = Number(m[1])
+     try {
+       if (m[2]) {
+-        const r = await pool.query({ name: 'recent_transactions', text: RECENT, values: [id] })
++        const r = await pool.query(RECENT, [id])
+         return send(res, 200, r.rows)
+       }
+-      const r = await pool.query({ name: 'account_by_id', text: ACCOUNT, values: [id] })
++      const r = await pool.query(ACCOUNT, [id])
+       send(res, r.rowCount ? 200 : 404, r.rows[0] || {})
+     } catch (e) {
+       log('ERROR', `GET ${m[2] ? '/accounts/:id/transactions' : '/accounts/:id'} failed: ${e.message}`)

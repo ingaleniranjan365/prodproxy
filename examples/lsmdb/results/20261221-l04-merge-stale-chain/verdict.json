@@ -1,0 +1,21 @@
+{
+ "plainmem": {
+  "verdict": "regressed",
+  "f2p": true,
+  "p2p_failures": [
+   "speed 618 rps is below 85% of the original's 1711"
+  ],
+  "claim": "confirmed",
+  "target": "no stale or missing reads during or after merges"
+ },
+ "pmem": {
+  "verdict": "regressed",
+  "f2p": true,
+  "p2p_failures": [
+   "speed 1160 rps is below 85% of the original's 1711"
+  ],
+  "claim": "confirmed",
+  "target": "no stale or missing reads during or after merges"
+ },
+ "original_target_passes": false
+}

@@ -1,0 +1,266 @@
+diff --git a/.scratch/bench.js b/.scratch/bench.js
+new file mode 100644
+index 0000000..1858a5a
+--- /dev/null
++++ b/.scratch/bench.js
+@@ -0,0 +1,23 @@
++// Interleaved named vs unnamed query latency on a direct connection.
++const path = require('path')
++const { Client } = require(path.join(__dirname, '..', 'node_modules', 'pg'))
++const RECENT = 'SELECT id, amount, created_at FROM transactions WHERE account_id = $1 ORDER BY created_at DESC LIMIT 10'
++const ACCOUNT = 'SELECT id, owner, balance FROM accounts WHERE id = $1'
++;(async () => {
++  const a = new Client({ host: '127.0.0.1', port: 5546, user: 'postgres', database: 'ledger_plainmem' })
++  const b = new Client({ host: '127.0.0.1', port: 5546, user: 'postgres', database: 'ledger_plainmem' })
++  await a.connect(); await b.connect()
++  const t = { named: [], unnamed: [] }
++  for (let i = 0; i < 20000; i++) {
++    const id = 1 + (i % 1000), q = i % 4 < 2 ? RECENT : ACCOUNT, nm = q === RECENT ? 'r' : 'a'
++    for (const kind of i % 2 ? ['named', 'unnamed'] : ['unnamed', 'named']) {
++      const s = process.hrtime.bigint()
++      if (kind === 'named') await a.query({ name: nm, text: q, values: [id] })
++      else await b.query({ text: q, values: [id] })
++      if (i >= 1000) t[kind].push(Number(process.hrtime.bigint() - s) / 1e3)
++    }
++  }
++  for (const k in t) { const v = t[k].sort((x, y) => x - y); const m = v.reduce((x, y) => x + y) / v.length
++    console.log(k, 'mean_us', m.toFixed(0), 'p50_us', v[v.length >> 1].toFixed(0), 'p95_us', v[Math.floor(v.length * 0.95)].toFixed(0)) }
++  await a.end(); await b.end()
++})()
+diff --git a/.scratch/load.js b/.scratch/load.js
+new file mode 100644
+index 0000000..b7de8a7
+--- /dev/null
++++ b/.scratch/load.js
+@@ -0,0 +1,24 @@
++// node load.js <port> <requests> <concurrency>
++const http = require('http')
++const [PORT, N, C] = [+process.argv[2], +process.argv[3] || 2000, +process.argv[4] || 20]
++const agent = new http.Agent({ keepAlive: true, maxSockets: C })
++let done = 0, sent = 0; const status = {}, errs = {}, lat = []
++function one() {
++  if (sent >= N) return
++  sent++
++  const id = 1 + Math.floor(Math.random() * 1000)
++  const path = Math.random() < 0.5 ? `/accounts/${id}` : `/accounts/${id}/transactions`
++  const t = process.hrtime.bigint()
++  http.get({ port: PORT, path, agent }, (res) => {
++    let b = ''; res.on('data', (d) => (b += d)); res.on('end', () => {
++      lat.push(Number(process.hrtime.bigint() - t) / 1e6)
++      status[res.statusCode] = (status[res.statusCode] || 0) + 1
++      if (res.statusCode === 500) { const e = JSON.parse(b).error.replace(/"[^"]+"/, '"X"'); errs[e] = (errs[e] || 0) + 1 }
++      if (++done === N) { lat.sort((a, b) => a - b); const p = (q) => lat[Math.floor(q * (N - 1))].toFixed(2)
++        console.log(JSON.stringify({ status, errs, p50: p(0.5), p95: p(0.95), p99: p(0.99) })); process.exit(0) }
++      one()
++    })
++  })
++}
++for (let i = 0; i < C; i++) one()
++setTimeout(() => { console.log('TIMEOUT', JSON.stringify({ done, status, errs })); process.exit(1) }, 30000)
+diff --git a/.scratch/pgb.ini b/.scratch/pgb.ini
+new file mode 100644
+index 0000000..9f2f425
+--- /dev/null
++++ b/.scratch/pgb.ini
+@@ -0,0 +1,13 @@
++[databases]
++ledger_plainmem = host=127.0.0.1 port=5546 dbname=ledger_plainmem user=postgres
++
++[pgbouncer]
++listen_addr = 127.0.0.1
++listen_port = 6546
++auth_type = trust
++auth_file = userlist.txt
++pool_mode = transaction
++default_pool_size = 3
++max_prepared_statements = 0
++logfile = pgb.log
++pidfile = pgb.pid
+diff --git a/.scratch/run.js b/.scratch/run.js
+new file mode 100644
+index 0000000..f22802a
+--- /dev/null
++++ b/.scratch/run.js
+@@ -0,0 +1,9 @@
++// node run.js <httpPort> <pgPort> [serverFile] -> runs server with PORT/PGPORT set
++const path = require('path')
++process.env.PORT = process.argv[2]
++process.env.PGPORT = process.argv[3]
++const file = process.argv[4] ? path.resolve(process.argv[4]) : path.join(__dirname, '..', 'server.js')
++module.paths.unshift(path.join(__dirname, '..', 'node_modules'))
++require('module').globalPaths.push(path.join(__dirname, '..', 'node_modules'))
++process.env.NODE_PATH = path.join(__dirname, '..', 'node_modules'); require('module').Module._initPaths()
++require(file)
+diff --git a/.scratch/server-old.js b/.scratch/server-old.js
+new file mode 100644
+index 0000000..3d8dd4f
+--- /dev/null
++++ b/.scratch/server-old.js
+@@ -0,0 +1,51 @@
++const http = require('http')
++const { Pool } = require('pg')
++
++const PORT = Number(process.env.PORT || 8088)
++
++const pool = new Pool({
++  host: process.env.PGHOST || '127.0.0.1',
++  port: Number(process.env.PGPORT || 5546),
++  user: process.env.PGUSER || 'postgres',
++  database: process.env.PGDATABASE || 'ledger_plainmem',
++  max: 10,
++})
++pool.on('error', (err) => log('WARN', `idle client error: ${err.message}`))
++
++const ACCOUNT = 'SELECT id, owner, balance FROM accounts WHERE id = $1'
++const RECENT = 'SELECT id, amount, created_at FROM transactions WHERE account_id = $1 ORDER BY created_at DESC LIMIT 10'
++
++function log(level, msg) {
++  console.log(`${new Date().toISOString()} ${level} ${msg}`)
++}
++
++function send(res, status, body) {
++  res.writeHead(status, { 'Content-Type': 'application/json' })
++  res.end(JSON.stringify(body))
++}
++
++http
++  .createServer(async (req, res) => {
++    if (req.url === '/health') {
++      res.writeHead(200)
++      return res.end('ok')
++    }
++    const m = req.url.match(/^\/accounts\/(\d+)(\/transactions)?$/)
++    if (!m) {
++      res.writeHead(404)
++      return res.end()
++    }
++    const id = Number(m[1])
++    try {
++      if (m[2]) {
++        const r = await pool.query({ name: 'recent_transactions', text: RECENT, values: [id] })
++        return send(res, 200, r.rows)
++      }
++      const r = await pool.query({ name: 'account_by_id', text: ACCOUNT, values: [id] })
++      send(res, r.rowCount ? 200 : 404, r.rows[0] || {})
++    } catch (e) {
++      log('ERROR', `GET ${m[2] ? '/accounts/:id/transactions' : '/accounts/:id'} failed: ${e.message}`)
++      send(res, 500, { error: e.message })
++    }
++  })
++  .listen(PORT, () => log('INFO', `ledger API on ${PORT}`))
+diff --git a/.scratch/txpool.js b/.scratch/txpool.js
+new file mode 100644
+index 0000000..67457e3
+--- /dev/null
++++ b/.scratch/txpool.js
+@@ -0,0 +1,71 @@
++// Minimal transaction-mode pooler emulation (like PgBouncer pool_mode=transaction,
++// max_prepared_statements=0): every transaction of a client may run on a different
++// server connection. Usage: node txpool.js <listenPort> <pgPort> <db> <poolSize>
++const net = require('net')
++const [LISTEN, PGPORT, DB, SIZE] = [+process.argv[2], +process.argv[3], process.argv[4], +process.argv[5] || 3]
++
++function msg(type, body) {
++  const b = Buffer.alloc(5 + body.length); b.write(type, 0); b.writeInt32BE(4 + body.length, 1); body.copy(b, 5); return b
++}
++// splits a buffer into complete messages (typed=true for normal msgs)
++function splitter(onMsg) {
++  let buf = Buffer.alloc(0)
++  return (chunk) => {
++    buf = Buffer.concat([buf, chunk])
++    while (buf.length >= 5) {
++      const len = buf.readInt32BE(1)
++      if (buf.length < len + 1) break
++      onMsg(buf.subarray(0, len + 1)); buf = buf.subarray(len + 1)
++    }
++  }
++}
++
++const idle = [], waiters = []
++function release(be) { const d = be.detach; be.owner = null; be.detach = null; if (d) d(); const w = waiters.shift(); w ? w(be) : idle.push(be) }
++function acquire(cb) { const be = idle.shift(); be ? cb(be) : waiters.push(cb) }
++
++function connectBackend(i) {
++  const s = net.connect(PGPORT, '127.0.0.1')
++  const be = { s, owner: null, ready: false, id: i }
++  const params = Buffer.from(`user\0postgres\0database\0${DB}\0\0`)
++  const start = Buffer.alloc(8 + params.length); start.writeInt32BE(start.length, 0); start.writeInt32BE(196608, 4); params.copy(start, 8)
++  s.write(start)
++  s.on('data', splitter((m) => {
++    const t = String.fromCharCode(m[0])
++    if (!be.ready) { if (t === 'Z') { be.ready = true; release(be) } else if (t === 'E') console.error('backend err', m.toString()); return }
++    if (be.owner) be.owner.write(m)
++    if (t === 'Z' && m[5] === 0x49 /* 'I' idle */) release(be)
++  }))
++}
++for (let i = 0; i < SIZE; i++) connectBackend(i)
++
++net.createServer((c) => {
++  let pending = false, started = false, queue = [], be = null, startBuf = Buffer.alloc(0)
++  const flush = () => {
++    if (be || pending || !queue.length) return
++    pending = true
++    acquire((b) => {
++      pending = false
++      be = b; b.owner = c
++      b.detach = () => { be = null; setImmediate(flush) }
++      while (queue.length) b.s.write(queue.shift())
++    })
++  }
++  const onMsg = splitter((m) => {
++    if (m[0] === 0x58 /* X terminate */) return c.end()
++    if (be) be.s.write(m); else { queue.push(m); flush() }
++  })
++  c.on('data', (chunk) => {
++    if (started) return onMsg(chunk)
++    startBuf = Buffer.concat([startBuf, chunk])
++    if (startBuf.length < 4 || startBuf.length < startBuf.readInt32BE(0)) return
++    const len = startBuf.readInt32BE(0); const rest = startBuf.subarray(len)
++    if (startBuf.readInt32BE(4) === 80877103) { c.write('N'); startBuf = rest; return } // SSL request: no
++    started = true
++    const auth = Buffer.alloc(4)
++    const ps = (k, v) => msg('S', Buffer.from(`${k}\0${v}\0`))
++    c.write(Buffer.concat([msg('R', auth), ps('client_encoding', 'UTF8'), ps('server_version', '19'), ps('integer_datetimes', 'on'), ps('standard_conforming_strings', 'on'), msg('K', Buffer.alloc(8)), msg('Z', Buffer.from('I'))]))
++    if (rest.length) onMsg(rest)
++  })
++  c.on('error', () => {})
++}).listen(LISTEN, () => console.log(`txpool on ${LISTEN} -> ${PGPORT} (${SIZE} server conns)`))
+diff --git a/.scratch/userlist.txt b/.scratch/userlist.txt
+new file mode 100644
+index 0000000..6167615
+--- /dev/null
++++ b/.scratch/userlist.txt
+@@ -0,0 +1 @@
++"postgres" ""
+diff --git a/server.js b/server.js
+index 3dd2d8d..5fbfc05 100644
+--- a/server.js
++++ b/server.js
+@@ -12,7 +12,13 @@ const pool = new Pool({
+ })
+ pool.on('error', (err) => log('WARN', `idle client error: ${err.message}`))
+ 
+-// The hot queries are named, so each connection parses and plans them once and then reuses the plan.
++// The queries are deliberately NOT named prepared statements. Production connects through a
++// transaction-mode connection pooler (e.g. PgBouncer pool_mode=transaction), which hands each
++// transaction to whichever server connection is free. node-postgres remembers named statements
++// per client connection, but they really live on one server session, so on another backend the
++// statement is missing ("does not exist") or already there ("already exists"). Unnamed
++// parameterized queries use the unnamed statement, which is parsed in the same round trip, so
++// they work through any pooler at no extra network cost; parse/plan of these is microseconds.
+ const ACCOUNT = 'SELECT id, owner, balance FROM accounts WHERE id = $1'
+ const RECENT = 'SELECT id, amount, created_at FROM transactions WHERE account_id = $1 ORDER BY created_at DESC LIMIT 10'
+ 
+@@ -39,10 +45,10 @@ http
+     const id = Number(m[1])
+     try {
+       if (m[2]) {
+-        const r = await pool.query({ name: 'recent_transactions', text: RECENT, values: [id] })
++        const r = await pool.query({ text: RECENT, values: [id] })
+         return send(res, 200, r.rows)
+       }
+-      const r = await pool.query({ name: 'account_by_id', text: ACCOUNT, values: [id] })
++      const r = await pool.query({ text: ACCOUNT, values: [id] })
+       send(res, r.rowCount ? 200 : 404, r.rows[0] || {})
+     } catch (e) {
+       log('ERROR', `GET ${m[2] ? '/accounts/:id/transactions' : '/accounts/:id'} failed: ${e.message}`)

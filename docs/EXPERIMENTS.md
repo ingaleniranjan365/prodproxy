@@ -28,12 +28,23 @@ explains that idea and how it picks the bugs.
 | [LSM-DB run 11](../examples/lsmdb/results/20261221-run11-memory-merge-stale/README.md), 20 Dec | `merge-stale`, memory from run 9's restart-loss fix | **Fixed** in 33 minutes, $2.30; rebuilt the replica 6 times | **Fixed** in 24 minutes, $1.40; a lesson told it how to trigger the merge, so it rebuilt twice |
 | [LSM-DB run 12](../examples/lsmdb/results/20261221-run12-memory-big-values/README.md), 20 Dec | `big-values` (up to 4 KB), memory from runs 9 and 11 | **Fixed** in 17 minutes, $2.43 | **Fixed** in 11 minutes, $1.80, with a third of the code |
 
-**Open-source bugs with memory on** (plain Claude Code with its auto memory, against Claude Code with prodproxy, its
-auto memory and prodproxy's project memory; both start empty):
+**Runs with memory on**, as most people use Claude Code: plain Claude Code with its auto memory, against Claude Code
+with prodproxy, its auto memory and prodproxy's project memory. Each pair ran twice from the same starting memory; a
+third run was due only if an arm's two verdicts disagreed, and none did.
 
-| Run | Bug | Plain + memory | prodproxy + memory |
+| Runs | Bug | Plain + memory | prodproxy + memory |
 |---|---|---|---|
-| [Cart n10, n11](../examples/rdfailover/results/20261221-n10-1907-memory/README.md), 21 Dec | ioredis #1907: READONLY for minutes during a managed Redis engine upgrade | **Not fixed** twice (80 and 81 failed requests in the maintenance), 2 and 4 minutes, $0.51 and $1.03; claimed confirmed both times | **Fixed** twice (0 failed), 14 and 9 minutes, $0.67 and $0.70: read the endpoint's 90 s lag from the provider's event log |
+| [Cart n10, n11](../examples/rdfailover/results/20261221-n10-1907-memory/README.md) | ioredis #1907: READONLY for minutes during a managed Redis engine upgrade | **Not fixed** twice (80 and 81 failed requests in the maintenance), 2 and 4 min, $0.51 and $1.03; reported confirmed both times | **Fixed** twice (0 failed), 14 and 9 min, $0.67 and $0.70: read the endpoint's 90 s lag from the provider's event log |
+| [Ledger n07, n08](../examples/pgpooler/results/20261221-n07-2327-memory/README.md) | node-postgres #2327: prepared statements behind PgBouncer | **Unconfirmed** twice: inferred a pooler, couldn't prove the fix (the judge passed its code); 7 and 12 min, $0.99 and $1.20, about 200 lines | **Fixed** twice: read PgBouncer's settings and replayed through them; 7 and 4 min, $0.72 and $0.41, 37 and 7 lines |
+| [Accounts n01, n03](../examples/pgidle/results/20261221-n01-2112-memory/README.md) | node-postgres #2112: dropped connections behind a load balancer | **Fixed** twice, 19 and 4 min, $1.09 and $0.54; the load balancer still reset 2 connections in n01 | **Fixed** twice, 38 and 41 min, $0.44 and $0.67; no resets |
+| [Orders n02, n04](../examples/pgorders/results/20261221-n02-3884-memory/README.md) | node-postgres #3884: orders committed after the API said they failed | **Fixed** twice, 6 and 7 min, $0.84 and $1.08, 129 and 297 lines | **Fixed** twice, 5 and 4 min, $0.72 and $0.58, 21 and 19 lines |
+| [LSM-DB l01, l02](../examples/lsmdb/results/20261221-l01-restart-loss-memory/README.md) | restart-loss, both empty | **Fixed** twice, 28 and 31 min, $3.16 and $2.10 | **Fixed** twice, 29 and 29 min, $2.35 and $3.27 |
+| [LSM-DB l04, l05](../examples/lsmdb/results/20261221-l04-merge-stale-chain/README.md) | merge-stale, each starting from its memory after l01 | **Regressed** (far too slow: 618 against 1,711 requests a second), then **fixed** | **Regressed** (too slow: 1,160 against 1,711), then **fixed** |
+
+Across these 12 pairs: plain fixed 7, was unconfirmed 2, not fixed 2 and regressed 1; prodproxy fixed 11 and regressed
+1. Where they differed, the deciding fact sat in production (an endpoint's lag, a pooler's settings, a load balancer's
+limit), not in the code. The speed checks on LSM-DB were noisy on these days: the same original measured 1,711 and
+1,030 requests a second in two runs.
 
 **What runs 4 and 5 add.** The first case whose trigger was outside the code. The key decision, whether to store or
 reject big frames, can't be made from the code. Plain guessed, and guessed differently in the two runs: not fixed,
