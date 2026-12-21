@@ -407,6 +407,7 @@ def work(n: int) -> None:
     that fails MAX_ATTEMPTS times is set aside. With SUITE_AUTO_PULL=1 it also waits for new items instead of exiting.
     A file named PAUSE in the state folder holds the queue (anyone with access to the folder can pause it remotely)."""
     done_now, fails, tried, paused = 0, 0, set(), False
+    waiting: set = set()  # items skipped for a missing program; checked again after the next item runs
     keep = os.environ.get("SUITE_AUTO_PULL") == "1"
     while done_now < n:
         if (SUITE / "PAUSE").exists():
@@ -426,24 +427,26 @@ def work(n: int) -> None:
         st = state()
         adopt(st)
         # read the queue again every time, so items added while the runner works are picked up
-        item = next((it for it in queue() if it["queue_id"] not in tried
+        item = next((it for it in queue() if it["queue_id"] not in tried and it["queue_id"] not in waiting
                      and st.get(it["queue_id"], {}).get("status") not in FINISHED), None)
         if item is None:
             if not keep:
                 break
             log(f"nothing to run now; looking again in {PAUSE_S // 60} minutes")
             time.sleep(PAUSE_S)
-            tried = set()
+            tried, waiting = set(), set()
             continue
         qid = item["queue_id"]
-        tried.add(qid)
         missing = [c for c in PREREQS.get(item["runner"], []) if not shutil.which(c)]
         if missing:
             if st.get(qid, {}).get("status") != "waiting":
                 log(f"{qid}: waiting: needs {', '.join(missing)} on this machine (macOS: brew install {' '.join(missing)})")
             st.setdefault(qid, {}).update(status="waiting", why=f"needs {', '.join(missing)}")
             save(st)
+            waiting.add(qid)
             continue
+        tried.add(qid)
+        waiting = set()  # an item is about to run: waiting items get another look before the next one
         attempts = st.get(qid, {}).get("attempts", 0) + 1
         sweep()
         ok = run_item(item, st)

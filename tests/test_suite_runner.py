@@ -169,4 +169,14 @@ with contextlib.redirect_stdout(io.StringIO()) as b2:
 st = runner.state()
 assert st["w1"]["status"] == "waiting" and "attempts" not in st["w1"] and st["g2"]["status"] == "done", (st["w1"], st["g2"])
 assert "brew install no-such-program-xyz" in b2.getvalue()
+
+# once the program is installed, a waiting item runs before the items queued after it that haven't started
+runner.PREREQS["needsprog"] = []
+queue.write_text("""queue_id,stage,case_id,runner,scenario,arms,signals_from,memory,purpose
+w1,0,x,needsprog,merge-stale,plainmem pmem,,empty,needed a program, now there
+g3,0,oss-x,lsmdb,merge-stale,plainmem pmem,,empty,works
+""")
+with contextlib.redirect_stdout(io.StringIO()):
+    runner.work(1)
+assert runner.state()["w1"]["status"] == "done", runner.state()["w1"]
 print("ALL OK (suite runner)")
