@@ -26,6 +26,8 @@ c02,0,oss-clickhouse-go-1464,chscale,1464,plainmem pmem,reuse,empty,"run 2 of 2;
 c03,if-disagree,oss-clickhouse-go-1464,chscale,1464,plainmem pmem,reuse,empty,third run only if an arm's two verdicts disagree
 n15,0,oss-node-postgres-2327,pgpooler,2327,plain prodproxy,reuse,,"node-postgres #2327 with memory off: does n07 and n08's result hold without memory?"
 n16,0,oss-node-postgres-2327,pgpooler,2327,plain prodproxy,reuse,,"run 2 of 2 with memory off"
+c04,0,oss-clickhouse-go-1464,chscale,1464,plain prodproxy,reuse,,"clickhouse-go #1464 with memory off: does c01 and c02's result hold without memory?"
+c05,0,oss-clickhouse-go-1464,chscale,1464,plain prodproxy,reuse,,"run 2 of 2 with memory off"
 l02,0,lsmdb-restart-loss,lsmdb,restart-loss,plainmem pmem,reuse,empty,"run 2 of 2; starts exactly as run 1 did (empty)"
 l03,if-disagree,lsmdb-restart-loss,lsmdb,restart-loss,plainmem pmem,reuse,empty,third run only if an arm's two verdicts disagree
 l04,0,lsmdb-merge-stale,lsmdb,merge-stale,plainmem pmem,reuse,"seed:lsmdb-1,record:lsmdb-2","next bug in the chain: each arm starts from its own memory after restart-loss (lsmdb-1); its end state is frozen as lsmdb-2; run 1 of 2"
