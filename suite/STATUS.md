@@ -42,7 +42,12 @@ Details: [EXPERIMENTS.md](../docs/EXPERIMENTS.md).
 
 ## Running now
 
-- The pilot queue (q001–q004) ran on 20 Dec; q004, the second memory test, finished overnight.
+- The pilot queue (q001–q004) ran on 20 Dec. The two memory tests ([run 11](../examples/lsmdb/results/20261221-run11-memory-merge-stale/README.md),
+  [run 12](../examples/lsmdb/results/20261221-run12-memory-big-values/README.md)): both arms fixed both bugs, and
+  the arm with memory was 27% and 35% faster and 39% and 26% cheaper.
+- The queue stopped at 23:55 on 20 Dec: q004 left an LSM-DB server on port 8082, so n01 and n02 stopped at their
+  port check before any agent ran. The runner now clears such leftovers before each item; n01 and n02 run again when
+  it's restarted.
 - From 21 Dec the queue runs the study's arms, **plainmem** (Claude Code with its auto memory) and **pmem** (prodproxy
   with auto memory and project memory), as registered in [STUDY_PLAN.md](../docs/STUDY_PLAN.md):
   - n01–n06: node-postgres #2112 and #3884, twice each (a third time if an arm's verdicts disagree). First task on

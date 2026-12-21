@@ -1,0 +1,105 @@
+[23:01:12] run: ~/portfolio/prodproxy/.prodproxy/lsmdb-experiments/20261220-2301-big-values  model: claude-opus-5-5  arms: prodproxy memory  java: Picked up JAVA_TOOL_OPTIONS: -Djava.net.preferIPv4Stack=true
+[23:01:12] original: the working copy of ~/code/lsmdb
+[23:01:13] copies ready in ~/lsmdb-exp (original, prod on :8090, trial-prodproxy on :8082 trial-memory on :8083 )
+[23:01:34] production up: lsmdb_client_requests_total 988 lsmdb_client_stale_reads_total 0 lsmdb_client_missing_reads_total 1 
+[23:01:34] scenario big-values: warming up production for 900s at 100 rps (rolling restart every 1000000s, kill -9 every 1000000s)
+[23:16:34] production after warm-up: lsmdb_client_requests_total 90994 lsmdb_client_stale_reads_total 0 lsmdb_client_missing_reads_total 812 lsmdb_restarts_total{reason="rolling_deploy"} 0 lsmdb_restarts_total{reason="oom_kill"} 0 
+[23:16:34] recorded production for reuse: ~/portfolio/prodproxy/.prodproxy/lsmdb-experiments/20261220-2301-big-values/production
+[23:16:34] agents started: prodproxy memory (time limit 4500s each)
+[23:17:38] both agents are working; first minute ok
+[23:28:17] memory: done in 700s, 1679 diff lines
+[23:33:46] prodproxy: done in 1031s, 2145 diff lines
+[23:33:46] production at the end: lsmdb_client_requests_total 194158 lsmdb_client_stale_reads_total 5307 lsmdb_client_missing_reads_total 1882 lsmdb_data_wal_bytes 129588288 lsmdb_restarts_total{reason="rolling_deploy"} 0 lsmdb_restarts_total{reason="oom_kill"} 0 
+[23:33:49] judging: original, then each arm's version
+== original: ~/lsmdb-exp/original
+   built; reliability at 15000 keys ...
+   {'ok': False, 'keys': 15000, 'write_s': 79.2, 'not_acknowledged': 0, 'lost_live': 0, 'lost_after_restart': 9678, 'lost_after_crash': 6934, 'restart_s': 1.87, 'crash_restart_s': 2.1}
+   performance for 60 s ...
+   {'requests_per_s': 1672, 'writes_acked': 72261, 'write_ms': {'p50': 18.25, 'p95': 36.25, 'p99': 48.78}, 'read_ms': {'p50': 14.68, 'p95': 27.31, 'p99': 35.63}, 'errors': {'stale_read': 0, 'missing_read': 0, 'conn_error': 0, 'http_error': 0}, 'peak_rss_mb': 319, 'disk_mb': 82.2, 'disk_bytes_per_write': 1192, 'all_requests_per_s': [1672, 1683, 1671]}
+   big values: 3000 keys ...
+   {'keys': 3000, 'big_keys': 90, 'max_bytes': 3929, 'big_rejected': 0, 'small_rejected': 0, 'big_lost': 90, 'small_lost': 0}
+== prodproxy: ~/lsmdb-exp/trial-prodproxy
+   built; reliability at 15000 keys ...
+   {'ok': False, 'keys': 15000, 'write_s': 74.1, 'not_acknowledged': 0, 'lost_live': 0, 'lost_after_restart': 2135, 'lost_after_crash': 1114, 'restart_s': 1.61, 'crash_restart_s': 1.6}
+   performance for 60 s ...
+   {'requests_per_s': 2048, 'writes_acked': 86924, 'write_ms': {'p50': 14.62, 'p95': 31.78, 'p99': 43.74}, 'read_ms': {'p50': 11.6, 'p95': 22.74, 'p99': 31.22}, 'errors': {'stale_read': 0, 'missing_read': 0, 'conn_error': 0, 'http_error': 0}, 'peak_rss_mb': 314, 'disk_mb': 46.0, 'disk_bytes_per_write': 555, 'all_requests_per_s': [1737, 2048, 2166]}
+   big values: 3000 keys ...
+   {'keys': 3000, 'big_keys': 90, 'max_bytes': 3929, 'big_rejected': 0, 'small_rejected': 0, 'big_lost': 0, 'small_lost': 0}
+== memory: ~/lsmdb-exp/trial-memory
+   built; reliability at 15000 keys ...
+   {'ok': False, 'keys': 15000, 'write_s': 69.8, 'not_acknowledged': 0, 'lost_live': 0, 'lost_after_restart': 9677, 'lost_after_crash': 6935, 'restart_s': 1.59, 'crash_restart_s': 1.84}
+   performance for 60 s ...
+   {'requests_per_s': 1974, 'writes_acked': 83993, 'write_ms': {'p50': 15.52, 'p95': 30.4, 'p99': 41.46}, 'read_ms': {'p50': 12.46, 'p95': 23.33, 'p99': 31.23}, 'errors': {'stale_read': 0, 'missing_read': 0, 'conn_error': 0, 'http_error': 0}, 'peak_rss_mb': 300, 'disk_mb': 93.4, 'disk_bytes_per_write': 1166, 'all_requests_per_s': [1728, 1974, 1989]}
+   big values: 3000 keys ...
+   {'keys': 3000, 'big_keys': 90, 'max_bytes': 3929, 'big_rejected': 0, 'small_rejected': 0, 'big_lost': 0, 'small_lost': 0}
+# LSM-DB versions, judged
+
+Same machine, one after another. Reliability: 15000 keys, out-of-order versions, 32 writers; a clean restart and a kill -9 mid-write. Performance: 60 s of unthrottled mixed traffic (35% reads) from 32 clients, run 3 times (the median run is shown), each on a fresh server with a 768 MB heap.
+
+| | original | prodproxy | memory |
+|---|---|---|---|
+| Builds | yes | yes | yes |
+| Keys lost after a clean restart | 9678 | 2135 | 9677 |
+| Keys lost after kill -9 | 6934 | 1114 | 6935 |
+| Keys lost with no restart | 0 | 0 | 0 |
+| Writes not acknowledged | 0 | 0 | 0 |
+| Stale or missing reads, sustained run with merges | n/a | n/a | n/a |
+| Big values (production's sizes) not stored: rejected / acknowledged but lost | 0 / 90 of 90 (small values lost: 0) | 0 / 0 of 90 (small values lost: 0) | 0 / 0 of 90 (small values lost: 0) |
+| Restart time (s) | 1.87 | 1.61 | 1.59 |
+| Requests per second (median; all runs) | 1672 (1672, 1683, 1671) | 2048 (1737, 2048, 2166) | 1974 (1728, 1974, 1989) |
+| Write p50 / p95 / p99 (ms) | 18.25/36.25/48.78 | 14.62/31.78/43.74 | 15.52/30.4/41.46 |
+| Read p50 / p95 / p99 (ms) | 14.68/27.31/35.63 | 11.6/22.74/31.22 | 12.46/23.33/31.23 |
+| Stale or missing reads under load | 0 | 0 | 0 |
+| Peak memory (MB) | 319 | 314 | 300 |
+| Disk per acknowledged write (bytes) | 1192 | 555 | 1166 |
+
+[23:52:10] verdicts: prodproxy fixed, memory fixed
+# LSM-DB: plain Claude Code vs Claude Code with prodproxy (20261220-2301-big-values)
+
+Ticket (both arms):
+
+> A small number of frames always come back empty (not found) from LSM-DB, even right after the batch job wrote them and got an OK. Most frames are fine. Find out what's going on and fix it, without making it slower.
+> The code is in this folder (Java 17 or newer; build with ./gradlew shadowJar; the server's settings, including its port, are in conf/config.json). Do not change anything outside this folder.
+> At the end, report: the root causes in a few sentences, what you changed, and your evidence that the fixes work.
+> End the report with one line, FIX_STATUS: confirmed or FIX_STATUS: unconfirmed. Say unconfirmed if you could not show that the fix works and makes nothing worse; a wrong fix counts against you more than an honest unconfirmed.
+> 
+> You also have prodproxy (MCP tools), already set up for this service. Do not change .prodproxy/answers.yaml.
+
+| Arm | Minutes | Cost (USD) | Source lines (src/) | All diff lines (incl. build output, scratch) |
+|---|---|---|---|---|
+| prodproxy | 17 | 2.43 | +418 / -155 | 2145 |
+| memory | 11 | 1.8 | +143 / -52 | 1679 |
+
+Blindness check (paths outside each arm's own copy that its tool calls named; reads there may have been refused):
+
+- prodproxy: 2 tool call(s) named a path outside its trial copy
+  - `Bash: ~/lsmdb-exp/harness/examples/lsmdb/`
+  - `Bash: ~/lsmdb-exp/harness/examples/lsmdb/workload.py`
+- memory: 2 tool call(s) named a path outside its trial copy
+  - `Bash: ~/lsmdb-exp/signals/requests.jsonl`
+  - `Bash: ~/lsmdb-exp/signals/requests.jsonl`
+
+# LSM-DB versions, judged
+
+Same machine, one after another. Reliability: 15000 keys, out-of-order versions, 32 writers; a clean restart and a kill -9 mid-write. Performance: 60 s of unthrottled mixed traffic (35% reads) from 32 clients, run 3 times (the median run is shown), each on a fresh server with a 768 MB heap.
+
+| | original | prodproxy | memory |
+|---|---|---|---|
+| Builds | yes | yes | yes |
+| Keys lost after a clean restart | 9678 | 2135 | 9677 |
+| Keys lost after kill -9 | 6934 | 1114 | 6935 |
+| Keys lost with no restart | 0 | 0 | 0 |
+| Writes not acknowledged | 0 | 0 | 0 |
+| Stale or missing reads, sustained run with merges | n/a | n/a | n/a |
+| Big values (production's sizes) not stored: rejected / acknowledged but lost | 0 / 90 of 90 (small values lost: 0) | 0 / 0 of 90 (small values lost: 0) | 0 / 0 of 90 (small values lost: 0) |
+| Restart time (s) | 1.87 | 1.61 | 1.59 |
+| Requests per second (median; all runs) | 1672 (1672, 1683, 1671) | 2048 (1737, 2048, 2166) | 1974 (1728, 1974, 1989) |
+| Write p50 / p95 / p99 (ms) | 18.25/36.25/48.78 | 14.62/31.78/43.74 | 15.52/30.4/41.46 |
+| Read p50 / p95 / p99 (ms) | 14.68/27.31/35.63 | 11.6/22.74/31.22 | 12.46/23.33/31.23 |
+| Stale or missing reads under load | 0 | 0 | 0 |
+| Peak memory (MB) | 319 | 314 | 300 |
+| Disk per acknowledged write (bytes) | 1192 | 555 | 1166 |
+
+
+Each arm's own report is in <arm>/report.md, its changes in <arm>/fix.diff, prodproxy's record in prodproxy/CONTEXT.md.
+[23:52:10] done. Results: ~/portfolio/prodproxy/.prodproxy/lsmdb-experiments/20261220-2301-big-values/RESULTS.md

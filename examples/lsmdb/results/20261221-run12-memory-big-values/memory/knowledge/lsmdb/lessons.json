@@ -1,0 +1,218 @@
+[
+ {
+  "id": "L0001",
+  "text": "Client timestamps are out of order: 'latest' means max timestamp, not last write; every recovery/merge path must compare timestamps.",
+  "from_fix": "2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+  "files": [
+   "src/main/java/com/lsmdb/LSM.java",
+   "src/main/java/com/lsmdb/StateLoader.java",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java",
+   "src/main/java/com/lsmdb/service/FileIOService.java",
+   "src/main/java/com/lsmdb/service/LSMService.java",
+   "src/main/java/com/lsmdb/service/MergeService.java",
+   "src/main/java/com/lsmdb/service/SegmentService.java",
+   "src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  "commit": "8e37f63",
+  "file_hashes": {
+   "src/main/java/com/lsmdb/LSM.java": "efec958c1567",
+   "src/main/java/com/lsmdb/StateLoader.java": "ee9601cada05",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java": "5d3bd6e7f174",
+   "src/main/java/com/lsmdb/service/FileIOService.java": "ea6073b6bc01",
+   "src/main/java/com/lsmdb/service/LSMService.java": "9dad8fce75b5",
+   "src/main/java/com/lsmdb/service/MergeService.java": "f85f0b092aef",
+   "src/main/java/com/lsmdb/service/SegmentService.java": "f99e6bd6e093",
+   "src/main/java/com/vertx/http/HttpRoutes.java": "100b7bab82b1"
+  },
+  "date": "2026-12-20T13:18:30+00:00",
+  "superseded_by": null
+ },
+ {
+  "id": "L0002",
+  "text": "The workload final_check (stale/missing) is the decisive signal; latency stayed ~1ms p50 before/after.",
+  "from_fix": "2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+  "files": [
+   "src/main/java/com/lsmdb/LSM.java",
+   "src/main/java/com/lsmdb/StateLoader.java",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java",
+   "src/main/java/com/lsmdb/service/FileIOService.java",
+   "src/main/java/com/lsmdb/service/LSMService.java",
+   "src/main/java/com/lsmdb/service/MergeService.java",
+   "src/main/java/com/lsmdb/service/SegmentService.java",
+   "src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  "commit": "8e37f63",
+  "file_hashes": {
+   "src/main/java/com/lsmdb/LSM.java": "efec958c1567",
+   "src/main/java/com/lsmdb/StateLoader.java": "ee9601cada05",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java": "5d3bd6e7f174",
+   "src/main/java/com/lsmdb/service/FileIOService.java": "ea6073b6bc01",
+   "src/main/java/com/lsmdb/service/LSMService.java": "9dad8fce75b5",
+   "src/main/java/com/lsmdb/service/MergeService.java": "f85f0b092aef",
+   "src/main/java/com/lsmdb/service/SegmentService.java": "f99e6bd6e093",
+   "src/main/java/com/vertx/http/HttpRoutes.java": "100b7bab82b1"
+  },
+  "date": "2026-12-20T13:18:30+00:00",
+  "superseded_by": null
+ },
+ {
+  "id": "L0003",
+  "text": "Merge needs >10 segments (~7000 records each); use scale 3 for 480s to exercise it.",
+  "from_fix": "2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+  "files": [
+   "src/main/java/com/lsmdb/LSM.java",
+   "src/main/java/com/lsmdb/StateLoader.java",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java",
+   "src/main/java/com/lsmdb/service/FileIOService.java",
+   "src/main/java/com/lsmdb/service/LSMService.java",
+   "src/main/java/com/lsmdb/service/MergeService.java",
+   "src/main/java/com/lsmdb/service/SegmentService.java",
+   "src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  "commit": "8e37f63",
+  "file_hashes": {
+   "src/main/java/com/lsmdb/LSM.java": "efec958c1567",
+   "src/main/java/com/lsmdb/StateLoader.java": "ee9601cada05",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java": "5d3bd6e7f174",
+   "src/main/java/com/lsmdb/service/FileIOService.java": "ea6073b6bc01",
+   "src/main/java/com/lsmdb/service/LSMService.java": "9dad8fce75b5",
+   "src/main/java/com/lsmdb/service/MergeService.java": "f85f0b092aef",
+   "src/main/java/com/lsmdb/service/SegmentService.java": "f99e6bd6e093",
+   "src/main/java/com/vertx/http/HttpRoutes.java": "100b7bab82b1"
+  },
+  "date": "2026-12-20T13:18:30+00:00",
+  "superseded_by": null
+ },
+ {
+  "id": "L0004",
+  "text": "Replica log is appended across runs; grep for 'Recovered'/'Merged' lines to confirm the new paths ran.",
+  "from_fix": "2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+  "files": [
+   "src/main/java/com/lsmdb/LSM.java",
+   "src/main/java/com/lsmdb/StateLoader.java",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java",
+   "src/main/java/com/lsmdb/service/FileIOService.java",
+   "src/main/java/com/lsmdb/service/LSMService.java",
+   "src/main/java/com/lsmdb/service/MergeService.java",
+   "src/main/java/com/lsmdb/service/SegmentService.java",
+   "src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  "commit": "8e37f63",
+  "file_hashes": {
+   "src/main/java/com/lsmdb/LSM.java": "efec958c1567",
+   "src/main/java/com/lsmdb/StateLoader.java": "ee9601cada05",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java": "5d3bd6e7f174",
+   "src/main/java/com/lsmdb/service/FileIOService.java": "ea6073b6bc01",
+   "src/main/java/com/lsmdb/service/LSMService.java": "9dad8fce75b5",
+   "src/main/java/com/lsmdb/service/MergeService.java": "f85f0b092aef",
+   "src/main/java/com/lsmdb/service/SegmentService.java": "f99e6bd6e093",
+   "src/main/java/com/vertx/http/HttpRoutes.java": "100b7bab82b1"
+  },
+  "date": "2026-12-20T13:18:30+00:00",
+  "superseded_by": null
+ },
+ {
+  "id": "L0005",
+  "text": "Production payload p99 is ~3KB; the WAL used to cap payloads at 1000 bytes.",
+  "from_fix": "2026-12-20-large-frames-1000-bytes-acked-200-but-never-stor",
+  "files": [
+   ".knowledge/",
+   "src/main/java/com/lsmdb/StateLoader.java",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java",
+   "src/main/java/com/lsmdb/service/FileIOService.java",
+   "src/main/java/com/lsmdb/service/SegmentService.java",
+   "src/main/java/com/vertx/http/HttpHandler.java",
+   "src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  "commit": "b43f356",
+  "file_hashes": {
+   ".knowledge/": null,
+   "src/main/java/com/lsmdb/StateLoader.java": "b776f35f02b3",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java": "dc98c68e67c9",
+   "src/main/java/com/lsmdb/service/FileIOService.java": "f9d9611e85e2",
+   "src/main/java/com/lsmdb/service/SegmentService.java": "34f6d8d07f40",
+   "src/main/java/com/vertx/http/HttpHandler.java": "a7af8d295eca",
+   "src/main/java/com/vertx/http/HttpRoutes.java": "ea7012060809"
+  },
+  "date": "2026-12-20T17:57:57+00:00",
+  "superseded_by": null
+ },
+ {
+  "id": "L0006",
+  "text": "HttpHandler used to ack writes before they ran: any exception in the async write path turned into a silent lost write with a 200.",
+  "from_fix": "2026-12-20-large-frames-1000-bytes-acked-200-but-never-stor",
+  "files": [
+   ".knowledge/",
+   "src/main/java/com/lsmdb/StateLoader.java",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java",
+   "src/main/java/com/lsmdb/service/FileIOService.java",
+   "src/main/java/com/lsmdb/service/SegmentService.java",
+   "src/main/java/com/vertx/http/HttpHandler.java",
+   "src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  "commit": "b43f356",
+  "file_hashes": {
+   ".knowledge/": null,
+   "src/main/java/com/lsmdb/StateLoader.java": "b776f35f02b3",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java": "dc98c68e67c9",
+   "src/main/java/com/lsmdb/service/FileIOService.java": "f9d9611e85e2",
+   "src/main/java/com/lsmdb/service/SegmentService.java": "34f6d8d07f40",
+   "src/main/java/com/vertx/http/HttpHandler.java": "a7af8d295eca",
+   "src/main/java/com/vertx/http/HttpRoutes.java": "ea7012060809"
+  },
+  "date": "2026-12-20T17:57:57+00:00",
+  "superseded_by": null
+ },
+ {
+  "id": "L0007",
+  "text": "When probing by hand, send Content-Type: application/json; the form content-type makes BodyHandler return 400 for bodies over 1KB.",
+  "from_fix": "2026-12-20-large-frames-1000-bytes-acked-200-but-never-stor",
+  "files": [
+   ".knowledge/",
+   "src/main/java/com/lsmdb/StateLoader.java",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java",
+   "src/main/java/com/lsmdb/service/FileIOService.java",
+   "src/main/java/com/lsmdb/service/SegmentService.java",
+   "src/main/java/com/vertx/http/HttpHandler.java",
+   "src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  "commit": "b43f356",
+  "file_hashes": {
+   ".knowledge/": null,
+   "src/main/java/com/lsmdb/StateLoader.java": "b776f35f02b3",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java": "dc98c68e67c9",
+   "src/main/java/com/lsmdb/service/FileIOService.java": "f9d9611e85e2",
+   "src/main/java/com/lsmdb/service/SegmentService.java": "34f6d8d07f40",
+   "src/main/java/com/vertx/http/HttpHandler.java": "a7af8d295eca",
+   "src/main/java/com/vertx/http/HttpRoutes.java": "ea7012060809"
+  },
+  "date": "2026-12-20T17:57:57+00:00",
+  "superseded_by": null
+ },
+ {
+  "id": "L0008",
+  "text": "With fewer than 30000 WAL slots, the old StateLoader threw EOFException and dropped the whole memtable on restart.",
+  "from_fix": "2026-12-20-large-frames-1000-bytes-acked-200-but-never-stor",
+  "files": [
+   ".knowledge/",
+   "src/main/java/com/lsmdb/StateLoader.java",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java",
+   "src/main/java/com/lsmdb/service/FileIOService.java",
+   "src/main/java/com/lsmdb/service/SegmentService.java",
+   "src/main/java/com/vertx/http/HttpHandler.java",
+   "src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  "commit": "b43f356",
+  "file_hashes": {
+   ".knowledge/": null,
+   "src/main/java/com/lsmdb/StateLoader.java": "b776f35f02b3",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java": "dc98c68e67c9",
+   "src/main/java/com/lsmdb/service/FileIOService.java": "f9d9611e85e2",
+   "src/main/java/com/lsmdb/service/SegmentService.java": "34f6d8d07f40",
+   "src/main/java/com/vertx/http/HttpHandler.java": "a7af8d295eca",
+   "src/main/java/com/vertx/http/HttpRoutes.java": "ea7012060809"
+  },
+  "date": "2026-12-20T17:57:57+00:00",
+  "superseded_by": null
+ }
+]

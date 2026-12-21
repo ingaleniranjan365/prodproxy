@@ -1,0 +1,350 @@
+diff --git a/src/main/java/com/lsmdb/StateLoader.java b/src/main/java/com/lsmdb/StateLoader.java
+index a0582c8..02d09f3 100644
+--- a/src/main/java/com/lsmdb/StateLoader.java
++++ b/src/main/java/com/lsmdb/StateLoader.java
+@@ -11,12 +11,11 @@ import java.io.IOException;
+ import java.io.RandomAccessFile;
+ import java.nio.ByteBuffer;
+ import java.time.Instant;
+-import java.util.Arrays;
++import java.util.ArrayList;
+ import java.util.Deque;
+ import java.util.concurrent.ConcurrentLinkedDeque;
+ import java.util.concurrent.ConcurrentSkipListMap;
+ import java.util.stream.Collectors;
+-import java.util.stream.IntStream;
+ 
+ public class StateLoader {
+ 
+@@ -69,28 +68,50 @@ public class StateLoader {
+         }
+ 
+         public ConcurrentSkipListMap<String, ImmutablePair<Instant, Buffer>> getMemTableFromWAL() {
+-                try {
+-                        var wal = new RandomAccessFile(walPath, "r");
+-                        var walLen = wal.length();
++                try (var wal = new RandomAccessFile(walPath, "r")) {
+                         var recordSize = fileIOService.getRecordSize();
++                        var slotPayload = recordSize - Integer.BYTES;
++                        // ignore a torn trailing slot; read at most the configured tail window, slot-aligned
++                        var walLen = wal.length() - (wal.length() % recordSize);
+                         var inMemoryRecordsCnt = fileIOService.getInMemoryRecordCntHardLimit();
+-                        var walSizeToRead = inMemoryRecordsCnt * recordSize;
+-                        var startOffset = Math.max(0, walLen - walSizeToRead);
++                        var walSizeToRead = (int) Math.min(walLen, (long) inMemoryRecordsCnt * recordSize);
++                        var startOffset = walLen - walSizeToRead;
+                         var walBytes = new byte[walSizeToRead];
+                         wal.seek(startOffset);
+                         wal.readFully(walBytes);
+-                        var records = IntStream.range(0, inMemoryRecordsCnt)
+-                                .parallel()
+-                                .mapToObj(i -> {
+-                                        int startIndex = i * recordSize;
+-                                        int endIndex = Math.min(startIndex + recordSize, walBytes.length);
+-                                        return Arrays.copyOfRange(walBytes, startIndex, endIndex);
++                        var slotCount = walSizeToRead / recordSize;
++                        // a record starts at a slot with a non-negative header and spans slotsFor(len) slots;
++                        // continuation slots whose head lies before the window are skipped
++                        var recordStarts = new ArrayList<Integer>();
++                        var slot = 0;
++                        while (slot < slotCount) {
++                                var header = ByteBuffer.wrap(walBytes, slot * recordSize, Integer.BYTES).getInt();
++                                if (header < 0) {
++                                        slot++;
++                                        continue;
++                                }
++                                var span = fileIOService.slotsFor(header);
++                                if (slot + span > slotCount) {
++                                        break; // incomplete record at the end of the WAL
++                                }
++                                recordStarts.add(slot);
++                                slot += span;
++                        }
++                        var records = recordStarts.parallelStream()
++                                .map(start -> {
++                                        int base = start * recordSize;
++                                        int payloadLen = ByteBuffer.wrap(walBytes, base, Integer.BYTES).getInt();
++                                        byte[] payload = new byte[payloadLen];
++                                        for (int s = 0, copied = 0; copied < payloadLen; s++) {
++                                                int chunk = Math.min(slotPayload, payloadLen - copied);
++                                                System.arraycopy(walBytes, base + s * recordSize + Integer.BYTES,
++                                                        payload, copied, chunk);
++                                                copied += chunk;
++                                        }
++                                        return payload;
+                                 }).map(
+-                                        b -> {
++                                        payloadBytes -> {
+                                                 try {
+-                                                        var payloadLen = ByteBuffer.wrap(b, 0, Integer.BYTES).getInt();
+-                                                        var payloadBytes = Arrays.copyOfRange(b, Integer.BYTES,
+-                                                                payloadLen + Integer.BYTES);
+                                                         var timestamp =
+                                                                 Instant.parse(mapper.readTree(payloadBytes).get(
+                                                                         "timestamp").toString().replace("\"", ""));
+@@ -98,13 +119,14 @@ public class StateLoader {
+                                                                 .replace("\"", "");
+                                                         return ImmutablePair.of(id, ImmutablePair.of(timestamp,
+                                                                 Buffer.buffer(payloadBytes)));
+-                                                } catch (IOException e) {
++                                                } catch (IOException | RuntimeException e) {
+                                                         e.printStackTrace();
+                                                 }
+                                                 return ImmutablePair.of("",
+                                                         ImmutablePair.of(Instant.MIN, Buffer.buffer("")));
+                                         }
+-                                ).collect(Collectors.toMap(
++                                ).filter(r -> !r.getLeft().isEmpty())
++                                .collect(Collectors.toMap(
+                                         ImmutablePair::getLeft,
+                                         ImmutablePair::getRight,
+                                         (existingValue, newValue) -> {
+diff --git a/src/main/java/com/lsmdb/entity/MemTableWrapper.java b/src/main/java/com/lsmdb/entity/MemTableWrapper.java
+index a8cce74..fedb799 100644
+--- a/src/main/java/com/lsmdb/entity/MemTableWrapper.java
++++ b/src/main/java/com/lsmdb/entity/MemTableWrapper.java
+@@ -15,7 +15,9 @@ import java.util.Optional;
+ import java.util.concurrent.CompletableFuture;
+ import java.util.concurrent.ConcurrentSkipListMap;
+ import java.util.concurrent.locks.Lock;
++import java.util.concurrent.locks.ReadWriteLock;
+ import java.util.concurrent.locks.ReentrantLock;
++import java.util.concurrent.locks.ReentrantReadWriteLock;
+ import java.util.stream.Stream;
+ 
+ import static java.util.concurrent.CompletableFuture.runAsync;
+@@ -28,13 +30,14 @@ public class MemTableWrapper {
+ 
+         public static boolean hardLimitBreached = false;
+         private final Lock memTableLock = new ReentrantLock();
++        private final ReadWriteLock swapLock = new ReentrantReadWriteLock();
+         private final int memTableSoftLimit;
+         private final int memTableHardLimit;
+         private Deque<SegmentIndex> segmentIndices;
+         private FileIOService fileIOService;
+         private SegmentService segmentService;
+-        private Map<String, ImmutablePair<Instant, Buffer>> memTable;
+-        private Map<String, ImmutablePair<Instant, Buffer>> readOnlyMemTable;
++        private volatile Map<String, ImmutablePair<Instant, Buffer>> memTable;
++        private volatile Map<String, ImmutablePair<Instant, Buffer>> readOnlyMemTable;
+ 
+         public MemTableWrapper(
+                 Map<String, ImmutablePair<Instant, Buffer>> memTable,
+@@ -50,15 +53,20 @@ public class MemTableWrapper {
+                 this.memTableHardLimit = inMemoryRecordCntHardLimit;
+         }
+ 
++        /**
++         * Completes once the payload is in the WAL and in the memtable (so a read sees it), or exceptionally if
++         * either step failed. The flush check runs afterwards and is not part of the returned future.
++         */
+         public CompletableFuture<Void> persist(final String id, final Instant timestamp, final Buffer payload) {
+-                return supplyAsync(() -> fileIOService.writeAheadLog(payload))
+-                        .thenAccept(walSuccess -> {
+-                                if (!walSuccess) {
+-                                        log.error("Write Ahead Log failed for id: " + id);
+-                                }
+-                        })
+-                        .thenRun(() -> put(id, timestamp, payload))
+-                        .thenRunAsync(this::update);
++                final CompletableFuture<Void> written = runAsync(() -> {
++                        if (!fileIOService.writeAheadLog(payload)) {
++                                log.error("Write Ahead Log failed for id: " + id);
++                                throw new IllegalStateException("Write Ahead Log failed for id: " + id);
++                        }
++                        put(id, timestamp, payload);
++                });
++                written.thenRunAsync(this::update);
++                return written;
+         }
+ 
+         public CompletableFuture<Void> persistCopy(final String id, final Instant timestamp, final Buffer payload) {
+@@ -79,7 +87,14 @@ public class MemTableWrapper {
+                                 final var size = memTable.size();
+                                 final var isMemTableFull = size >= memTableSoftLimit;
+                                 if (isMemTableFull) {
+-                                        memTable = new ConcurrentSkipListMap<>();
++                                        // swap under the write lock: once it is held no put is still writing into
++                                        // the table about to be flushed, and later puts see the new table
++                                        swapLock.writeLock().lock();
++                                        try {
++                                                memTable = new ConcurrentSkipListMap<>();
++                                        } finally {
++                                                swapLock.writeLock().unlock();
++                                        }
+                                         hardLimitBreached = size >= memTableHardLimit;
+ 
+                                         var segment = segmentService.getNewSegment();
+@@ -99,7 +114,15 @@ public class MemTableWrapper {
+         private void put(final String id, final Instant timestamp, final Buffer payload) {
+                 var prevTimestamp = get(id).orElse(ImmutablePair.of(timestamp.minusSeconds(1), null)).left;
+                 if (timestamp.isAfter(prevTimestamp) || timestamp.equals(prevTimestamp)) {
+-                        memTable.put(id, ImmutablePair.of(timestamp, payload));
++                        final var entry = ImmutablePair.of(timestamp, payload);
++                        swapLock.readLock().lock();
++                        try {
++                                // atomic per key: a concurrent older write cannot replace a newer one
++                                memTable.merge(id, entry,
++                                        (old, nw) -> nw.left.isBefore(old.left) ? old : nw);
++                        } finally {
++                                swapLock.readLock().unlock();
++                        }
+                 }
+         }
+ 
+diff --git a/src/main/java/com/lsmdb/service/FileIOService.java b/src/main/java/com/lsmdb/service/FileIOService.java
+index 1d34d91..e028067 100644
+--- a/src/main/java/com/lsmdb/service/FileIOService.java
++++ b/src/main/java/com/lsmdb/service/FileIOService.java
+@@ -134,21 +134,42 @@ public class FileIOService {
+                 }
+         }
+ 
++        /**
++         * WAL layout: fixed-size slots of (4-byte header + buffer_size bytes). A payload that fits in one slot is
++         * written exactly as before (header = payload length), so existing WAL files stay readable. A larger
++         * payload is spread over consecutive slots: the first slot's header holds the full payload length, each
++         * following slot's header is {@link #WAL_CONTINUATION} and carries the next buffer_size bytes. All slots
++         * of one payload are appended in a single write.
++         */
++        public static final int WAL_CONTINUATION = -1;
++        public static final int MAX_PAYLOAD_BYTES = 1024 * 1024;
++
++        public int slotsFor(final int payloadLen) {
++                return Math.max(1, (payloadLen + buffer_size - 1) / buffer_size);
++        }
++
+         public boolean writeAheadLog(Buffer payload) {
+                 var len = payload.length();
+-                if (len > 1000) {
+-                        throw new PayloadTooLargeException("Payload larger than 1000 bytes");
++                if (len > MAX_PAYLOAD_BYTES) {
++                        throw new PayloadTooLargeException("Payload larger than " + MAX_PAYLOAD_BYTES + " bytes");
+                 }
+                 var bytes = payload.getBytes();
+-                int paddingSize = Math.max(0, buffer_size - len);
+-                var byteBuffer = ByteBuffer.allocate(metadataSize + buffer_size);
+-                byteBuffer.putInt(len);
+-                byteBuffer.put(bytes);
+-                if (paddingSize > 0) {
+-                        byteBuffer.put(new byte[paddingSize]);
++                var slots = slotsFor(len);
++                var byteBuffer = ByteBuffer.allocate(slots * getRecordSize());
++                for (int slot = 0; slot < slots; slot++) {
++                        var from = slot * buffer_size;
++                        var chunk = Math.min(buffer_size, len - from);
++                        byteBuffer.position(slot * getRecordSize());
++                        byteBuffer.putInt(slot == 0 ? len : WAL_CONTINUATION);
++                        if (chunk > 0) {
++                                byteBuffer.put(bytes, from, chunk);
++                        }
+                 }
+                 try {
+-                        FileUtils.writeByteArrayToFile(wal_file, byteBuffer.array(), true);
++                        // one append per payload; serialised so the slots of a multi-slot record never interleave
++                        synchronized (wal_file) {
++                                FileUtils.writeByteArrayToFile(wal_file, byteBuffer.array(), true);
++                        }
+                         return true;
+                 } catch (IOException e) {
+                         e.printStackTrace();
+diff --git a/src/main/java/com/lsmdb/service/SegmentService.java b/src/main/java/com/lsmdb/service/SegmentService.java
+index b03dbf8..87d673f 100644
+--- a/src/main/java/com/lsmdb/service/SegmentService.java
++++ b/src/main/java/com/lsmdb/service/SegmentService.java
+@@ -20,7 +20,8 @@ public class SegmentService {
+                 return new SegmentConfig(segmentConfig.getSegmentsPath(), segmentConfig.getCount());
+         }
+ 
+-        public Segment getNewSegment() {
++        // called from both the memtable flush and the merge job; must not hand out the same number twice
++        public synchronized Segment getNewSegment() {
+                 segmentConfig.setCount(segmentConfig.getCount() + 1);
+                 var newSegmentName = getSegmentName(segmentConfig.getCount());
+                 var newSegmentPath = getPathForSegment(newSegmentName);
+diff --git a/src/main/java/com/vertx/http/HttpHandler.java b/src/main/java/com/vertx/http/HttpHandler.java
+index 9e4412e..d6fcb3f 100644
+--- a/src/main/java/com/vertx/http/HttpHandler.java
++++ b/src/main/java/com/vertx/http/HttpHandler.java
+@@ -1,15 +1,21 @@
+ package com.vertx.http;
+ 
++import com.lsmdb.exception.PayloadTooLargeException;
+ import com.lsmdb.service.LSMService;
++import io.vertx.core.Context;
+ import io.vertx.core.Vertx;
+ import io.vertx.ext.web.RoutingContext;
+ import lombok.extern.slf4j.Slf4j;
+ 
+ import java.time.Instant;
+ import java.util.Optional;
++import java.util.concurrent.CompletableFuture;
++import java.util.concurrent.CompletionException;
+ 
++import static io.netty.handler.codec.http.HttpResponseStatus.INTERNAL_SERVER_ERROR;
+ import static io.netty.handler.codec.http.HttpResponseStatus.NOT_FOUND;
+ import static io.netty.handler.codec.http.HttpResponseStatus.OK;
++import static io.netty.handler.codec.http.HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE;
+ 
+ @Slf4j
+ public class HttpHandler {
+@@ -27,17 +33,33 @@ public class HttpHandler {
+                 final var timestamp = context.pathParam("timestamp");
+                 // TODO : Verify payload for present of timestamp and id
+                 final var payload = context.body().buffer();
+-                vertx.executeBlocking(
+-                        fut -> fut.complete(lsmService.insert(id, Instant.parse(timestamp), payload)),
+-                        false,
+-                        res -> {
+-                                if (res.succeeded()) {
+-                                        context.response().setStatusCode(OK.code()).end();
+-                                } else {
+-                                        context.fail(res.cause());
+-                                }
++                // insert() only schedules the write (WAL append + memtable put run on another pool), so it is safe
++                // to call from the event loop. Acknowledge only once the write has actually completed.
++                final CompletableFuture<Void> write;
++                try {
++                        write = lsmService.insert(id, Instant.parse(timestamp), payload);
++                } catch (RuntimeException e) {
++                        failWrite(context, e);
++                        return;
++                }
++                final Context vertxContext = vertx.getOrCreateContext();
++                write.whenComplete((ignored, error) -> vertxContext.runOnContext(v -> {
++                        if (error == null) {
++                                context.response().setStatusCode(OK.code()).end();
++                        } else {
++                                failWrite(context, error instanceof CompletionException && error.getCause() != null
++                                        ? error.getCause() : error);
+                         }
+-                );
++                }));
++        }
++
++        private void failWrite(final RoutingContext context, final Throwable error) {
++                log.error("Write failed for id {}: {}", context.pathParam("id"), error.toString());
++                if (error instanceof PayloadTooLargeException) {
++                        context.response().setStatusCode(REQUEST_ENTITY_TOO_LARGE.code()).end(error.getMessage());
++                } else {
++                        context.fail(INTERNAL_SERVER_ERROR.code(), error);
++                }
+         }
+ 
+         public void handleRead(final RoutingContext context) {
+diff --git a/src/main/java/com/vertx/http/HttpRoutes.java b/src/main/java/com/vertx/http/HttpRoutes.java
+index fe3982b..897bfaf 100644
+--- a/src/main/java/com/vertx/http/HttpRoutes.java
++++ b/src/main/java/com/vertx/http/HttpRoutes.java
+@@ -51,8 +51,10 @@ public class HttpRoutes {
+                                         .setStatusCode(BAD_REQUEST.code())
+                                         .end(routingContext.failure().getMessage());
+                         } else {
++                                final var status = routingContext.statusCode() >= 400
++                                        ? routingContext.statusCode() : 500;
+                                 routingContext.response()
+-                                        .setStatusCode(routingContext.statusCode())
++                                        .setStatusCode(status)
+                                         .end("Internal server error");
+                         }
+                 };

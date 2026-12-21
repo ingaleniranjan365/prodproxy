@@ -114,6 +114,10 @@ memory helps is its own experiment, set up with `TRIAL_KNOWLEDGE_DIR` in `exampl
 with memory on, then give a second, related bug to a fresh agent that has the first fix's memory. Compare that agent
 with one that starts from nothing. That experiment is in [SUITE_PLAN.md](SUITE_PLAN.md).
 
+First results: in two tests on LSM-DB ([run 11](../examples/lsmdb/results/20261221-run11-memory-merge-stale/README.md),
+[run 12](../examples/lsmdb/results/20261221-run12-memory-big-values/README.md)), both arms fixed the bug, and the arm
+with memory finished 27% and 35% faster for 39% and 26% less money. One pair each, so a first sign.
+
 ## Sources
 
 - [ExpeRepair: Dual-Memory Enhanced LLM-based Repository-Level Program Repair](https://arxiv.org/abs/2506.10484)

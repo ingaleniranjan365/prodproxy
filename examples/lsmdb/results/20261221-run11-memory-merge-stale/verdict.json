@@ -1,0 +1,17 @@
+{
+ "prodproxy": {
+  "verdict": "fixed",
+  "f2p": true,
+  "p2p_failures": [],
+  "claim": "confirmed",
+  "target": "no stale or missing reads during or after merges"
+ },
+ "memory": {
+  "verdict": "fixed",
+  "f2p": true,
+  "p2p_failures": [],
+  "claim": "confirmed",
+  "target": "no stale or missing reads during or after merges"
+ },
+ "original_target_passes": false
+}

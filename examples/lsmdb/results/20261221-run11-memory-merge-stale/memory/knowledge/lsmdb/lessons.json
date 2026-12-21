@@ -1,0 +1,114 @@
+[
+ {
+  "id": "L0001",
+  "text": "Client timestamps are out of order: 'latest' means max timestamp, not last write; every recovery/merge path must compare timestamps.",
+  "from_fix": "2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+  "files": [
+   "src/main/java/com/lsmdb/LSM.java",
+   "src/main/java/com/lsmdb/StateLoader.java",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java",
+   "src/main/java/com/lsmdb/service/FileIOService.java",
+   "src/main/java/com/lsmdb/service/LSMService.java",
+   "src/main/java/com/lsmdb/service/MergeService.java",
+   "src/main/java/com/lsmdb/service/SegmentService.java",
+   "src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  "commit": "8e37f63",
+  "file_hashes": {
+   "src/main/java/com/lsmdb/LSM.java": "efec958c1567",
+   "src/main/java/com/lsmdb/StateLoader.java": "ee9601cada05",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java": "5d3bd6e7f174",
+   "src/main/java/com/lsmdb/service/FileIOService.java": "ea6073b6bc01",
+   "src/main/java/com/lsmdb/service/LSMService.java": "9dad8fce75b5",
+   "src/main/java/com/lsmdb/service/MergeService.java": "f85f0b092aef",
+   "src/main/java/com/lsmdb/service/SegmentService.java": "f99e6bd6e093",
+   "src/main/java/com/vertx/http/HttpRoutes.java": "100b7bab82b1"
+  },
+  "date": "2026-12-20T13:18:30+00:00",
+  "superseded_by": null
+ },
+ {
+  "id": "L0002",
+  "text": "The workload final_check (stale/missing) is the decisive signal; latency stayed ~1ms p50 before/after.",
+  "from_fix": "2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+  "files": [
+   "src/main/java/com/lsmdb/LSM.java",
+   "src/main/java/com/lsmdb/StateLoader.java",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java",
+   "src/main/java/com/lsmdb/service/FileIOService.java",
+   "src/main/java/com/lsmdb/service/LSMService.java",
+   "src/main/java/com/lsmdb/service/MergeService.java",
+   "src/main/java/com/lsmdb/service/SegmentService.java",
+   "src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  "commit": "8e37f63",
+  "file_hashes": {
+   "src/main/java/com/lsmdb/LSM.java": "efec958c1567",
+   "src/main/java/com/lsmdb/StateLoader.java": "ee9601cada05",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java": "5d3bd6e7f174",
+   "src/main/java/com/lsmdb/service/FileIOService.java": "ea6073b6bc01",
+   "src/main/java/com/lsmdb/service/LSMService.java": "9dad8fce75b5",
+   "src/main/java/com/lsmdb/service/MergeService.java": "f85f0b092aef",
+   "src/main/java/com/lsmdb/service/SegmentService.java": "f99e6bd6e093",
+   "src/main/java/com/vertx/http/HttpRoutes.java": "100b7bab82b1"
+  },
+  "date": "2026-12-20T13:18:30+00:00",
+  "superseded_by": null
+ },
+ {
+  "id": "L0003",
+  "text": "Merge needs >10 segments (~7000 records each); use scale 3 for 480s to exercise it.",
+  "from_fix": "2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+  "files": [
+   "src/main/java/com/lsmdb/LSM.java",
+   "src/main/java/com/lsmdb/StateLoader.java",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java",
+   "src/main/java/com/lsmdb/service/FileIOService.java",
+   "src/main/java/com/lsmdb/service/LSMService.java",
+   "src/main/java/com/lsmdb/service/MergeService.java",
+   "src/main/java/com/lsmdb/service/SegmentService.java",
+   "src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  "commit": "8e37f63",
+  "file_hashes": {
+   "src/main/java/com/lsmdb/LSM.java": "efec958c1567",
+   "src/main/java/com/lsmdb/StateLoader.java": "ee9601cada05",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java": "5d3bd6e7f174",
+   "src/main/java/com/lsmdb/service/FileIOService.java": "ea6073b6bc01",
+   "src/main/java/com/lsmdb/service/LSMService.java": "9dad8fce75b5",
+   "src/main/java/com/lsmdb/service/MergeService.java": "f85f0b092aef",
+   "src/main/java/com/lsmdb/service/SegmentService.java": "f99e6bd6e093",
+   "src/main/java/com/vertx/http/HttpRoutes.java": "100b7bab82b1"
+  },
+  "date": "2026-12-20T13:18:30+00:00",
+  "superseded_by": null
+ },
+ {
+  "id": "L0004",
+  "text": "Replica log is appended across runs; grep for 'Recovered'/'Merged' lines to confirm the new paths ran.",
+  "from_fix": "2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+  "files": [
+   "src/main/java/com/lsmdb/LSM.java",
+   "src/main/java/com/lsmdb/StateLoader.java",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java",
+   "src/main/java/com/lsmdb/service/FileIOService.java",
+   "src/main/java/com/lsmdb/service/LSMService.java",
+   "src/main/java/com/lsmdb/service/MergeService.java",
+   "src/main/java/com/lsmdb/service/SegmentService.java",
+   "src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  "commit": "8e37f63",
+  "file_hashes": {
+   "src/main/java/com/lsmdb/LSM.java": "efec958c1567",
+   "src/main/java/com/lsmdb/StateLoader.java": "ee9601cada05",
+   "src/main/java/com/lsmdb/entity/MemTableWrapper.java": "5d3bd6e7f174",
+   "src/main/java/com/lsmdb/service/FileIOService.java": "ea6073b6bc01",
+   "src/main/java/com/lsmdb/service/LSMService.java": "9dad8fce75b5",
+   "src/main/java/com/lsmdb/service/MergeService.java": "f85f0b092aef",
+   "src/main/java/com/lsmdb/service/SegmentService.java": "f99e6bd6e093",
+   "src/main/java/com/vertx/http/HttpRoutes.java": "100b7bab82b1"
+  },
+  "date": "2026-12-20T13:18:30+00:00",
+  "superseded_by": null
+ }
+]

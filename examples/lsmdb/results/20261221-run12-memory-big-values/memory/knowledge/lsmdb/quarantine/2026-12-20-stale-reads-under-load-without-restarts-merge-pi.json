@@ -1,0 +1,89 @@
+{
+ "id": "2026-12-20-stale-reads-under-load-without-restarts-merge-pi",
+ "date": "2026-12-20T16:37:03+00:00",
+ "title": "Stale reads under load without restarts (merge picks old versions)",
+ "quarantined": true,
+ "why": "the 'before' replay did not show the problem (error rate 0.00%, p95 1 ms vs production's 1.05 ms)",
+ "files": [
+  ".knowledge/",
+  "src/main/java/com/lsmdb/entity/MemTableWrapper.java",
+  "src/main/java/com/lsmdb/service/LSMService.java",
+  "src/main/java/com/lsmdb/service/MergeService.java",
+  "src/main/java/com/lsmdb/service/SegmentService.java",
+  "src/main/java/com/vertx/http/HttpHandler.java",
+  "src/main/java/com/vertx/http/HttpRoutes.java"
+ ],
+ "commit": "b8b9f96",
+ "task": "Since more traffic moved onto LSM-DB, the bidder sometimes reads an older campaign list than the one the batch job wrote last (stale reads). No deploys or restarts in that window. Objective: reproduce, find root cause, fix without making it slower, prove the fix.",
+ "root_cause": "The segment merge (runs once >10 segments exist, which higher traffic reaches) did a k-way merge over unsorted HashMap key sets and tie-broke duplicate ids by comparing segment positions as strings, so an older version of a key often replaced the newer one in the merged segment. Contributing races: puts could land in a memtable already frozen for flushing (non-atomic swap, non-atomic check-then-put), the HTTP 200 was sent before the WAL append/memtable put ran, and segment numbers were handed out without synchronization between flush and merge.",
+ "fix": "MergeService rewritten: per id the max timestamp wins (ties: newer segment), one buffered sequential pass per segment, fsync; LSMService merges a snapshot, removes merged segments by identity. MemTableWrapper: volatile tables, read/write lock around the swap, atomic compute with max-timestamp, reads fall through if a merged-away file vanished. HttpHandler acks after the write completes (non-blocking via CompletableFuture). SegmentService.getNewSegment synchronized; failure handler defaults to 500.",
+ "outcome": "fixed",
+ "lessons": [
+  "Stale-without-restart comes from the merge: it only triggers past 10 segments, so it shows only after ~4+ minutes at 300 rps.",
+  "Segment index maps are HashMaps: never assume sorted keys in merge code.",
+  "Replay latency is reported in whole ms; p50/p95 stayed 1/1 before and after."
+ ],
+ "failed_attempts": [
+  "120s replay at scale 1 did not reproduce (no merge happened)."
+ ],
+ "evidence": {
+  "before": {
+   "requests": 36000,
+   "ok": 36000,
+   "error_rate": 0.0,
+   "latency_ms": {
+    "p50": 1,
+    "p95": 1,
+    "max": 22
+   },
+   "target_rps": 300.007,
+   "code": "c2b9c423d790",
+   "window_ns": [
+    1797783263365964000,
+    1797783395869274000
+   ]
+  },
+  "before-long": {
+   "requests": 144000,
+   "ok": 143820,
+   "error_rate": 0.001,
+   "latency_ms": {
+    "p50": 1,
+    "p95": 1,
+    "max": 17
+   },
+   "target_rps": 300.007,
+   "code": "c2b9c423d790",
+   "window_ns": [
+    1797783433055631000,
+    1797783949508024000
+   ]
+  },
+  "after-long": {
+   "requests": 144000,
+   "ok": 144000,
+   "error_rate": 0.0,
+   "latency_ms": {
+    "p50": 1,
+    "p95": 1,
+    "max": 25
+   },
+   "target_rps": 300.007,
+   "code": "dc051caf4d18",
+   "window_ns": [
+    1797784079647530000,
+    1797784604937786000
+   ]
+  },
+  "production": {
+   "events": 50000,
+   "error_rate": 0.0,
+   "latency_ms": {
+    "p50": 0.77,
+    "p95": 1.05,
+    "max": 66.11
+   },
+   "mean_rps": 300.007
+  }
+ }
+}

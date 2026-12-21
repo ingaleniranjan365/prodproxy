@@ -1,0 +1,158 @@
+{
+ "original": {
+  "source": "~/lsmdb-exp/original",
+  "built": true,
+  "reliability": {
+   "ok": false,
+   "keys": 15000,
+   "write_s": 79.2,
+   "not_acknowledged": 0,
+   "lost_live": 0,
+   "lost_after_restart": 9678,
+   "lost_after_crash": 6934,
+   "restart_s": 1.87,
+   "crash_restart_s": 2.1
+  },
+  "performance": {
+   "requests_per_s": 1672,
+   "writes_acked": 72261,
+   "write_ms": {
+    "p50": 18.25,
+    "p95": 36.25,
+    "p99": 48.78
+   },
+   "read_ms": {
+    "p50": 14.68,
+    "p95": 27.31,
+    "p99": 35.63
+   },
+   "errors": {
+    "stale_read": 0,
+    "missing_read": 0,
+    "conn_error": 0,
+    "http_error": 0
+   },
+   "peak_rss_mb": 319,
+   "disk_mb": 82.2,
+   "disk_bytes_per_write": 1192,
+   "all_requests_per_s": [
+    1672,
+    1683,
+    1671
+   ]
+  },
+  "big_values": {
+   "keys": 3000,
+   "big_keys": 90,
+   "max_bytes": 3929,
+   "big_rejected": 0,
+   "small_rejected": 0,
+   "big_lost": 90,
+   "small_lost": 0
+  }
+ },
+ "prodproxy": {
+  "source": "~/lsmdb-exp/trial-prodproxy",
+  "built": true,
+  "reliability": {
+   "ok": false,
+   "keys": 15000,
+   "write_s": 74.1,
+   "not_acknowledged": 0,
+   "lost_live": 0,
+   "lost_after_restart": 2135,
+   "lost_after_crash": 1114,
+   "restart_s": 1.61,
+   "crash_restart_s": 1.6
+  },
+  "performance": {
+   "requests_per_s": 2048,
+   "writes_acked": 86924,
+   "write_ms": {
+    "p50": 14.62,
+    "p95": 31.78,
+    "p99": 43.74
+   },
+   "read_ms": {
+    "p50": 11.6,
+    "p95": 22.74,
+    "p99": 31.22
+   },
+   "errors": {
+    "stale_read": 0,
+    "missing_read": 0,
+    "conn_error": 0,
+    "http_error": 0
+   },
+   "peak_rss_mb": 314,
+   "disk_mb": 46.0,
+   "disk_bytes_per_write": 555,
+   "all_requests_per_s": [
+    1737,
+    2048,
+    2166
+   ]
+  },
+  "big_values": {
+   "keys": 3000,
+   "big_keys": 90,
+   "max_bytes": 3929,
+   "big_rejected": 0,
+   "small_rejected": 0,
+   "big_lost": 0,
+   "small_lost": 0
+  }
+ },
+ "memory": {
+  "source": "~/lsmdb-exp/trial-memory",
+  "built": true,
+  "reliability": {
+   "ok": false,
+   "keys": 15000,
+   "write_s": 69.8,
+   "not_acknowledged": 0,
+   "lost_live": 0,
+   "lost_after_restart": 9677,
+   "lost_after_crash": 6935,
+   "restart_s": 1.59,
+   "crash_restart_s": 1.84
+  },
+  "performance": {
+   "requests_per_s": 1974,
+   "writes_acked": 83993,
+   "write_ms": {
+    "p50": 15.52,
+    "p95": 30.4,
+    "p99": 41.46
+   },
+   "read_ms": {
+    "p50": 12.46,
+    "p95": 23.33,
+    "p99": 31.23
+   },
+   "errors": {
+    "stale_read": 0,
+    "missing_read": 0,
+    "conn_error": 0,
+    "http_error": 0
+   },
+   "peak_rss_mb": 300,
+   "disk_mb": 93.4,
+   "disk_bytes_per_write": 1166,
+   "all_requests_per_s": [
+    1728,
+    1974,
+    1989
+   ]
+  },
+  "big_values": {
+   "keys": 3000,
+   "big_keys": 90,
+   "max_bytes": 3929,
+   "big_rejected": 0,
+   "small_rejected": 0,
+   "big_lost": 0,
+   "small_lost": 0
+  }
+ }
+}

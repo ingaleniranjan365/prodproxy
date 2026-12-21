@@ -20,6 +20,13 @@ explains that idea and how it picks the bugs.
 | [LSM-DB run 9](../examples/lsmdb/results/20261220-run9-restart-loss/README.md), 20 Dec | `restart-loss`, repeated (memory on for prodproxy) | **Fixed** in 26 minutes, no slowdown | **Fixed** in 35 minutes, 7% cheaper, no slowdown; its fix seeds the memory test |
 | [Accounts run 10](../examples/pgidle/results/20261220-run10-2112-blind/README.md), 20 Dec | node-postgres #2112: "Connection terminated unexpectedly" after quiet spells behind a load balancer | **Fixed** in 6 minutes: keepalive plus a retry on dead connections; the load balancer still reset 2 connections, hidden by the retry (208 lines) | **Fixed** in 38 minutes, 44% cheaper: read the load balancer's 120 s limit, kept idle connections under it; 0 resets (8 lines) |
 
+**Memory tests** (both arms use prodproxy; one starts with project memory from an earlier, related fix):
+
+| Run | Bug | prodproxy, no memory | prodproxy with memory |
+|---|---|---|---|
+| [LSM-DB run 11](../examples/lsmdb/results/20261221-run11-memory-merge-stale/README.md), 20 Dec | `merge-stale`, memory from run 9's restart-loss fix | **Fixed** in 33 minutes, $2.30; rebuilt the replica 6 times | **Fixed** in 24 minutes, $1.40; a lesson told it how to trigger the merge, so it rebuilt twice |
+| [LSM-DB run 12](../examples/lsmdb/results/20261221-run12-memory-big-values/README.md), 20 Dec | `big-values` (up to 4 KB), memory from runs 9 and 11 | **Fixed** in 17 minutes, $2.43 | **Fixed** in 11 minutes, $1.80, with a third of the code |
+
 **What runs 4 and 5 add.** The first case whose trigger was outside the code. The key decision, whether to store or
 reject big frames, can't be made from the code. Plain guessed, and guessed differently in the two runs: not fixed,
 then fixed. prodproxy read production's frame sizes and stored the frames both times, in about half the time and for

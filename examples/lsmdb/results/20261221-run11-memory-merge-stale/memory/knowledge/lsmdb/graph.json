@@ -1,0 +1,469 @@
+{
+ "project": "lsmdb",
+ "updated": "2026-12-20T13:18:30+00:00",
+ "nodes": {
+  "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro": {
+   "type": "fix",
+   "title": "Lost/stale data after restarts, unbounded WAL growth",
+   "outcome": "fixed",
+   "date": "2026-12-20"
+  },
+  "kind:durability and restarts": {
+   "type": "kind"
+  },
+  "file:src/main/java/com/lsmdb/LSM.java": {
+   "type": "file"
+  },
+  "file:src/main/java/com/lsmdb/StateLoader.java": {
+   "type": "file"
+  },
+  "file:src/main/java/com/lsmdb/entity/MemTableWrapper.java": {
+   "type": "file"
+  },
+  "file:src/main/java/com/lsmdb/service/FileIOService.java": {
+   "type": "file"
+  },
+  "file:src/main/java/com/lsmdb/service/LSMService.java": {
+   "type": "file"
+  },
+  "file:src/main/java/com/lsmdb/service/MergeService.java": {
+   "type": "file"
+  },
+  "file:src/main/java/com/lsmdb/service/SegmentService.java": {
+   "type": "file"
+  },
+  "file:src/main/java/com/vertx/http/HttpRoutes.java": {
+   "type": "file"
+  },
+  "symbol:FileIOService.rotateWal": {
+   "type": "symbol"
+  },
+  "symbol:LSMService.merge": {
+   "type": "symbol"
+  },
+  "symbol:MemTableWrapper.persist": {
+   "type": "symbol"
+  },
+  "symbol:MemTableWrapper.recover": {
+   "type": "symbol"
+  },
+  "symbol:MemTableWrapper.update": {
+   "type": "symbol"
+  },
+  "symbol:MergeService.merge": {
+   "type": "symbol"
+  },
+  "symbol:SegmentService.getNewSegment": {
+   "type": "symbol"
+  },
+  "symbol:StateLoader.getIndices": {
+   "type": "symbol"
+  },
+  "symbol:StateLoader.replayWal": {
+   "type": "symbol"
+  },
+  "log:a6bee2085a": {
+   "type": "log",
+   "template": "[vert.x-eventloop-thread-<n>] ERROR com.vertx.http.HttpHandler - com.lsmdb.exception.ElementNotFoundException: id - <id> not found!"
+  },
+  "log:da2659c55a": {
+   "type": "log",
+   "template": "java.io.FileNotFoundException: ~/lsmdb-exp/prod-home/data/segments/indices/index-<n> (No such file or directory)"
+  },
+  "log:da87537fe0": {
+   "type": "log",
+   "template": "java.io.EOFException"
+  },
+  "log:0b33f9a952": {
+   "type": "log",
+   "template": "WARNING: sun.misc.Unsafe::allocateMemory will be removed in a future release"
+  },
+  "log:7d3004615b": {
+   "type": "log",
+   "template": "[main] WARN io.netty.resolver.dns.DnsServerAddressStreamProviders - Can not find io.netty.resolver.dns.macos.MacOSDnsServerAddressStreamProvider in the classpath, fallback to system defaults. This may result in incorrect DNS resolutions on MacOS. Check whether you have a dependency on <str>"
+  },
+  "log:d12c40b598": {
+   "type": "log",
+   "template": "WARNING: sun.misc.Unsafe::allocateMemory has been called by io.netty.util.internal.PlatformDependent0$<n> (file:~/lsmdb-exp/prod/build/libs/com.lsmdb-vertx-fat.jar)"
+  },
+  "log:a295a8a20d": {
+   "type": "log",
+   "template": "WARNING: A terminally deprecated method in sun.misc.Unsafe has been called"
+  },
+  "log:314bebb319": {
+   "type": "log",
+   "template": "WARNING: Please consider reporting this to the maintainers of class io.netty.util.internal.PlatformDependent0$<n>"
+  },
+  "log:7168ccfca6": {
+   "type": "log",
+   "template": "[DefaultQuartzScheduler_QuartzSchedulerThread] DEBUG org.quartz.core.QuartzSchedulerThread - batch acquisition of <n> triggers"
+  },
+  "log:1bff742516": {
+   "type": "log",
+   "template": "java.io.FileNotFoundException: ~/lsmdb-exp/prod-home/data/segmentState.json (No such file or directory)"
+  },
+  "log:efc0cefa1e": {
+   "type": "log",
+   "template": "java.io.FileNotFoundException: ~/lsmdb-exp/prod-home/data/wal (No such file or directory)"
+  },
+  "issue:I0001": {
+   "type": "issue",
+   "title": "Lost/stale data after restarts, unbounded WAL growth",
+   "kind": "durability and restarts",
+   "versions": 1,
+   "current": "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro"
+  },
+  "lesson:L0001": {
+   "type": "lesson",
+   "text": "Client timestamps are out of order: 'latest' means max timestamp, not last write; every recovery/merge path must compare timestamps.",
+   "superseded_by": null
+  },
+  "lesson:L0002": {
+   "type": "lesson",
+   "text": "The workload final_check (stale/missing) is the decisive signal; latency stayed ~1ms p50 before/after.",
+   "superseded_by": null
+  },
+  "lesson:L0003": {
+   "type": "lesson",
+   "text": "Merge needs >10 segments (~7000 records each); use scale 3 for 480s to exercise it.",
+   "superseded_by": null
+  },
+  "lesson:L0004": {
+   "type": "lesson",
+   "text": "Replica log is appended across runs; grep for 'Recovered'/'Merged' lines to confirm the new paths ran.",
+   "superseded_by": null
+  }
+ },
+ "edges": [
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "is",
+   "kind:durability and restarts"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "file:src/main/java/com/lsmdb/LSM.java"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "file:src/main/java/com/lsmdb/StateLoader.java"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "file:src/main/java/com/lsmdb/entity/MemTableWrapper.java"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "file:src/main/java/com/lsmdb/service/FileIOService.java"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "file:src/main/java/com/lsmdb/service/LSMService.java"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "file:src/main/java/com/lsmdb/service/MergeService.java"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "file:src/main/java/com/lsmdb/service/SegmentService.java"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "file:src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "symbol:FileIOService.rotateWal"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "symbol:LSMService.merge"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "symbol:MemTableWrapper.persist"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "symbol:MemTableWrapper.recover"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "symbol:MemTableWrapper.update"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "symbol:MergeService.merge"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "symbol:SegmentService.getNewSegment"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "symbol:StateLoader.getIndices"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "changed",
+   "symbol:StateLoader.replayWal"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "showed",
+   "log:a6bee2085a"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "showed",
+   "log:da2659c55a"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "showed",
+   "log:da87537fe0"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "showed",
+   "log:0b33f9a952"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "showed",
+   "log:7d3004615b"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "showed",
+   "log:d12c40b598"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "showed",
+   "log:a295a8a20d"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "showed",
+   "log:314bebb319"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "showed",
+   "log:7168ccfca6"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "showed",
+   "log:1bff742516"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "showed",
+   "log:efc0cefa1e"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "version of",
+   "issue:I0001"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "taught",
+   "lesson:L0001"
+  ],
+  [
+   "lesson:L0001",
+   "about",
+   "file:src/main/java/com/lsmdb/LSM.java"
+  ],
+  [
+   "lesson:L0001",
+   "about",
+   "file:src/main/java/com/lsmdb/StateLoader.java"
+  ],
+  [
+   "lesson:L0001",
+   "about",
+   "file:src/main/java/com/lsmdb/entity/MemTableWrapper.java"
+  ],
+  [
+   "lesson:L0001",
+   "about",
+   "file:src/main/java/com/lsmdb/service/FileIOService.java"
+  ],
+  [
+   "lesson:L0001",
+   "about",
+   "file:src/main/java/com/lsmdb/service/LSMService.java"
+  ],
+  [
+   "lesson:L0001",
+   "about",
+   "file:src/main/java/com/lsmdb/service/MergeService.java"
+  ],
+  [
+   "lesson:L0001",
+   "about",
+   "file:src/main/java/com/lsmdb/service/SegmentService.java"
+  ],
+  [
+   "lesson:L0001",
+   "about",
+   "file:src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "taught",
+   "lesson:L0002"
+  ],
+  [
+   "lesson:L0002",
+   "about",
+   "file:src/main/java/com/lsmdb/LSM.java"
+  ],
+  [
+   "lesson:L0002",
+   "about",
+   "file:src/main/java/com/lsmdb/StateLoader.java"
+  ],
+  [
+   "lesson:L0002",
+   "about",
+   "file:src/main/java/com/lsmdb/entity/MemTableWrapper.java"
+  ],
+  [
+   "lesson:L0002",
+   "about",
+   "file:src/main/java/com/lsmdb/service/FileIOService.java"
+  ],
+  [
+   "lesson:L0002",
+   "about",
+   "file:src/main/java/com/lsmdb/service/LSMService.java"
+  ],
+  [
+   "lesson:L0002",
+   "about",
+   "file:src/main/java/com/lsmdb/service/MergeService.java"
+  ],
+  [
+   "lesson:L0002",
+   "about",
+   "file:src/main/java/com/lsmdb/service/SegmentService.java"
+  ],
+  [
+   "lesson:L0002",
+   "about",
+   "file:src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "taught",
+   "lesson:L0003"
+  ],
+  [
+   "lesson:L0003",
+   "about",
+   "file:src/main/java/com/lsmdb/LSM.java"
+  ],
+  [
+   "lesson:L0003",
+   "about",
+   "file:src/main/java/com/lsmdb/StateLoader.java"
+  ],
+  [
+   "lesson:L0003",
+   "about",
+   "file:src/main/java/com/lsmdb/entity/MemTableWrapper.java"
+  ],
+  [
+   "lesson:L0003",
+   "about",
+   "file:src/main/java/com/lsmdb/service/FileIOService.java"
+  ],
+  [
+   "lesson:L0003",
+   "about",
+   "file:src/main/java/com/lsmdb/service/LSMService.java"
+  ],
+  [
+   "lesson:L0003",
+   "about",
+   "file:src/main/java/com/lsmdb/service/MergeService.java"
+  ],
+  [
+   "lesson:L0003",
+   "about",
+   "file:src/main/java/com/lsmdb/service/SegmentService.java"
+  ],
+  [
+   "lesson:L0003",
+   "about",
+   "file:src/main/java/com/vertx/http/HttpRoutes.java"
+  ],
+  [
+   "fix:2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+   "taught",
+   "lesson:L0004"
+  ],
+  [
+   "lesson:L0004",
+   "about",
+   "file:src/main/java/com/lsmdb/LSM.java"
+  ],
+  [
+   "lesson:L0004",
+   "about",
+   "file:src/main/java/com/lsmdb/StateLoader.java"
+  ],
+  [
+   "lesson:L0004",
+   "about",
+   "file:src/main/java/com/lsmdb/entity/MemTableWrapper.java"
+  ],
+  [
+   "lesson:L0004",
+   "about",
+   "file:src/main/java/com/lsmdb/service/FileIOService.java"
+  ],
+  [
+   "lesson:L0004",
+   "about",
+   "file:src/main/java/com/lsmdb/service/LSMService.java"
+  ],
+  [
+   "lesson:L0004",
+   "about",
+   "file:src/main/java/com/lsmdb/service/MergeService.java"
+  ],
+  [
+   "lesson:L0004",
+   "about",
+   "file:src/main/java/com/lsmdb/service/SegmentService.java"
+  ],
+  [
+   "lesson:L0004",
+   "about",
+   "file:src/main/java/com/vertx/http/HttpRoutes.java"
+  ]
+ ]
+}

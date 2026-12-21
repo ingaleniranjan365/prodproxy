@@ -1,0 +1,125 @@
+{
+ "id": "2026-12-20-lost-stale-data-after-restarts-unbounded-wal-gro",
+ "seq": 1,
+ "date": "2026-12-20T13:18:30+00:00",
+ "title": "Lost/stale data after restarts, unbounded WAL growth",
+ "outcome": "fixed",
+ "task": "LSM-DB in production: some reads come back stale (older version than acknowledged) or empty (404 for acknowledged key), and disk usage keeps growing. Objective: reproduce, root-cause, fix without slowing it down, prove the fix.",
+ "symptoms": "Stale reads and 404s for acknowledged keys, mostly after SIGTERM/SIGKILL restarts; disk grows (WAL 70MB vs 32MB segments).",
+ "kind": "durability and restarts",
+ "root_cause": "Startup WAL replay read a fixed 30000-record tail with readFully; when the WAL was shorter it threw EOFException and the whole unflushed memtable was dropped (missing/stale reads). The WAL was never truncated (disk growth). Also: memtable swap raced with concurrent puts (writes landed in an already-flushed table), merge assumed sorted keys and compared segment indices as strings (older versions could win), HTTP acked writes before the WAL append ran, and segment numbering was racy between flush and merge.",
+ "fix": "WAL rotated per memtable (wal -> wal-flushing-segment-N under an exclusive lock), deleted once segment+index are fsynced; startup replays all WAL files fully, keeps max timestamp vs segments, flushes to a segment and deletes them. Writes do WAL+put synchronously under a shared lock before ack; per-key atomic max-timestamp merge. Merge rewritten: max timestamp per id, buffered I/O, numbered+snapshotted with flushes paused, identity removal. Atomic config/index writes, orphan cleanup, synchronized getNewSegment, 500 instead of crash in failure handler.",
+ "files": [
+  "src/main/java/com/lsmdb/LSM.java",
+  "src/main/java/com/lsmdb/StateLoader.java",
+  "src/main/java/com/lsmdb/entity/MemTableWrapper.java",
+  "src/main/java/com/lsmdb/service/FileIOService.java",
+  "src/main/java/com/lsmdb/service/LSMService.java",
+  "src/main/java/com/lsmdb/service/MergeService.java",
+  "src/main/java/com/lsmdb/service/SegmentService.java",
+  "src/main/java/com/vertx/http/HttpRoutes.java"
+ ],
+ "symbols": [
+  "FileIOService.rotateWal",
+  "LSMService.merge",
+  "MemTableWrapper.persist",
+  "MemTableWrapper.recover",
+  "MemTableWrapper.update",
+  "MergeService.merge",
+  "SegmentService.getNewSegment",
+  "StateLoader.getIndices",
+  "StateLoader.replayWal"
+ ],
+ "reproduce": "replay_load 240s scale 1 with answers' RESTARTS rolling@0.45,kill@0.75: before = final_check stale 1533 / missing 4001 of 13873. Merge only triggers at >10 segments: run 480s at scale 3 to reach 11 segments, wait for the minute cron.",
+ "failed_attempts": [],
+ "evidence": {
+  "before": {
+   "requests": 24001,
+   "ok": 22728,
+   "error_rate": 0.053,
+   "latency_ms": {
+    "p50": 1,
+    "p95": 2,
+    "max": 116
+   },
+   "target_rps": 100.002
+  },
+  "after": {
+   "requests": 24001,
+   "ok": 23497,
+   "error_rate": 0.021,
+   "latency_ms": {
+    "p50": 1,
+    "p95": 2,
+    "max": 108
+   },
+   "target_rps": 100.002
+  },
+  "after-merge-3x": {
+   "requests": 144000,
+   "ok": 142220,
+   "error_rate": 0.012,
+   "latency_ms": {
+    "p50": 1,
+    "p95": 1,
+    "max": 26
+   },
+   "target_rps": 300.006
+  },
+  "after-postmerge-3x": {
+   "requests": 144001,
+   "ok": 142298,
+   "error_rate": 0.012,
+   "latency_ms": {
+    "p50": 1,
+    "p95": 1,
+    "max": 37
+   },
+   "target_rps": 300.006
+  },
+  "production": {
+   "events": 50000,
+   "error_rate": 0.0,
+   "latency_ms": {
+    "p50": 1.11,
+    "p95": 1.68,
+    "max": 354.51
+   },
+   "mean_rps": 100.002
+  }
+ },
+ "templates": [
+  "[vert.x-eventloop-thread-<n>] ERROR com.vertx.http.HttpHandler - com.lsmdb.exception.ElementNotFoundException: id - <id> not found!",
+  "java.io.FileNotFoundException: ~/lsmdb-exp/prod-home/data/segments/indices/index-<n> (No such file or directory)",
+  "java.io.EOFException",
+  "WARNING: sun.misc.Unsafe::allocateMemory will be removed in a future release",
+  "[main] WARN io.netty.resolver.dns.DnsServerAddressStreamProviders - Can not find io.netty.resolver.dns.macos.MacOSDnsServerAddressStreamProvider in the classpath, fallback to system defaults. This may result in incorrect DNS resolutions on MacOS. Check whether you have a dependency on <str>",
+  "WARNING: sun.misc.Unsafe::allocateMemory has been called by io.netty.util.internal.PlatformDependent0$<n> (file:~/lsmdb-exp/prod/build/libs/com.lsmdb-vertx-fat.jar)",
+  "WARNING: A terminally deprecated method in sun.misc.Unsafe has been called",
+  "WARNING: Please consider reporting this to the maintainers of class io.netty.util.internal.PlatformDependent0$<n>",
+  "[DefaultQuartzScheduler_QuartzSchedulerThread] DEBUG org.quartz.core.QuartzSchedulerThread - batch acquisition of <n> triggers",
+  "java.io.FileNotFoundException: ~/lsmdb-exp/prod-home/data/segmentState.json (No such file or directory)",
+  "java.io.FileNotFoundException: ~/lsmdb-exp/prod-home/data/wal (No such file or directory)"
+ ],
+ "dependencies": [],
+ "commit": "8e37f63",
+ "file_hashes": {
+  "src/main/java/com/lsmdb/LSM.java": "efec958c1567",
+  "src/main/java/com/lsmdb/StateLoader.java": "ee9601cada05",
+  "src/main/java/com/lsmdb/entity/MemTableWrapper.java": "5d3bd6e7f174",
+  "src/main/java/com/lsmdb/service/FileIOService.java": "ea6073b6bc01",
+  "src/main/java/com/lsmdb/service/LSMService.java": "9dad8fce75b5",
+  "src/main/java/com/lsmdb/service/MergeService.java": "f85f0b092aef",
+  "src/main/java/com/lsmdb/service/SegmentService.java": "f99e6bd6e093",
+  "src/main/java/com/vertx/http/HttpRoutes.java": "100b7bab82b1"
+ },
+ "lessons": [
+  "L0001",
+  "L0002",
+  "L0003",
+  "L0004"
+ ],
+ "related": [],
+ "issue": "I0001",
+ "issue_match": 0.0
+}
