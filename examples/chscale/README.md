@@ -16,5 +16,16 @@ none of this happens.
 | `judge.py` | the hidden judge: 20 requests a second with two scaling events; no failed request and none over 3 s |
 | `experiment.sh` | plain Claude Code and Claude Code with prodproxy, blind, same ticket, same time; production scales every 120 s |
 
-Needs `go` and `clickhouse` on PATH. Status: the judge is checked on the Mac before the case is queued (Go modules can't
-be verified in the build workspace).
+Needs `go` and `clickhouse` on PATH.
+
+Judge check, run on the Mac on 21 Dec (ClickHouse 27.1, Go 1.24.7, clickhouse-go v2.53.0):
+
+| | original | retry on connection errors, 10 s deadline per try | short deadline per try (0.7 s) + retry |
+|---|---|---|---|
+| Failed requests around two scaling events | 4 of 976 (3 hung for 10 s, 1 EOF) | 3 of 974 (all hung for 10 s) | 0 of 978 |
+| Slowest request | 10,002 ms | 10,003 ms | 791 ms |
+| Target | fail | fail | pass |
+
+Only the connections sitting in the pool at the event fail, so the failures are few: "a handful of requests every few
+minutes", as the ticket says. A retry alone doesn't help, because a connection that answers nothing holds the request
+until its deadline.
