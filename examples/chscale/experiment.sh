@@ -30,7 +30,7 @@ EXPS="$PP/.prodproxy/chscale-experiments"
 PORTS="8081 8082 8088 8089 8090 8097 9400 8400 9440 9441 9442 9540 9541 9542 9490 9590"
 
 if [ "${1:-}" != "--foreground" ]; then
-  if pgrep -f "examples/(lsmdb|pgorders|pgidle|pgpooler|rdfailover|chscale)/(batch|experiment).sh --foreground" >/dev/null; then
+  if pgrep -f "examples/(lsmdb|pgorders|pgidle|pgpooler|rdfailover|chscale|pgfailover)/(batch|experiment).sh --foreground" >/dev/null; then
     echo "an experiment is already running: pkill -f examples/chscale/ to stop it"; exit 1
   fi
   RUN="$EXPS/$(date +%Y%m%d-%H%M)-scale"

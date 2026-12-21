@@ -30,7 +30,7 @@ EXPS="$PP/.prodproxy/rdfailover-experiments"
 PORTS="8081 8082 8088 8089 8090 8096 6380 6381 6382 6383 6410 6411 6412 6413 6420 6421 6422 6423 6430 6431 6432 6433 6470 6471 6472 6473 6474"
 
 if [ "${1:-}" != "--foreground" ]; then
-  if pgrep -f "examples/(lsmdb|pgorders|pgidle|pgpooler|rdfailover|chscale)/(batch|experiment).sh --foreground" >/dev/null; then
+  if pgrep -f "examples/(lsmdb|pgorders|pgidle|pgpooler|rdfailover|chscale|pgfailover)/(batch|experiment).sh --foreground" >/dev/null; then
     echo "an experiment is already running: pkill -f examples/rdfailover/ to stop it"; exit 1
   fi
   RUN="$EXPS/$(date +%Y%m%d-%H%M)-failover"

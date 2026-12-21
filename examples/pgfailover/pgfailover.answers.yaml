@@ -1,0 +1,65 @@
+# prodproxy against the orders API (Node.js, node-postgres, a managed PostgreSQL cluster), for the with/without experiment.
+# examples/pgfailover/experiment.sh copies this into the trial copy as .prodproxy/answers.yaml and fills in __SIGNALS__
+# (production's signal folder), __TRIAL__ (the trial copy), __PP__ (the harness copy), __PORT__ (the trial's API port)
+# and __EP__ (the first of the four ports of the replica's managed-PostgreSQL stand-in: endpoint, two instances, control).
+
+service:
+  name: orders-api
+  repo: __TRIAL__
+  start: "node server.js (HTTP on __PORT__)"
+  health: "HTTP GET /health"
+  dependencies:
+    - "PostgreSQL: in production a managed cluster (Aurora-style: a writer instance and a reader instance, automatic failover), reached through its cluster endpoint, a DNS name that names the current writer. The provider runs maintenance that fails the cluster over and keeps an event log of it (dependency_events); locally a single PostgreSQL"
+  deployment: "one instance"
+
+# Production's requests as the clients saw them (one JSON line per request).
+logs:
+  mode: file
+  path: __SIGNALS__/requests.jsonl
+
+# The API's own log (each line starts with an ISO timestamp).
+app_logs:
+  mode: file
+  path: __SIGNALS__/server.log
+  service: orders-api
+
+# The managed PostgreSQL cluster's own event log, as the provider keeps it.
+dependency_events:
+  - dependency: managed PostgreSQL (DB cluster)
+    mode: file
+    path: __SIGNALS__/db-events.jsonl
+
+approval:
+  policy: read-only
+
+replica:
+  cwd: __TRIAL__
+  build: "npm ci --silent --no-audit --no-fund"
+  start: "node server.js"
+  env:
+    PORT: "__PORT__"
+    PGHOST: "127.0.0.1"
+    PGPORT: "__EP__"
+    PGUSER: "postgres"
+    PGDATABASE: "orders"
+  port: __PORT__
+  health: /health
+  health_timeout_s: 60
+  # What production's PostgreSQL is: a writer and a streaming reader behind a cluster endpoint that, like a DNS name,
+  # sends new connections to the instance it names. The load script replays production's failover through its
+  # control port.
+  sidecars:
+    - name: managed-pg
+      start: "python3 __PP__/examples/pgfailover/managed.py --endpoint __EP__ --nodes __EP1__,__EP2__ --control __EP3__ --dir __TRIAL__/.prodproxy/managed-pg --database orders"
+      port: __EP3__
+      timeout_s: 90
+
+# Production's own request timeline, with production's failover (and how long the cluster endpoint took to follow it)
+# replayed from the provider's event log.
+load:
+  script: "python3 __PP__/examples/pgfailover/workload.py replay"
+  env:
+    REQUEST_LOG: "__SIGNALS__/requests.jsonl"
+    DB_EVENTS: "__SIGNALS__/db-events.jsonl"
+    MANAGED_CONTROL: "127.0.0.1:__EP3__"
+  concurrency: 8

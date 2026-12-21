@@ -41,3 +41,8 @@ q006,hold,lsmdb-restart-loss,lsmdb,restart-loss,plain prodproxy,reuse,,fourth re
 q007,hold,lsmdb-merge-stale,lsmdb,merge-stale,plain prodproxy,reuse,,third merge-stale pair on the recorded production
 q009,hold,lsmdb-big-values,lsmdb,big-values,plain prodproxy stated,reuse,,stated-facts arm: does prodproxy still store big frames without production's sizes?
 q010,0,oss-node-postgres-3884,pgorders,phantom,plain prodproxy stated,reuse,,stated-facts arm: does prodproxy still reproduce phantom orders without the warehouse's measured latency?
+p01,0,oss-pg-aurora-failover,pgfailover,aurora,plainmem pmem,,empty,"Aurora-style failover with node-postgres: read-only errors until restart; memory on, first task on this project so both start empty; records production"
+p02,0,oss-pg-aurora-failover,pgfailover,aurora,plainmem pmem,reuse,empty,"run 2 of 2; same recorded production, starts empty like run 1"
+p03,if-disagree,oss-pg-aurora-failover,pgfailover,aurora,plainmem pmem,reuse,empty,third run only if an arm's two verdicts disagree
+p04,0,oss-pg-aurora-failover,pgfailover,aurora,plain prodproxy,reuse,,"memory off: does p01 and p02's result hold without memory?"
+p05,0,oss-pg-aurora-failover,pgfailover,aurora,plain prodproxy,reuse,,"run 2 of 2 with memory off"

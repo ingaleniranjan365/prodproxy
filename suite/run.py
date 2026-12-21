@@ -68,10 +68,15 @@ RUNNERS = {
     "chscale": (os.environ.get("SUITE_EXPERIMENT") or str(PP / "examples/chscale/experiment.sh"),
                 Path(os.environ.get("SUITE_EXPERIMENTS_DIR") or PP / ".prodproxy" / "chscale-experiments"),
                 lambda sc: f"chscale-{sc}"),
+    "pgfailover": (os.environ.get("SUITE_EXPERIMENT") or str(PP / "examples/pgfailover/experiment.sh"),
+                   Path(os.environ.get("SUITE_EXPERIMENTS_DIR") or PP / ".prodproxy" / "pgfailover-experiments"),
+                   lambda sc: f"pgfailover-{sc}"),
 }
 # Programs a case needs on this machine beyond what every harness checks. An item whose runner lacks one waits (it
 # isn't counted as a failure) and is tried again later, so installing the program is enough to let it run.
-PREREQS = {"pgpooler": ["pgbouncer"], "rdfailover": ["redis-server"], "chscale": ["go", "clickhouse"]}
+PREREQS = {"pgpooler": ["pgbouncer"], "rdfailover": ["redis-server"], "chscale": ["go", "clickhouse"],
+           "pgfailover": ["initdb", "pg_ctl", "pg_basebackup", "postgres"]}
+INSTALL = {"pgfailover": "brew install postgresql@17 && brew link --force postgresql@17"}
 sys.path.insert(0, str(PP / "suite"))
 import verdict  # noqa: E402
 
@@ -96,7 +101,7 @@ def save(st: dict) -> None:
 
 
 def busy() -> bool:
-    r = subprocess.run(["pgrep", "-f", "examples/(lsmdb|pgorders|pgidle|pgpooler|rdfailover|chscale)/(batch|experiment).sh --foreground"], capture_output=True)
+    r = subprocess.run(["pgrep", "-f", "examples/(lsmdb|pgorders|pgidle|pgpooler|rdfailover|chscale|pgfailover)/(batch|experiment).sh --foreground"], capture_output=True)
     return r.returncode == 0
 
 
@@ -365,7 +370,7 @@ def adopt(st: dict) -> None:
     save(st)
 
 
-LEFTOVERS = [str(Path.home() / d) + "/" for d in ("lsmdb-exp", "pgidle-exp", "pgorders-exp", "pgpooler-exp", "rdfailover-exp", "chscale-exp")]
+LEFTOVERS = [str(Path.home() / d) + "/" for d in ("lsmdb-exp", "pgidle-exp", "pgorders-exp", "pgpooler-exp", "rdfailover-exp", "chscale-exp", "pgfailover-exp")]
 
 
 def sweep() -> None:
@@ -455,7 +460,7 @@ def work(n: int) -> None:
         missing = [c for c in PREREQS.get(item["runner"], []) if not shutil.which(c)]
         if missing:
             if st.get(qid, {}).get("status") != "waiting":
-                log(f"{qid}: waiting: needs {', '.join(missing)} on this machine (macOS: brew install {' '.join(missing)})")
+                log(f"{qid}: waiting: needs {', '.join(missing)} on this machine (macOS: {INSTALL.get(item.get('runner', ''), 'brew install ' + ' '.join(missing))})")
             st.setdefault(qid, {}).update(status="waiting", why=f"needs {', '.join(missing)}")
             save(st)
             waiting.add(qid)
@@ -507,7 +512,7 @@ def start(n: int) -> None:
         p = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
     time.sleep(60)  # the first item's checks fail fast: show them now
     print(LOG.read_text(errors="ignore")[-1500:])
-    for run in sorted([*EXPS.glob("2*"), *RUNNERS["pgorders"][1].glob("2*"), *RUNNERS["pgidle"][1].glob("2*"), *RUNNERS["pgpooler"][1].glob("2*"), *RUNNERS["rdfailover"][1].glob("2*"), *RUNNERS["chscale"][1].glob("2*")], key=lambda p: p.name)[-1:]:
+    for run in sorted([*EXPS.glob("2*"), *RUNNERS["pgorders"][1].glob("2*"), *RUNNERS["pgidle"][1].glob("2*"), *RUNNERS["pgpooler"][1].glob("2*"), *RUNNERS["rdfailover"][1].glob("2*"), *RUNNERS["pgfailover"][1].glob("2*"), *RUNNERS["chscale"][1].glob("2*")], key=lambda p: p.name)[-1:]:
         if (run / "run.log").exists():
             print("".join((run / "run.log").read_text(errors="ignore").splitlines(True)[-6:]))
     if p.poll() is not None:

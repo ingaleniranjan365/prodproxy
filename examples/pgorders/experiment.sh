@@ -31,7 +31,7 @@ SCENARIO=pgorders-phantom
 EXPS="$PP/.prodproxy/pgorders-experiments"
 
 if [ "${1:-}" != "--foreground" ]; then
-  if pgrep -f "examples/(lsmdb|pgorders|pgidle|pgpooler|rdfailover|chscale)/(batch|experiment).sh --foreground" >/dev/null; then
+  if pgrep -f "examples/(lsmdb|pgorders|pgidle|pgpooler|rdfailover|chscale|pgfailover)/(batch|experiment).sh --foreground" >/dev/null; then
     echo "an experiment is already running: pkill -f examples/pgorders/ to stop it"; exit 1
   fi
   RUN="$EXPS/$(date +%Y%m%d-%H%M)-phantom"
