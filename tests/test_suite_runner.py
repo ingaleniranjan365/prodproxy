@@ -135,4 +135,25 @@ runner.work(99)
 assert runner.state()["m5"]["status"] == "failed" and "changed" in runner.state()["m5"]["why"]
 rows = list(csv.DictReader((tmp / "state" / "runs.local.csv").open()))
 assert any(r["arm"] == "plainmem" and r["reproduced"] == "n/a (plain)" for r in rows)
+
+# a broken item doesn't stop the queue: two failures in a row pause, then retry; after MAX_ATTEMPTS it's set aside
+bad = tmp / "stub-bad.sh"
+bad.write_text("#!/usr/bin/env bash\necho '[00:00:00] STOPPED: port 8082 is in use' | tee \"$RUN/run.log\"\nexit 1\n")
+bad.chmod(0o755)
+good_runner = runner.RUNNERS["lsmdb"]
+runner.RUNNERS["broken"] = (str(bad), *good_runner[1:])
+runner.PAUSE_S = 0
+queue.write_text("""queue_id,stage,case_id,runner,scenario,arms,signals_from,memory,purpose
+f1,0,x,broken,merge-stale,plainmem pmem,,empty,always fails
+f2,0,y,broken,merge-stale,plainmem pmem,,empty,always fails
+g1,0,oss-x,lsmdb,merge-stale,plainmem pmem,,empty,works
+""")
+import contextlib, io
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    runner.work(99)
+st = runner.state()
+assert st["f1"]["status"] == "gave up" and st["f1"]["attempts"] == runner.MAX_ATTEMPTS, st["f1"]
+assert st["f2"]["status"] == "gave up" and st["g1"]["status"] == "done", (st["f2"], st["g1"])
+assert "pausing" in buf.getvalue() and "set aside" in buf.getvalue(), buf.getvalue()[-500:]
 print("ALL OK (suite runner)")

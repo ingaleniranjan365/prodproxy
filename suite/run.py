@@ -22,7 +22,11 @@ Memory for the plainmem and pmem arms (Claude Code's auto memory, and prodproxy'
                     seed:<a> alone, so they start where this run started.
 stage if-disagree   run this item only if an earlier item of the same case, arms and memory gave some arm a different
                     verdict from another (the third run of a pair)
-SUITE_AUTO_PULL=1   before each item, git pull --ff-only, so cases pushed while the queue works are picked up
+SUITE_AUTO_PULL=1   before each item, git pull --ff-only, so cases pushed while the queue works are picked up; and
+                    with nothing to run, wait for new items instead of exiting
+Failures            two failed items in a row pause the queue for 15 minutes, then it clears leftover processes and
+                    tries again; an item that fails twice is set aside ("gave up"), so one broken case can't stop the
+                    night. A file named PAUSE in the state folder holds the queue until it's removed.
 Two failed items in a row stop the queue (a usage limit or a broken machine should not burn the rest).
 """
 import csv
@@ -387,10 +391,27 @@ def pull() -> None:
         os.execv(sys.executable, [sys.executable, str(me), "_work", os.environ.get("SUITE_LEFT", "10000")])
 
 
+MAX_ATTEMPTS = 2          # an item that fails this many times is set aside, so one broken case can't hold the queue
+PAUSE_S = 900             # after two failures in a row, or with nothing to run, wait this long and look again
+FINISHED = ("done", "running", "judged, no verdict", "skipped", "gave up")
+
+
 def work(n: int) -> None:
-    st = state()
-    done_now, fails, tried = 0, 0, set()
+    """Never gives up on the queue: after two failures in a row it pauses, clears leftovers and tries again; an item
+    that fails MAX_ATTEMPTS times is set aside. With SUITE_AUTO_PULL=1 it also waits for new items instead of exiting.
+    A file named PAUSE in the state folder holds the queue (anyone with access to the folder can pause it remotely)."""
+    done_now, fails, tried, paused = 0, 0, set(), False
+    keep = os.environ.get("SUITE_AUTO_PULL") == "1"
     while done_now < n:
+        if (SUITE / "PAUSE").exists():
+            if not paused:
+                log("PAUSE file found: holding the queue until it is removed")
+            paused = True
+            time.sleep(60)
+            continue
+        if paused:
+            log("PAUSE file removed: carrying on")
+            paused = False
         while busy():
             log("another experiment is running; waiting for it to finish")
             time.sleep(300)
@@ -399,19 +420,33 @@ def work(n: int) -> None:
         st = state()
         adopt(st)
         # read the queue again every time, so items added while the runner works are picked up
-        item = next((it for it in queue() if it["queue_id"] not in tried and st.get(it["queue_id"], {}).get("status")
-                     not in ("done", "running", "judged, no verdict", "skipped")), None)
+        item = next((it for it in queue() if it["queue_id"] not in tried
+                     and st.get(it["queue_id"], {}).get("status") not in FINISHED), None)
         if item is None:
-            break
-        tried.add(item["queue_id"])
+            if not keep:
+                break
+            log(f"nothing to run now; looking again in {PAUSE_S // 60} minutes")
+            time.sleep(PAUSE_S)
+            tried = set()
+            continue
+        qid = item["queue_id"]
+        tried.add(qid)
+        attempts = st.get(qid, {}).get("attempts", 0) + 1
         sweep()
         ok = run_item(item, st)
+        st.setdefault(qid, {})["attempts"] = attempts
+        if not ok and attempts >= MAX_ATTEMPTS:
+            st[qid]["status"] = "gave up"
+            log(f"{qid}: failed {attempts} times; set aside so the rest of the queue can run")
         save(st)
         done_now += 1
         fails = 0 if ok else fails + 1
         if fails >= 2:
-            log("two failed items in a row: stopping the queue. See the run logs above.")
-            break
+            log(f"two failed items in a row: pausing {PAUSE_S // 60} minutes, then clearing leftovers and trying again")
+            time.sleep(PAUSE_S)
+            sweep()
+            tried, fails = set(), 0
+            continue
         time.sleep(20)
     log(f"queue: stopped after {done_now} item(s)")
 
