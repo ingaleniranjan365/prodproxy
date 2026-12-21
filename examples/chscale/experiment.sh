@@ -87,7 +87,7 @@ newdb() {  # $1 = database
   clickhouse client --port $CH_PORT --database "$1" -q "CREATE TABLE page_views (site_id UInt32, ts DateTime) ENGINE = MergeTree ORDER BY (site_id, ts)"
   clickhouse client --port $CH_PORT --database "$1" -q "INSERT INTO page_views SELECT 1 + number % 200, now() - number % 86000 FROM numbers(200000)"
 }
-(cd "$SRC" && go mod tidy >/dev/null 2>&1) || fail "go mod tidy failed in $SRC"
+(cd "$SRC" && go mod verify >/dev/null 2>&1) || fail "go mod verify failed in $SRC (go.sum is checked in)"
 log "run: $RUN  model: $MODEL  arms: $ARMS  ClickHouse: $(clickhouse client --port $CH_PORT -q 'SELECT version()')  $(go version | awk '{print $3}')"
 
 port_of() { case "$1" in plain) echo 8081 ;; prodproxy) echo 8082 ;; plainmem) echo 8088 ;; pmem) echo 8089 ;; *) fail "unknown arm $1 (plain, prodproxy, plainmem, pmem)" ;; esac; }
