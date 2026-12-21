@@ -13,6 +13,9 @@ n04,0,oss-node-postgres-3884,pgorders,phantom,plainmem pmem,reuse,empty,"run 2 o
 n05,if-disagree,oss-node-postgres-2112,pgidle,2112,plainmem pmem,reuse,empty,third run only if an arm's two verdicts disagree
 n06,if-disagree,oss-node-postgres-3884,pgorders,phantom,plainmem pmem,reuse,empty,third run only if an arm's two verdicts disagree
 l01,0,lsmdb-restart-loss,lsmdb,restart-loss,plainmem pmem,reuse,record:lsmdb-1,"chain of related LSM-DB bugs, memory on: both start empty; what each arm remembers at the end is frozen as lsmdb-1; run 1 of 2"
+n07,0,oss-node-postgres-2327,pgpooler,2327,plainmem pmem,,empty,"node-postgres #2327 (prepared statements behind PgBouncer), memory on, first task on this project so both start empty; records production; run 1 of 2"
+n08,0,oss-node-postgres-2327,pgpooler,2327,plainmem pmem,reuse,empty,"run 2 of 2; same recorded production, starts empty like run 1"
+n09,if-disagree,oss-node-postgres-2327,pgpooler,2327,plainmem pmem,reuse,empty,third run only if an arm's two verdicts disagree
 l02,0,lsmdb-restart-loss,lsmdb,restart-loss,plainmem pmem,reuse,empty,"run 2 of 2; starts exactly as run 1 did (empty)"
 l03,if-disagree,lsmdb-restart-loss,lsmdb,restart-loss,plainmem pmem,reuse,empty,third run only if an arm's two verdicts disagree
 l04,0,lsmdb-merge-stale,lsmdb,merge-stale,plainmem pmem,reuse,"seed:lsmdb-1,record:lsmdb-2","next bug in the chain: each arm starts from its own memory after restart-loss (lsmdb-1); its end state is frozen as lsmdb-2; run 1 of 2"

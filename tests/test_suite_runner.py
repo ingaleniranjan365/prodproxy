@@ -156,4 +156,17 @@ st = runner.state()
 assert st["f1"]["status"] == "gave up" and st["f1"]["attempts"] == runner.MAX_ATTEMPTS, st["f1"]
 assert st["f2"]["status"] == "gave up" and st["g1"]["status"] == "done", (st["f2"], st["g1"])
 assert "pausing" in buf.getvalue() and "set aside" in buf.getvalue(), buf.getvalue()[-500:]
+
+# an item whose runner needs a program this machine lacks waits, and isn't counted as a failure
+runner.RUNNERS["needsprog"] = runner.RUNNERS["lsmdb"]
+runner.PREREQS["needsprog"] = ["no-such-program-xyz"]
+queue.write_text("""queue_id,stage,case_id,runner,scenario,arms,signals_from,memory,purpose
+w1,0,x,needsprog,merge-stale,plainmem pmem,,empty,needs a program
+g2,0,oss-x,lsmdb,merge-stale,plainmem pmem,,empty,works
+""")
+with contextlib.redirect_stdout(io.StringIO()) as b2:
+    runner.work(99)
+st = runner.state()
+assert st["w1"]["status"] == "waiting" and "attempts" not in st["w1"] and st["g2"]["status"] == "done", (st["w1"], st["g2"])
+assert "brew install no-such-program-xyz" in b2.getvalue()
 print("ALL OK (suite runner)")

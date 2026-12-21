@@ -33,6 +33,9 @@ a new project it drafts this file itself from the repository (`discover_project`
   (`schedule: from_production`) or an explicit one (`[{at_s, for_s, mode: down|slow}]`), on the load's clock. With
   `idle_timeout_s` it also stands in for the network: a connection that carried nothing for that long gets a reset on
   its next packet, as with a cloud load balancer or NAT gateway ([example](../examples/pgidle/README.md)).
+- **Sidecars** (`replica.sidecars`): what production puts between the service and a dependency, such as PgBouncer in
+  transaction pooling mode, started with production's settings before the replica and stopped with it. Each is
+  `{name, start, port}` ([example](../examples/pgpooler/README.md)).
 - **Tracing with no code changes:** for Python and the JVM, the replica runs under the OpenTelemetry agent. Services
   that already use an OpenTelemetry SDK (Go, .NET, Rust) are pointed at prodproxy's store.
 - **Trace store and UI** (`prodproxy traces`, then http://127.0.0.1:4318): OTLP/HTTP into SQLite; search by service,

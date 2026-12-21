@@ -52,6 +52,8 @@ Details: [EXPERIMENTS.md](../docs/EXPERIMENTS.md).
   with auto memory and project memory), as set out in [STUDY_PLAN.md](../docs/STUDY_PLAN.md):
   - n01–n06: node-postgres #2112 and #3884, twice each (a third time if an arm's verdicts disagree). First task on
     each project, so both arms start empty, and every repeat starts empty.
+  - n07–n09: node-postgres #2327 (prepared statements behind PgBouncer), built and validated on 21 Dec; runs right
+    after l01. Needs `brew install pgbouncer` on the Mac; until then these items wait, without counting as failures.
   - l01–l09: a chain of three LSM-DB bugs. Restart-loss starts empty; merge-stale starts from what each arm remembered
     after restart-loss; big-values (20 KB) from what each remembered after both. Repeats of a bug start from the same
     frozen memory, checked by hash.

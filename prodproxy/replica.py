@@ -83,8 +83,25 @@ class Replica:
         env.setdefault("OTEL_SERVICE_NAME", t.get("service_name", "replica"))
         return f"bash {wrapper} {cmd}"
 
+    def _sidecars(self, env: dict) -> None:
+        """replica.sidecars: what production puts between the service and its dependencies (a connection pooler such as
+        PgBouncer, a proxy), started with production's settings before the service and stopped with it. Each is
+        {name, start, port}; the service starts once every sidecar's port accepts connections."""
+        for sc in self.spec.get("sidecars") or []:
+            cmd = resolve(sc["start"])
+            self.store.run(0, "sidecar", f"{sc.get('name', 'sidecar')}: {cmd}")
+            log = open(self.workdir / f"sidecar-{sc.get('name', 'sidecar')}.log", "a")
+            self.procs.append(subprocess.Popen(cmd, shell=True, cwd=self.spec["cwd"], env=env, stdout=log,
+                                               stderr=subprocess.STDOUT, start_new_session=True))
+            port, end = int(sc["port"]), time.time() + float(sc.get("timeout_s", 30))
+            while time.time() < end and port_free(port):
+                time.sleep(0.3)
+            if port_free(port):
+                self.store.run(0, "sidecar", f"{sc.get('name', 'sidecar')} isn't listening on {port} after starting")
+
     def _start(self) -> None:
         env = {**os.environ, **{k: str(v) for k, v in resolve(self.spec.get("env", {})).items()}}
+        self._sidecars(env)
         state = self.workdir / "state"
         state.mkdir(parents=True, exist_ok=True)
         env.setdefault("SLM_STATE_DIR", str(state))
