@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .sources import depevents
 from .sources.jaeger import incident_summary
 from .store import Store
 
@@ -109,6 +110,7 @@ def write(store: Store, answers: dict, out: Path) -> Path:
            *(["- Replayed in front of the replica during load (see Harness log for when each phase started and ended)."]
              if answers.get("replica", {}).get("faults") else []), ""] if traces.get("dependency_incidents") is not None else []),
         *app_logs_lines(logs.get("app_logs") or {}),
+        *depevents.lines(logs.get("dependency_events") or []),
         "## Metrics snapshot",
         _j(metrics.get("highlights", {})),
         "",

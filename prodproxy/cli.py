@@ -124,6 +124,20 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
         except OSError as e:
             store.finding("logs", "app_logs", {"refused": f"could not read {A['path']}: {e}"})
 
+    # --- a dependency's own event log (a managed service's maintenance, failovers, endpoint changes) ---
+    found = []
+    for D in a.get("dependency_events") or []:
+        if D.get("mode", "file") == "file" and gate.ok("logs", f"read {D.get('dependency', 'a dependency')}'s event log", D["path"]):
+            from .sources import depevents
+            try:
+                found.append(depevents.summary(D))
+            except OSError as e:
+                found.append({"dependency": D.get("dependency"), "refused": f"could not read {D['path']}: {e}"})
+    if found:
+        store.finding("logs", "dependency_events", found)
+        store.source("logs", "dependency events", {"paths": [D["path"] for D in a.get("dependency_events") or []]},
+                     ", ".join(f"{f.get('dependency')}: {f.get('total', 0)} events" for f in found))
+
     M = a.get("metrics", {})
     if M.get("mode") == "scrape" and gate.ok("metrics", "scrape /metrics", M["url"]):
         samples = msrc.scrape(M["url"], M.get("prefix"))

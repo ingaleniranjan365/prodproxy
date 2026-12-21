@@ -261,5 +261,7 @@ def run_script_load(port: int, load: dict, shape: dict, scale: float, duration_s
         n, ok = out.get("requests", len(lat)), out.get("ok", 0)
         out = {"requests": n, "target_rps": round(rps, 3), "ok": ok, "error_rate": round(1 - ok / n, 3) if n else None,
                "latency_ms": {"p50": pick(.5), "p95": pick(.95), "max": round(lat[-1]) if lat else None},
-               **({"errors": out["errors"]} if out.get("errors") else {})}
+               **({"errors": out["errors"]} if out.get("errors") else {}),
+               # anything else the script reports (a replayed incident's own numbers, notes) is kept as it is
+               **{k: v for k, v in out.items() if k not in ("requests", "ok", "latencies_ms", "errors", "target_rps")}}
     return out

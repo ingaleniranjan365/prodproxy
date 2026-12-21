@@ -5,7 +5,7 @@
 | Signal | Programmatic | Manual |
 |---|---|---|
 | **Traces** | production traces from Jaeger (internal or v3 API): traffic shape and per-dependency incidents. It also detects existing tracing (code, `OTEL_*` env, OTLP/Jaeger ports) and recommends the cheapest way to get more | n/a |
-| **Logs** | application logs from OpenSearch through a read-only, index-scoped login, proven read-only before every read; a service's stdout log file, with process restarts as incidents; request logs from a file (rate, paths, latency, statuses and payload sizes, read from a `bytes`-style field or `logs.size_field`) or the OpenObserve search API (token via env var name) | share a few OpenObserve links: prodproxy learns the pattern and generates its own links for you to approve and open |
+| **Logs** | application logs from OpenSearch through a read-only, index-scoped login, proven read-only before every read; a service's stdout log file, with process restarts as incidents; request logs from a file (rate, paths, latency, statuses and payload sizes, read from a `bytes`-style field or `logs.size_field`) or the OpenObserve search API (token via env var name); a dependency's own event log from its provider (`dependency_events`: a managed database's or cache's failovers, endpoint changes and restarts) | share a few OpenObserve links: prodproxy learns the pattern and generates its own links for you to approve and open |
 | **Metrics** | `/metrics` scrape, or Prometheus/Promxy PromQL | prodproxy lists the PromQL it needs; you approve, run and paste the results |
 | **Database** | a non-production read-only login, **proven** read-only (a write must fail); profiles the data shape with stats only, never row values | n/a |
 
@@ -35,7 +35,9 @@ a new project it drafts this file itself from the repository (`discover_project`
   its next packet, as with a cloud load balancer or NAT gateway ([example](../examples/pgidle/README.md)).
 - **Sidecars** (`replica.sidecars`): what production puts between the service and a dependency, such as PgBouncer in
   transaction pooling mode, started with production's settings before the replica and stopped with it. Each is
-  `{name, start, port}` ([example](../examples/pgpooler/README.md)).
+  `{name, start, port}` ([example](../examples/pgpooler/README.md)). A sidecar can also stand in for a managed
+  service, such as a Redis replication group behind a primary endpoint, whose maintenance the load script replays
+  ([example](../examples/rdfailover/README.md)).
 - **Tracing with no code changes:** for Python and the JVM, the replica runs under the OpenTelemetry agent. Services
   that already use an OpenTelemetry SDK (Go, .NET, Rust) are pointed at prodproxy's store.
 - **Trace store and UI** (`prodproxy traces`, then http://127.0.0.1:4318): OTLP/HTTP into SQLite; search by service,

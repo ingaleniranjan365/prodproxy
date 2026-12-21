@@ -228,7 +228,7 @@ async def start_task(task: str, go_ahead: bool = False, answers_path: str = "", 
         return _j({
             "service": a.get("service", {}).get("name"), "repo": a.get("service", {}).get("repo"),
             "plain_first": plain,
-            "production_signals": [k for k in ("logs", "app_logs", "production_traces", "metrics", "db") if a.get(k)],
+            "production_signals": [k for k in ("logs", "app_logs", "dependency_events", "production_traces", "metrics", "db") if a.get(k)],
             "replica": {k: a.get("replica", {}).get(k) for k in ("cwd", "build", "port", "health")},
             "load": "script" if a.get("load", {}).get("script") else "http",
             "context_md": str(s.out / "CONTEXT.md"),
@@ -257,6 +257,7 @@ async def collect_production_signals(answers_path: str = "", out_dir: str = "") 
                    "downstream_ms": shape.get("downstream_ms"), "metrics": s.store.latest("metrics").get("highlights"),
                    "application_logs": app and ({"refused": app["refused"]} if app.get("refused") else
                                                 {k: app.get(k) for k in ("total_lines", "by_level", "errors_and_warnings", "around_incidents", "templates")}),
+                   "dependency_events": s.store.latest("logs").get("dependency_events"),
                    "where_to_look_first": s.store.latest("replica").get("leads")})
     return await anyio.to_thread.run_sync(run)
 

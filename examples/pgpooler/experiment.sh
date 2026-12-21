@@ -32,7 +32,7 @@ SCENARIO=pgpooler-2327
 EXPS="$PP/.prodproxy/pgpooler-experiments"
 
 if [ "${1:-}" != "--foreground" ]; then
-  if pgrep -f "examples/(lsmdb|pgorders|pgidle|pgpooler)/(batch|experiment).sh --foreground" >/dev/null; then
+  if pgrep -f "examples/(lsmdb|pgorders|pgidle|pgpooler|rdfailover)/(batch|experiment).sh --foreground" >/dev/null; then
     echo "an experiment is already running: pkill -f examples/pgpooler/ to stop it"; exit 1
   fi
   RUN="$EXPS/$(date +%Y%m%d-%H%M)-pooler"

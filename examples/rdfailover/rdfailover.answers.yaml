@@ -1,0 +1,61 @@
+# prodproxy against the cart API (Node.js, ioredis, a managed Redis), for the with/without experiment.
+# examples/rdfailover/experiment.sh copies this into the trial copy as .prodproxy/answers.yaml and fills in __SIGNALS__
+# (production's signal folder), __TRIAL__ (the trial copy), __PP__ (the harness copy), __PORT__ (the trial's API port)
+# and __EP__ (the first of the four ports of the replica's managed-Redis stand-in: endpoint, two nodes, control).
+
+service:
+  name: cart-api
+  repo: __TRIAL__
+  start: "node server.js (HTTP on __PORT__)"
+  health: "HTTP GET /health"
+  dependencies:
+    - "Redis: in production a managed replication group (cluster mode off, one primary and one replica, Multi-AZ with automatic failover), reached through its primary endpoint, a DNS name. The provider runs engine upgrades as maintenance and keeps an event log of them (dependency_events); locally a single redis-server"
+  deployment: "one instance"
+
+# Production's requests as the clients saw them (one JSON line per request).
+logs:
+  mode: file
+  path: __SIGNALS__/requests.jsonl
+
+# The API's own log (each line starts with an ISO timestamp).
+app_logs:
+  mode: file
+  path: __SIGNALS__/server.log
+  service: cart-api
+
+# The managed Redis's own event log, as the provider keeps it.
+dependency_events:
+  - dependency: managed Redis (replication group)
+    mode: file
+    path: __SIGNALS__/redis-events.jsonl
+
+approval:
+  policy: read-only
+
+replica:
+  cwd: __TRIAL__
+  build: "npm ci --silent --no-audit --no-fund"
+  start: "node server.js"
+  env:
+    PORT: "__PORT__"
+    REDIS_HOST: "127.0.0.1"
+    REDIS_PORT: "__EP__"
+  port: __PORT__
+  health: /health
+  health_timeout_s: 60
+  # What production's Redis is: two nodes behind a primary endpoint that, like a DNS name, sends new connections to
+  # the node it names. The load script replays production's maintenance through its control port.
+  sidecars:
+    - name: managed-redis
+      start: "python3 __PP__/examples/rdfailover/managed.py --endpoint __EP__ --nodes __EP1__,__EP2__ --control __EP3__ --dir __TRIAL__/.prodproxy/managed-redis"
+      port: __EP3__
+
+# Production's own request timeline, with production's maintenance (failover, endpoint lag, old primary's restart)
+# replayed from the provider's event log.
+load:
+  script: "python3 __PP__/examples/rdfailover/workload.py replay"
+  env:
+    REQUEST_LOG: "__SIGNALS__/requests.jsonl"
+    REDIS_EVENTS: "__SIGNALS__/redis-events.jsonl"
+    MANAGED_CONTROL: "127.0.0.1:__EP3__"
+  concurrency: 8
