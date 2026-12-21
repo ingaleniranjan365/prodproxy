@@ -1,6 +1,6 @@
 # Real outages, rebuilt as bugs in the Astronomy Shop
 
-To test whether prodproxy helps, the bugs should look like real production failures, not puzzles. This is a list of
+To test the harness and show it at work, the bugs should look like real production failures, not puzzles. This is a list of
 public postmortems of software outages, and how each failure can be planted in the forked Astronomy Shop
 (`ingaleniranjan365/opentelemetry-demo`). Hardware and network failures are out of scope.
 

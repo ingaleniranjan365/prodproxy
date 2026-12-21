@@ -1,8 +1,9 @@
-# Experiments: does prodproxy help a frontier coding agent?
+# Cases and results
 
-Claude Code (Opus 5.5) gets the same ticket with and without prodproxy, each in a blind copy of the code. A judge
-the agents never see scores every version the same way. The question isn't whether prodproxy helps on every bug. It's
-whether it fixes, reliably, the bugs where a plain agent is confident and wrong. [PLAIN_FIRST.md](PLAIN_FIRST.md)
+Each run tests the harness ([GOAL.md](GOAL.md)): Claude Code (Opus 5.5) with prodproxy gets a ticket in a blind copy
+of the code, and a judge the agent never sees checks the fix. Plain Claude Code gets the same ticket beside it, for
+contrast: it shows what changes when the agent has production's evidence, most clearly on bugs where a plain agent is
+confident and wrong. What runs found the harness still needs is in [HARNESS_BACKLOG.md](HARNESS_BACKLOG.md). [PLAIN_FIRST.md](PLAIN_FIRST.md)
 explains that idea and how it picks the bugs.
 
 ## Results so far

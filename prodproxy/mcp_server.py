@@ -573,8 +573,28 @@ def prodproxy_playbook(task: str = "") -> str:
     return PLAYBOOK + (f"\n\nTask: {task}" if task else "")
 
 
+def _shutdown(*_: object) -> None:
+    """Stop every replica this server started. Replicas run in their own process groups, so without this a session
+    that ends without stop_replica (the agent forgot, or was stopped) leaves the service running and its port taken."""
+    for s in list(_sessions.values()):
+        rep, s.replica = s.replica, None
+        if rep:
+            try:
+                rep.stop()
+            except Exception:
+                pass
+
+
 def main() -> None:
-    mcp.run("stdio")
+    import atexit
+    import signal as _signal
+    atexit.register(_shutdown)
+    for sig in (_signal.SIGTERM, _signal.SIGHUP):
+        _signal.signal(sig, lambda *_: (_shutdown(), os._exit(0)))
+    try:
+        mcp.run("stdio")
+    finally:
+        _shutdown()
 
 
 if __name__ == "__main__":

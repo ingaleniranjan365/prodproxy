@@ -1,6 +1,6 @@
 # The 100-case suite: plan
 
-> The study that follows from this plan is registered in [STUDY_PLAN.md](STUDY_PLAN.md); runs 1–9 were its pilot.
+> The goal changed on 21 Dec 2026: see [GOAL.md](GOAL.md). Cases are now chosen to test the harness and to show it on real bugs; how runs are done is in [STUDY_PLAN.md](STUDY_PLAN.md).
 
 Goal: 100 test cases, each run once with plain Claude Code and once with Claude Code and prodproxy, on one laptop,
 with no cloud and no API budget. Cases run in priority order from [`suite/BACKLOG.md`](../suite/BACKLOG.md), starting

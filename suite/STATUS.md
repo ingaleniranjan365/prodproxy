@@ -20,10 +20,10 @@ Max plan's usage allows. So 100 cases is weeks of evenings and weekends, not one
 - The runner reads `queue.csv` again before every item, so items added while it works are picked up. A runner that
   is stopped and started again finishes the item the old runner left running.
 
-## The study
+## Cases and runs
 
-The pilot (runs 1–9) shaped a registered study: about 40 bugs, each run twice, plus a third run where an arm's two
-verdicts disagree. Its hypotheses, analysis and stopping rule are fixed in [STUDY_PLAN.md](../docs/STUDY_PLAN.md).
+About 40 bugs, each run at least twice from identical memory, plus a third run where an arm's two verdicts disagree.
+Each run tests the harness against the checklist in GOAL.md; real, well-known bugs become showcases. The goal is in [GOAL.md](../docs/GOAL.md); how runs are done is in [STUDY_PLAN.md](../docs/STUDY_PLAN.md).
 Candidate bugs are screened in [candidates.csv](candidates.csv) before they're built.
 
 ## Results so far
@@ -48,8 +48,8 @@ Details: [EXPERIMENTS.md](../docs/EXPERIMENTS.md).
 - The queue stopped at 23:55 on 20 Dec: q004 left an LSM-DB server on port 8082, so n01 and n02 stopped at their
   port check before any agent ran. The runner now clears such leftovers before each item; n01 and n02 run again when
   it's restarted.
-- From 21 Dec the queue runs the study's arms, **plainmem** (Claude Code with its auto memory) and **pmem** (prodproxy
-  with auto memory and project memory), as registered in [STUDY_PLAN.md](../docs/STUDY_PLAN.md):
+- From 21 Dec the queue runs the arms with memory on, **plainmem** (Claude Code with its auto memory) and **pmem** (prodproxy
+  with auto memory and project memory), as set out in [STUDY_PLAN.md](../docs/STUDY_PLAN.md):
   - n01–n06: node-postgres #2112 and #3884, twice each (a third time if an arm's verdicts disagree). First task on
     each project, so both arms start empty, and every repeat starts empty.
   - l01–l09: a chain of three LSM-DB bugs. Restart-loss starts empty; merge-stale starts from what each arm remembered

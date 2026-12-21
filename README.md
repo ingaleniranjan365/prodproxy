@@ -26,10 +26,18 @@ and incidents. prodproxy is **not another agent**. It's a **harness** around the
 
 ![The loop, step by step: 1 the agent gets the ticket; 2 prodproxy reads production; 3 starts a replica; 4 replays production-shaped load and the incident so the bug shows; then the fix loop, 5 find the cause, 6 fix, 7 replay after, 8 compare, back to 5 until the fix holds; 9 report a proven fix and record what was learned](docs/img/agent-loop.svg)
 
-## Does it help?
+## The goal
 
-The test: two copies of Claude Code get the same bug report, one with prodproxy and one without. A hidden judge then
-tests both fixes. Ten runs so far: eight on a small key-value database written in Java
+An agent that can see production fixes production bugs more reliably; prodproxy starts from that. The goal is a
+harness that does it **well and on its own**: finds production's evidence, reproduces the bug, proves the fix and
+remembers what it learned, without a developer watching each step. And **real cases that show it**, published so
+anyone can check them. [GOAL.md](docs/GOAL.md) has the checklist every run is read against;
+[HARNESS_BACKLOG.md](docs/HARNESS_BACKLOG.md) has what runs found the harness still needs.
+
+## Real bugs, with and without production's evidence
+
+Each case gives two copies of Claude Code the same bug report, one with prodproxy and one without, for contrast. A
+hidden judge then tests both fixes. Ten runs so far: eight on a small key-value database written in Java
 ([LSM-DB](https://github.com/ingaleniranjan365/lsmdb), [how it's tested](examples/lsmdb/README.md)), and two on open
 node-postgres bugs ([#3884](examples/pgorders/results/20261220-run8-phantom/README.md),
 [#2112](examples/pgidle/results/20261220-run10-2112-blind/README.md)), all under production-like traffic:
@@ -78,7 +86,7 @@ asks you only what it couldn't find.
 | **Understand it** | [Architecture](docs/ARCHITECTURE.md): the running system and the files, at two levels · [Interactive map](https://ingaleniranjan365.github.io/prodproxy/map/) |
 | **Use it** | [On your own project in VS Code](docs/VSCODE.md) · [MCP setup and tools](docs/MCP.md) · [Project memory](docs/KNOWLEDGE.md) · [Without production's observability](docs/WITHOUT_PRODUCTION.md) · [Reference](docs/REFERENCE.md): signals, answers files, replicas, CLI, tests |
 | **See the demo** | [The agent run on the Astronomy Shop](docs/OTEL_DEMO_CHECKOUT.md) · [Run the demo yourself](docs/DEMO.md) · [The planted bug](examples/otel-demo/bugs/README.md) |
-| **The experiments** | [Overview and results](docs/EXPERIMENTS.md) · [The registered study plan](docs/STUDY_PLAN.md) · [Which bugs prodproxy is for, and the plan](docs/WHERE_IT_FITS.md) · [The 100-case suite](docs/SUITE_PLAN.md): [status](suite/STATUS.md), [backlog](suite/BACKLOG.md), [tracker](suite/README.md) · [Plain first](docs/PLAIN_FIRST.md) · [LSM-DB competition](examples/lsmdb/README.md) · [Bugs from real outages](docs/OUTAGES.md) |
+| **Goal and cases** | [The goal and the checklist](docs/GOAL.md) · [Harness backlog](docs/HARNESS_BACKLOG.md) · [Cases and results](docs/EXPERIMENTS.md) · [How runs are done](docs/STUDY_PLAN.md) · [Which bugs prodproxy is for, and the plan](docs/WHERE_IT_FITS.md) · [The 100-case suite](docs/SUITE_PLAN.md): [status](suite/STATUS.md), [backlog](suite/BACKLOG.md), [tracker](suite/README.md) · [Plain first](docs/PLAIN_FIRST.md) · [LSM-DB competition](examples/lsmdb/README.md) · [Bugs from real outages](docs/OUTAGES.md) |
 | **History** | [Match me](docs/matchme/README.md), the first test bed, with its local and GKE stacks |
 
 ## Status

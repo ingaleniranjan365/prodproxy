@@ -1,34 +1,26 @@
-# Study plan: does prodproxy help coding agents fix production bugs?
+# How runs are done
 
-This plan is registered before the study's runs, so that the cases, judges, analysis and stopping rule can't be
-chosen after seeing results. It was committed on 20 Dec 2026; its first commit is the registration. Any later change
-goes in the [changelog](#changelog) at the bottom, with its date and reason. LSM-DB runs 1–9 and orders run 8 came
-before this plan. They are a **pilot**: they shaped the plan, and they're reported separately, not counted in the
-study.
+The goal is in [GOAL.md](GOAL.md): a harness that fixes production bugs well on its own, and real cases that show it.
+That linking production to the agent helps is the starting point, not a question this plan tests. This page is how
+each run is set up, so that its results can be trusted and compared: blind copies, a hidden judge, identical starting
+memory for repeats. It began on 20 Dec 2026 as a plan for a comparative study; the
+[changelog](#changelog) records how it changed. LSM-DB runs 1–9 and orders run 8 came before it.
 
-## Questions
+## What the runs are for
 
-- **H1, the main one.** Some bugs are triggered by production: by its traffic shape, data, dependency latency,
-  network or restarts, in a way the code alone doesn't reveal. On these, does an agent with prodproxy produce a fix
-  that holds more often than the same agent without it?
-- **H2, controls.** On bugs whose cause can be read in the code, is there no real difference in how often the fix
-  holds? There, prodproxy should cost more time.
-- **H3, regressions.** Does an agent with prodproxy ship fewer fixes that break something else, such as speed or
-  other behaviour, while fixing the target?
-
-Secondary measures, reported but not tested:
-- wall time and cost;
-- size of the change;
-- **calibration**: how often an agent's claim (`FIX_STATUS: confirmed`) matches the judge;
-- **fix quality** (exploratory): whether a fix removes the cause or masks the symptom. For example, a retry that
-  hides dropped connections, against a pool setting that stops them.
+- **Testing the harness.** Each run is read against the checklist in [GOAL.md](GOAL.md): did it find the signals,
+  reproduce the bug, size the replay, prove the fix, report honestly, remember only what's proven, clean up, and ask
+  only what's the developer's? Misses go to [HARNESS_BACKLOG.md](HARNESS_BACKLOG.md).
+- **Reliability.** Each bug runs at least twice from identical memory, so a lucky run isn't mistaken for a reliable
+  harness.
+- **Showcases.** Real, well-known bugs, published with the ticket, the judge, every session and the fix.
 
 ## Design
 
 - **Unit:** one bug (a case).
 - **Paired, blind runs.** Each run starts both arms at the same time, on blind copies of the code, with the same
   ticket. Both arms face the same production: live, or the same recording.
-- **Arms** (amended 20 Dec, before any study run; see the changelog): memory is on, the way most people use Claude
+- **Arms** (amended 20 Dec; see the changelog): memory is on, the way most people use Claude
   Code.
   - **plainmem:** Claude Code alone, with its own auto memory on.
   - **pmem:** Claude Code with prodproxy's MCP tools, with auto memory and prodproxy's project memory on.
@@ -59,11 +51,11 @@ production-triggered. If the code alone fixes it, it's a control.
 
 | Source | Bugs (rough) | Notes |
 |---|---|---|
-| Open issues in widely used open-source projects | 15+ | real bugs; reproduced and fixed locally; no pull requests or comments while the study runs |
+| Open issues in widely used open-source projects | 15+ | real bugs; reproduced and fixed locally; no pull requests or comments without Niranjan's review |
 | Incidents re-created from public postmortems | about 8 | multi-service cases (the Astronomy Shop) |
 | Planted bugs in projects other than LSM-DB | up to 8 | one per kind: timeout, pool, size limit, retry, cache, lock, fsync |
 | LSM-DB scenarios | up to 4 | the pilot's three cases, plus the 20 KB variant |
-| Controls: GitHub issues fixed after June 2026, the bug visible in the code | about 12 | what prodproxy costs when it isn't needed |
+| Controls: GitHub issues fixed after June 2026, the bug visible in the code | about 12 | whether the harness stays out of the way when production isn't needed |
 
 **Knowledge cutoff.** Bugs reported after the model's cutoff (June 2026) are preferred: the model can't have seen
 them or their fixes. Older, well-known bugs (node-postgres #2112, for example) are allowed, but flagged, and the
@@ -75,34 +67,22 @@ results are also reported without them.
 3. an unchanged copy passes the judge's other checks, so noise can't fail a correct fix;
 4. its ticket describes symptoms only: no issue number, no cause, no hint at the fix;
 5. it's recorded in [`suite/cases.csv`](../suite/cases.csv) with status `registered` in a commit before its first
-   study run.
+   run.
 
-The registered list is the study's list. Cases aren't dropped after they run. A case that turns out invalid, for
+Cases aren't dropped after they run. A case that turns out invalid, for
 example because the original passes its judge in a run, is reported with the reason.
 
-## Outcome and analysis
+## What each run reports
 
-- **Verdict.** Each arm of each run gets a verdict from [`suite/verdict.py`](../suite/verdict.py): **fixed**,
-  **not fixed**, **regressed** (the target passes but another check fails) or **unconfirmed** (the agent itself said
-  it couldn't confirm the fix). The primary outcome is **fixed** against anything else.
-- **Per bug, per arm:** the majority verdict over its runs (2 or 3), and its fix rate.
-- **H1:** an exact McNemar test on the per-bug majority outcome, over production-triggered bugs, one-sided at
-  α = 0.05. The effect is reported as the difference in fix rate, with a 95% interval bootstrapped over bugs.
-- **H2:** the same comparison on controls, two-sided. A non-significant result is reported as "no difference found",
-  not as equivalence.
-- **H3:** the share of each arm's fixes that are **regressed**, compared in the same paired way.
-- Also reported: the Konwinski Prize score per arm, `(fixed − wrong − unconfirmed/10000) / total`.
-- **Every run is reported.** A run is repeated, and the failed attempt listed, only for an **infrastructure
-  failure**: an arm that never started, crashed before its first tool call, or hit a usage limit. Everything else
-  counts, including time-outs.
-
-**Power, roughly.** With 28 production-triggered bugs, if 10 are discordant (one arm fixes, the other doesn't) and 9
-of those favour one arm, the exact test gives p ≈ 0.01. If the discordant bugs split evenly, nothing is claimed.
-
-## Stopping
-
-The study stops when all 40 registered bugs have their runs. Results are published as they come in, but conclusions
-are drawn only at the end. No case is added or dropped because of how the arms are doing.
+- **Verdict** from [`suite/verdict.py`](../suite/verdict.py): **fixed**, **not fixed**, **regressed** (the target
+  passes but another check fails) or **unconfirmed** (the agent said it couldn't confirm the fix).
+- **The checklist:** for prodproxy's arm, each row of [GOAL.md](GOAL.md)'s table, met or missed, with the evidence
+  from the session.
+- **Time, cost and size of the change,** for both arms.
+- **Whether the agent's claim matched the judge.**
+- **For contrast,** what plain Claude Code did with the same ticket.
+- **Every run is reported,** including time-outs and misses. A run is repeated, with the failed attempt listed, only
+  for an infrastructure failure: an arm that never started, crashed before its first tool call, or hit a usage limit.
 
 ## Threats to validity
 
@@ -114,7 +94,7 @@ are drawn only at the end. No case is added or dropped because of how the arms a
 - **prodproxy sees production by design.** Part of its effect may come from the information rather than the replay.
   The stated arm measures part of that.
 - **The cases from the pilot** (node-postgres #2112 and #3884, and LSM-DB's) were seen while the plan was made.
-  They're flagged in the results, and the study's conclusions are also reported without them.
+  They're flagged in the results.
 - **The judges have limits**, written into each case. For example, #2112's load-balancer stand-in can't see TCP
   keepalive packets, so a fix that relies on keepalive alone is checked by hand.
 
@@ -136,3 +116,8 @@ this repository under Apache 2.0.
   plain and prodproxy with memory off. Reason: that is how most people use Claude Code, so it's the comparison that
   matters. Repeats start from identical frozen memory; related bugs in one project form a chain. The runs with
   memory off (pilot runs 1–10) stay as the pilot.
+- 21 Dec 2026: the goal changed (Niranjan). That production's evidence makes an agent's fixes more reliable is now the
+  starting point, not a hypothesis. The goal is a harness that does this well without a developer watching, and real
+  cases that show it ([GOAL.md](GOAL.md)). The hypotheses, statistical tests and stopping rule are retired. The run
+  method stays: blind copies, hidden judge, identical memory for repeats, chains of related bugs, plain Claude Code
+  alongside for contrast. Each run is now also read against the harness checklist.
