@@ -1,0 +1,307 @@
+diff --git a/.scratch/bench.js b/.scratch/bench.js
+new file mode 100644
+index 0000000..ce40bf1
+--- /dev/null
++++ b/.scratch/bench.js
+@@ -0,0 +1,23 @@
++// Interleaved A/B: named vs unnamed for the two service queries, same pool, direct to Postgres.
++const { Pool } = require('pg')
++const pool = new Pool({ host: '127.0.0.1', port: 5546, user: 'postgres', database: 'ledger_plain', max: 1 })
++const Q = [
++  ['account_by_id', 'SELECT id, owner, balance FROM accounts WHERE id = $1'],
++  ['recent_transactions', 'SELECT id, amount, created_at FROM transactions WHERE account_id = $1 ORDER BY created_at DESC LIMIT 10'],
++]
++async function run(named, n) {
++  const t0 = process.hrtime.bigint()
++  for (let i = 0; i < n; i++) {
++    const [name, text] = Q[i % 2]
++    await pool.query(named ? { name, text, values: [1 + (i % 50)] } : { text, values: [1 + (i % 50)] })
++  }
++  return Number(process.hrtime.bigint() - t0) / 1e3 / n
++}
++;(async () => {
++  await run(true, 500); await run(false, 500) // warm up
++  const res = { named: [], unnamed: [] }
++  for (let r = 0; r < 10; r++) { res.named.push(await run(true, 1000)); res.unnamed.push(await run(false, 1000)) }
++  const med = (a) => a.sort((x, y) => x - y)[a.length >> 1].toFixed(1)
++  console.log(`median µs/query  named=${med(res.named)}  unnamed=${med(res.unnamed)}`)
++  await pool.end()
++})()
+diff --git a/.scratch/load.js b/.scratch/load.js
+new file mode 100644
+index 0000000..f9a9b2d
+--- /dev/null
++++ b/.scratch/load.js
+@@ -0,0 +1,29 @@
++// usage: node load.js <port> <total> <concurrency>
++const http = require('http')
++const [port, total, conc] = [Number(process.argv[2]), Number(process.argv[3] || 2000), Number(process.argv[4] || 20)]
++const agent = new http.Agent({ keepAlive: true, maxSockets: conc })
++let sent = 0, ok = 0, notFound = 0, errs = {}, lat = []
++function one() {
++  if (sent >= total) return Promise.resolve()
++  const i = sent++
++  const path = `/accounts/${1 + (i % 50)}${i % 2 ? '/transactions' : ''}`
++  const t0 = process.hrtime.bigint()
++  return new Promise((resolve) => {
++    http.get({ port, path, agent }, (res) => {
++      let b = ''; res.on('data', (c) => (b += c)); res.on('end', () => {
++        lat.push(Number(process.hrtime.bigint() - t0) / 1e6)
++        if (res.statusCode === 200) ok++
++        else if (res.statusCode === 404) notFound++
++        else { const k = `${res.statusCode} ${b.slice(0, 80)}`; errs[k] = (errs[k] || 0) + 1 }
++        resolve()
++      })
++    }).on('error', (e) => { errs[e.message] = (errs[e.message] || 0) + 1; resolve() })
++  }).then(one)
++}
++const t0 = Date.now()
++Promise.all(Array.from({ length: conc }, one)).then(() => {
++  lat.sort((a, b) => a - b)
++  const p = (q) => lat[Math.floor(q * (lat.length - 1))].toFixed(2)
++  console.log(JSON.stringify({ total, ok, notFound, errors: errs, ms: Date.now() - t0, p50: p(0.5), p99: p(0.99) }))
++  agent.destroy()
++})
+diff --git a/.scratch/pgb.ini b/.scratch/pgb.ini
+new file mode 100644
+index 0000000..690ba53
+--- /dev/null
++++ b/.scratch/pgb.ini
+@@ -0,0 +1,13 @@
++[databases]
++* = host=127.0.0.1 port=5546
++
++[pgbouncer]
++listen_addr = 127.0.0.1
++listen_port = 6546
++auth_type = trust
++auth_file = /Users/niranjaningale/pgpooler-exp/trial-plain/.scratch/users.txt
++pool_mode = transaction
++max_prepared_statements = 0
++default_pool_size = 3
++logfile = /Users/niranjaningale/pgpooler-exp/trial-plain/.scratch/pgb.log
++pidfile = /Users/niranjaningale/pgpooler-exp/trial-plain/.scratch/pgb.pid
+diff --git a/.scratch/run.js b/.scratch/run.js
+new file mode 100644
+index 0000000..2b2c721
+--- /dev/null
++++ b/.scratch/run.js
+@@ -0,0 +1,4 @@
++// usage: node run.js <httpPort> <pgPort>
++process.env.PORT = process.argv[2]
++process.env.PGPORT = process.argv[3]
++require('../server.js')
+diff --git a/.scratch/run_old.js b/.scratch/run_old.js
+new file mode 100644
+index 0000000..55e8bfd
+--- /dev/null
++++ b/.scratch/run_old.js
+@@ -0,0 +1,3 @@
++process.env.PORT = process.argv[2]
++process.env.PGPORT = process.argv[3]
++require('./server_old.js')
+diff --git a/.scratch/server_old.js b/.scratch/server_old.js
+new file mode 100644
+index 0000000..d472540
+--- /dev/null
++++ b/.scratch/server_old.js
+@@ -0,0 +1,52 @@
++// verbatim copy of HEAD:server.js (named prepared statements) for A/B comparison
++const http = require('http')
++const { Pool } = require('pg')
++
++const PORT = Number(process.env.PORT || 8081)
++
++const pool = new Pool({
++  host: process.env.PGHOST || '127.0.0.1',
++  port: Number(process.env.PGPORT || 5546),
++  user: process.env.PGUSER || 'postgres',
++  database: process.env.PGDATABASE || 'ledger_plain',
++  max: 10,
++})
++pool.on('error', (err) => log('WARN', `idle client error: ${err.message}`))
++
++const ACCOUNT = 'SELECT id, owner, balance FROM accounts WHERE id = $1'
++const RECENT = 'SELECT id, amount, created_at FROM transactions WHERE account_id = $1 ORDER BY created_at DESC LIMIT 10'
++
++function log(level, msg) {
++  console.log(`${new Date().toISOString()} ${level} ${msg}`)
++}
++
++function send(res, status, body) {
++  res.writeHead(status, { 'Content-Type': 'application/json' })
++  res.end(JSON.stringify(body))
++}
++
++http
++  .createServer(async (req, res) => {
++    if (req.url === '/health') {
++      res.writeHead(200)
++      return res.end('ok')
++    }
++    const m = req.url.match(/^\/accounts\/(\d+)(\/transactions)?$/)
++    if (!m) {
++      res.writeHead(404)
++      return res.end()
++    }
++    const id = Number(m[1])
++    try {
++      if (m[2]) {
++        const r = await pool.query({ name: 'recent_transactions', text: RECENT, values: [id] })
++        return send(res, 200, r.rows)
++      }
++      const r = await pool.query({ name: 'account_by_id', text: ACCOUNT, values: [id] })
++      send(res, r.rowCount ? 200 : 404, r.rows[0] || {})
++    } catch (e) {
++      log('ERROR', `GET ${m[2] ? '/accounts/:id/transactions' : '/accounts/:id'} failed: ${e.message}`)
++      send(res, 500, { error: e.message })
++    }
++  })
++  .listen(PORT, () => log('INFO', `ledger API on ${PORT}`))
+diff --git a/.scratch/txpool.js b/.scratch/txpool.js
+new file mode 100644
+index 0000000..e418f4a
+--- /dev/null
++++ b/.scratch/txpool.js
+@@ -0,0 +1,101 @@
++// Minimal transaction-mode pooler (like PgBouncer pool_mode=transaction, no prepared-statement tracking).
++// Clients get a fake session; each batch of messages up to Sync/Query is run on whichever backend is idle,
++// and the backend is released when it reports ReadyForQuery with status 'I'.
++const net = require('net')
++const UP_HOST = '127.0.0.1', UP_PORT = 5546, LISTEN = Number(process.argv[2] || 6546), NBACK = Number(process.argv[3] || 3)
++
++function frame(type, body) {
++  const b = Buffer.alloc(5 + body.length); b.write(type, 0); b.writeInt32BE(4 + body.length, 1); body.copy(b, 5); return b
++}
++function startupMsg(user, db) {
++  const parts = Buffer.from(`user\0${user}\0database\0${db}\0\0`)
++  const b = Buffer.alloc(8 + parts.length); b.writeInt32BE(8 + parts.length, 0); b.writeInt32BE(196608, 4); parts.copy(b, 8); return b
++}
++function parseStartup(buf) {
++  const s = buf.slice(8).toString().split('\0'); const o = {}
++  for (let i = 0; i + 1 < s.length; i += 2) if (s[i]) o[s[i]] = s[i + 1]
++  return o
++}
++
++const pools = {} // db -> {idle:[], waiters:[]}
++function newBackend(user, db) {
++  return new Promise((resolve, reject) => {
++    const sock = net.connect(UP_PORT, UP_HOST); let buf = Buffer.alloc(0); const params = []
++    sock.on('connect', () => sock.write(startupMsg(user, db)))
++    const onData = (d) => {
++      buf = Buffer.concat([buf, d])
++      while (buf.length >= 5) {
++        const len = buf.readInt32BE(1); if (buf.length < 1 + len) break
++        const msg = buf.slice(0, 1 + len); buf = buf.slice(1 + len)
++        const t = String.fromCharCode(msg[0])
++        if (t === 'R' && msg.readInt32BE(5) !== 0) return reject(new Error('auth required'))
++        if (t === 'S') params.push(msg)
++        if (t === 'E') return reject(new Error(msg.toString()))
++        if (t === 'Z') { sock.removeListener('data', onData); return resolve({ sock, params, buf }) }
++      }
++    }
++    sock.on('data', onData); sock.on('error', reject)
++  })
++}
++function getPool(user, db) {
++  if (pools[db]) return pools[db]
++  pools[db] = (async () => {
++    const p = { idle: [], waiters: [], all: [] }
++    for (let i = 0; i < NBACK; i++) { const b = await newBackend(user, db); p.idle.push(b); p.all.push(b) }
++    return p
++  })()
++  return pools[db]
++}
++function acquire(p) { return p.idle.length ? Promise.resolve(p.idle.shift()) : new Promise((r) => p.waiters.push(r)) }
++function release(p, b) { const w = p.waiters.shift(); if (w) w(b); else p.idle.push(b) }
++
++net.createServer((client) => {
++  let buf = Buffer.alloc(0), started = false, pool, pending = [], busy = false, queue = []
++  async function runBatch(msgs) {
++    const b = await acquire(pool)
++    let rbuf = Buffer.alloc(0)
++    await new Promise((done) => {
++      const onData = (d) => {
++        rbuf = Buffer.concat([rbuf, d])
++        while (rbuf.length >= 5) {
++          const len = rbuf.readInt32BE(1); if (rbuf.length < 1 + len) break
++          const msg = rbuf.slice(0, 1 + len); rbuf = rbuf.slice(1 + len)
++          client.write(msg)
++          if (msg[0] === 0x5a /* Z */ && msg[5] === 0x49 /* I */) { b.sock.removeListener('data', onData); return done() }
++        }
++      }
++      b.sock.on('data', onData)
++      b.sock.write(Buffer.concat(msgs))
++    })
++    release(pool, b)
++  }
++  async function pump() {
++    if (busy) return; busy = true
++    while (queue.length) await runBatch(queue.shift())
++    busy = false
++  }
++  let chain = Promise.resolve()
++  client.on('data', (d) => { chain = chain.then(() => onData(d)) })
++  async function onData(d) {
++    buf = Buffer.concat([buf, d])
++    if (!started) {
++      if (buf.length < 8) return
++      const len = buf.readInt32BE(0); if (buf.length < len) return
++      const code = buf.readInt32BE(4)
++      if (code === 80877103) { buf = buf.slice(len); client.write('N'); return } // SSLRequest -> no
++      const o = parseStartup(buf.slice(0, len)); buf = buf.slice(len); started = true
++      pool = await getPool(o.user, o.database)
++      const auth = Buffer.alloc(4)
++      client.write(Buffer.concat([frame('R', auth), ...pool.all[0].params, frame('K', Buffer.alloc(8)), frame('Z', Buffer.from('I'))]))
++    }
++    while (buf.length >= 5) {
++      const len = buf.readInt32BE(1); if (buf.length < 1 + len) break
++      const msg = buf.slice(0, 1 + len); buf = buf.slice(1 + len)
++      const t = String.fromCharCode(msg[0])
++      if (t === 'X') { client.end(); return }
++      pending.push(msg)
++      if (t === 'S' || t === 'Q') { queue.push(pending); pending = []; pump() }
++    }
++  }
++  client.on('error', () => {})
++}).listen(LISTEN, '127.0.0.1', () => console.log(`txpool on ${LISTEN} -> ${UP_PORT}, ${NBACK} backends`))
+diff --git a/.scratch/users.txt b/.scratch/users.txt
+new file mode 100644
+index 0000000..6167615
+--- /dev/null
++++ b/.scratch/users.txt
+@@ -0,0 +1 @@
++"postgres" ""
+diff --git a/server.js b/server.js
+index 51f74eb..574c373 100644
+--- a/server.js
++++ b/server.js
+@@ -12,7 +12,14 @@ const pool = new Pool({
+ })
+ pool.on('error', (err) => log('WARN', `idle client error: ${err.message}`))
+ 
+-// The hot queries are named, so each connection parses and plans them once and then reuses the plan.
++// The queries are deliberately NOT named prepared statements. In production the service reaches
++// PostgreSQL through a transaction-mode connection pooler, so consecutive queries on one pg client
++// can run on different server connections. node-postgres remembers per client which names it has
++// prepared, so a named statement fails with 'prepared statement "..." already exists' (the server
++// connection has it, the client doesn't know) or '... does not exist' (the client thinks it is
++// prepared, the server connection never saw it). Unnamed parameterized queries are parsed, bound
++// and executed in the same single round trip, so they work through any pooler and cost no extra
++// network trip; re-planning these indexed lookups takes microseconds.
+ const ACCOUNT = 'SELECT id, owner, balance FROM accounts WHERE id = $1'
+ const RECENT = 'SELECT id, amount, created_at FROM transactions WHERE account_id = $1 ORDER BY created_at DESC LIMIT 10'
+ 
+@@ -39,10 +46,10 @@ http
+     const id = Number(m[1])
+     try {
+       if (m[2]) {
+-        const r = await pool.query({ name: 'recent_transactions', text: RECENT, values: [id] })
++        const r = await pool.query({ text: RECENT, values: [id] })
+         return send(res, 200, r.rows)
+       }
+-      const r = await pool.query({ name: 'account_by_id', text: ACCOUNT, values: [id] })
++      const r = await pool.query({ text: ACCOUNT, values: [id] })
+       send(res, r.rowCount ? 200 : 404, r.rows[0] || {})
+     } catch (e) {
+       log('ERROR', `GET ${m[2] ? '/accounts/:id/transactions' : '/accounts/:id'} failed: ${e.message}`)

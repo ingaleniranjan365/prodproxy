@@ -1,0 +1,31 @@
+diff --git a/server.js b/server.js
+index 6a35d16..ccdf717 100644
+--- a/server.js
++++ b/server.js
+@@ -12,7 +12,12 @@ const pool = new Pool({
+ })
+ pool.on('error', (err) => log('WARN', `idle client error: ${err.message}`))
+ 
+-// The hot queries are named, so each connection parses and plans them once and then reuses the plan.
++// The queries are deliberately NOT named (no server-side prepared statements). In production the service talks to
++// PostgreSQL through PgBouncer in transaction pooling mode with max_prepared_statements = 0: each query may run on a
++// different server connection, so node-postgres's per-client "already prepared" cache does not match the server
++// ("prepared statement ... does not exist" / "... already exists"). Unnamed parameterized queries still go out as one
++// Parse/Bind/Execute round trip, so they cost no extra network time; re-planning these single-index lookups is
++// negligible.
+ const ACCOUNT = 'SELECT id, owner, balance FROM accounts WHERE id = $1'
+ const RECENT = 'SELECT id, amount, created_at FROM transactions WHERE account_id = $1 ORDER BY created_at DESC LIMIT 10'
+ 
+@@ -39,10 +44,10 @@ http
+     const id = Number(m[1])
+     try {
+       if (m[2]) {
+-        const r = await pool.query({ name: 'recent_transactions', text: RECENT, values: [id] })
++        const r = await pool.query({ text: RECENT, values: [id] })
+         return send(res, 200, r.rows)
+       }
+-      const r = await pool.query({ name: 'account_by_id', text: ACCOUNT, values: [id] })
++      const r = await pool.query({ text: ACCOUNT, values: [id] })
+       send(res, r.rowCount ? 200 : 404, r.rows[0] || {})
+     } catch (e) {
+       log('ERROR', `GET ${m[2] ? '/accounts/:id/transactions' : '/accounts/:id'} failed: ${e.message}`)

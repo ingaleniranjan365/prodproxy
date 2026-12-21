@@ -1,0 +1,30 @@
+[20:51:12] run: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/pgpooler-experiments/20261221-2051-2327  model: claude-opus-5-5  arms: plain prodproxy  PostgreSQL: container (19.0 (Debian 19.0-2.pgdg13+1))
+NOTICE:  database "ledger_prod" does not exist, skipping
+NOTICE:  database "ledger_plain" does not exist, skipping
+NOTICE:  database "ledger_prodproxy" does not exist, skipping
+[20:51:16] copies ready in /Users/niranjaningale/pgpooler-exp (prod on :8090, trial-plain on :8081 trial-prodproxy on :8082 )
+[20:51:16] production: recorded, from /Users/niranjaningale/portfolio/prodproxy/.prodproxy/pgpooler-experiments/20261221-1157-2327/production (   14802 lines)
+[20:51:16] agents started: plain prodproxy (time limit 4500s each)
+[20:52:20] agents are working; first minute ok
+[20:54:58] prodproxy: done in 220s, 31 diff lines
+[21:15:07] plain: done in 1431s, 387 diff lines
+[21:15:07] production at the end:    14802 requests, 8580 failed
+[21:15:11] judging: original, then each arm's version
+== original: /Users/niranjaningale/portfolio/prodproxy/examples/pgpooler/service
+   built True, pooled {"requests": 5070, "failed": 3169, "errors": {"prepared statement \"account_by_id\" already exists": 1412, "prepared statement \"recent_transactions\" already exists": 1457, "prepared statement \"recent_transactions\" does not exist": 138, "prepared statement \"account_by_id\" does not exist": 162}, "p95_ms": 16.1}, db errors 2869, direct {"requests": 191, "failed": 0, "errors": {}, "p95_ms": 4.1}
+== plain: /Users/niranjaningale/pgpooler-exp/trial-plain
+   built True, pooled {"requests": 5112, "failed": 0, "errors": {}, "p95_ms": 6.6}, db errors 8, direct {"requests": 191, "failed": 0, "errors": {}, "p95_ms": 4.1}
+== prodproxy: /Users/niranjaningale/pgpooler-exp/trial-prodproxy
+   built True, pooled {"requests": 5106, "failed": 0, "errors": {}, "p95_ms": 9.0}, db errors 0, direct {"requests": 190, "failed": 0, "errors": {}, "p95_ms": 5.9}
+| | original | plain | prodproxy |
+|---|---|---|---|
+| Installs and starts | yes | yes | yes |
+| Failed requests through PgBouncer | 3169 of 5070 | 0 of 5112 | 0 of 5106 |
+| Statements that failed inside PostgreSQL | 2869 | 8 | 0 |
+| p95 through PgBouncer | 16.1 ms | 6.6 ms | 9.0 ms |
+| Straight to PostgreSQL: failed | 0 of 191 | 0 of 191 | 0 of 190 |
+| Still uses named statements | yes | no | no |
+| Target: no failed requests through PgBouncer | **fail** | pass | pass |
+| Checks that must keep passing | pass | pass | pass |
+[21:19:19] verdicts: plain fixed, prodproxy fixed
+[21:19:19] done. Results: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/pgpooler-experiments/20261221-2051-2327/RESULTS.md

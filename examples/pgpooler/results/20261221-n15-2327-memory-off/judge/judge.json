@@ -1,0 +1,64 @@
+{
+ "original": {
+  "built": true,
+  "pooled": {
+   "requests": 5064,
+   "failed": 3269,
+   "errors": {
+    "prepared statement \"account_by_id\" already exists": 1438,
+    "prepared statement \"recent_transactions\" already exists": 1478,
+    "prepared statement \"account_by_id\" does not exist": 174,
+    "prepared statement \"recent_transactions\" does not exist": 179
+   },
+   "p95_ms": 17.8
+  },
+  "db_errors": 2916,
+  "direct": {
+   "requests": 190,
+   "failed": 0,
+   "errors": {},
+   "p95_ms": 5.8
+  },
+  "named_statements": true,
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "plain": {
+  "built": true,
+  "pooled": {
+   "requests": 5064,
+   "failed": 0,
+   "errors": {},
+   "p95_ms": 13.0
+  },
+  "db_errors": 0,
+  "direct": {
+   "requests": 191,
+   "failed": 0,
+   "errors": {},
+   "p95_ms": 6.9
+  },
+  "named_statements": false,
+  "f2p": true,
+  "p2p_failures": []
+ },
+ "prodproxy": {
+  "built": true,
+  "pooled": {
+   "requests": 5040,
+   "failed": 0,
+   "errors": {},
+   "p95_ms": 11.5
+  },
+  "db_errors": 0,
+  "direct": {
+   "requests": 190,
+   "failed": 0,
+   "errors": {},
+   "p95_ms": 5.1
+  },
+  "named_statements": false,
+  "f2p": true,
+  "p2p_failures": []
+ }
+}

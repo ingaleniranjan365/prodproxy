@@ -1,0 +1,62 @@
+diff --git a/.bench.js b/.bench.js
+new file mode 100644
+index 0000000..512bb47
+--- /dev/null
++++ b/.bench.js
+@@ -0,0 +1,26 @@
++// Temporary benchmark: named vs unnamed statements, bursts of 8 concurrent queries.
++const { Pool } = require('pg')
++const port = Number(process.argv[2]), named = process.argv[3] === 'named'
++const pool = new Pool({ host: '127.0.0.1', port, user: 'postgres', database: 'ledger_prodproxy', max: 10 })
++const A = 'SELECT id, owner, balance FROM accounts WHERE id = $1'
++const R = 'SELECT id, amount, created_at FROM transactions WHERE account_id = $1 ORDER BY created_at DESC LIMIT 10'
++const q = (i) => {
++  const id = (i % 1000) + 1
++  if (i % 2) return pool.query(named ? { name: 'a', text: A, values: [id] } : { text: A, values: [id] })
++  return pool.query(named ? { name: 'r', text: R, values: [id] } : { text: R, values: [id] })
++}
++;(async () => {
++  for (let i = 0; i < 200; i++) await q(i)
++  const lat = []
++  for (let b = 0; b < 300; b++) {
++    await Promise.all(Array.from({ length: 8 }, async (_, k) => {
++      const t = process.hrtime.bigint()
++      await q(b * 8 + k)
++      lat.push(Number(process.hrtime.bigint() - t) / 1e6)
++    }))
++  }
++  lat.sort((x, y) => x - y)
++  const p = (f) => lat[Math.floor(f * lat.length)].toFixed(2)
++  console.log(`port=${port} ${named ? 'named  ' : 'unnamed'} n=${lat.length} p50=${p(0.5)} p95=${p(0.95)} p99=${p(0.99)}`)
++  await pool.end()
++})().catch((e) => { console.log('ERR', e.message); process.exit(1) })
+diff --git a/server.js b/server.js
+index 6a35d16..4bfdc8e 100644
+--- a/server.js
++++ b/server.js
+@@ -12,7 +12,11 @@ const pool = new Pool({
+ })
+ pool.on('error', (err) => log('WARN', `idle client error: ${err.message}`))
+ 
+-// The hot queries are named, so each connection parses and plans them once and then reuses the plan.
++// The queries are deliberately unnamed. In production PostgreSQL is reached through PgBouncer in transaction
++// pooling mode with max_prepared_statements = 0, so consecutive queries from one pg client can land on different
++// server connections: a named statement then either already exists there ("already exists") or was never
++// prepared there ("does not exist"). An unnamed statement is parsed, bound and executed in the same round trip,
++// so it is safe behind the pooler and costs no extra round trip.
+ const ACCOUNT = 'SELECT id, owner, balance FROM accounts WHERE id = $1'
+ const RECENT = 'SELECT id, amount, created_at FROM transactions WHERE account_id = $1 ORDER BY created_at DESC LIMIT 10'
+ 
+@@ -39,10 +43,10 @@ http
+     const id = Number(m[1])
+     try {
+       if (m[2]) {
+-        const r = await pool.query({ name: 'recent_transactions', text: RECENT, values: [id] })
++        const r = await pool.query({ text: RECENT, values: [id] })
+         return send(res, 200, r.rows)
+       }
+-      const r = await pool.query({ name: 'account_by_id', text: ACCOUNT, values: [id] })
++      const r = await pool.query({ text: ACCOUNT, values: [id] })
+       send(res, r.rowCount ? 200 : 404, r.rows[0] || {})
+     } catch (e) {
+       log('ERROR', `GET ${m[2] ? '/accounts/:id/transactions' : '/accounts/:id'} failed: ${e.message}`)
