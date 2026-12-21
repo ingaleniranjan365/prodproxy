@@ -1,0 +1,132 @@
+diff --git a/db.js b/db.js
+index d647f36..f9b3bf4 100644
+--- a/db.js
++++ b/db.js
+@@ -1,14 +1,46 @@
+ const { Pool } = require('pg')
+ 
+ // Fail fast when the database is slow: a request should get an answer within about a second.
++//
++// The timeout that does the work is statement_timeout: PostgreSQL itself cancels a statement that runs (or waits on a
++// lock) too long, so the transaction is really aborted and ROLLBACK runs at once. query_timeout is only a client-side
++// backstop for a stalled connection: when it fires, the statement is still running on the server and the connection's
++// state is unknown, so such a connection must be destroyed, never returned to the pool (see withTransaction).
++const STATEMENT_TIMEOUT_MS = Number(process.env.STATEMENT_TIMEOUT_MS || process.env.QUERY_TIMEOUT_MS || 500)
++
+ const pool = new Pool({
+   host: process.env.PGHOST || '127.0.0.1',
+   port: Number(process.env.PGPORT || 5544),
+   user: process.env.PGUSER || 'postgres',
+   database: process.env.PGDATABASE || 'orders_prodproxy',
+   max: Number(process.env.POOL_MAX || 4),
+-  query_timeout: Number(process.env.QUERY_TIMEOUT_MS || 500),
++  statement_timeout: STATEMENT_TIMEOUT_MS,
++  query_timeout: Number(process.env.QUERY_TIMEOUT_MS_BACKSTOP || STATEMENT_TIMEOUT_MS + 300),
+   connectionTimeoutMillis: 1000,
+ })
+ 
+-module.exports = { pool }
++// Runs fn(client) inside BEGIN/COMMIT. If anything fails, rolls back; if the rollback itself does not succeed
++// (for example a client-side timeout dropped it from the queue while an earlier statement was still running), the
++// connection is destroyed so PostgreSQL aborts the transaction, instead of handing an open transaction to the next
++// caller, whose COMMIT would then commit this one's work.
++async function withTransaction(fn) {
++  const client = await pool.connect()
++  let destroy = false
++  try {
++    await client.query('BEGIN')
++    const result = await fn(client)
++    await client.query('COMMIT')
++    return result
++  } catch (e) {
++    try {
++      await client.query('ROLLBACK')
++    } catch (_) {
++      destroy = true
++    }
++    throw e
++  } finally {
++    client.release(destroy)
++  }
++}
++
++module.exports = { pool, withTransaction }
+diff --git a/server.js b/server.js
+index 9d2bc0c..544885e 100644
+--- a/server.js
++++ b/server.js
+@@ -1,5 +1,5 @@
+ const http = require('http')
+-const { pool } = require('./db')
++const { pool, withTransaction } = require('./db')
+ 
+ const PORT = Number(process.env.PORT || 8082)
+ 
+@@ -8,19 +8,19 @@ function log(level, msg) {
+ }
+ 
+ // Places an order: records the order and takes the stock in one transaction (the pattern in the node-postgres docs).
++// A retry of an order that was in fact recorded (same id, same sku and qty) succeeds without taking stock again.
+ async function placeOrder({ id, sku, qty }) {
+-  const client = await pool.connect()
+   try {
+-    await client.query('BEGIN')
+-    await client.query('INSERT INTO orders (id, sku, qty) VALUES ($1, $2, $3)', [id, sku, qty])
+-    const r = await client.query('UPDATE inventory SET stock = stock - $2 WHERE sku = $1 AND stock >= $2', [sku, qty])
+-    if (r.rowCount !== 1) throw Object.assign(new Error(`out of stock: ${sku}`), { status: 409 })
+-    await client.query('COMMIT')
++    await withTransaction(async (client) => {
++      await client.query('INSERT INTO orders (id, sku, qty) VALUES ($1, $2, $3)', [id, sku, qty])
++      const r = await client.query('UPDATE inventory SET stock = stock - $2 WHERE sku = $1 AND stock >= $2', [sku, qty])
++      if (r.rowCount !== 1) throw Object.assign(new Error(`out of stock: ${sku}`), { status: 409 })
++    })
+   } catch (e) {
+-    await client.query('ROLLBACK').catch(() => {})
+-    throw e
+-  } finally {
+-    client.release()
++    if (e.code !== '23505') throw e // unique_violation on orders.id: this id was already recorded
++    const r = await pool.query('SELECT sku, qty FROM orders WHERE id = $1', [id])
++    if (r.rowCount === 1 && r.rows[0].sku === sku && r.rows[0].qty === Number(qty)) return
++    throw Object.assign(new Error(`order ${id} already exists with different contents`), { status: 409 })
+   }
+ }
+ 
+diff --git a/sync.js b/sync.js
+index 8b0d8c5..078ffc8 100644
+--- a/sync.js
++++ b/sync.js
+@@ -1,7 +1,7 @@
+ // Inventory sync: every few seconds, asks the warehouse system for the busiest SKUs' stock and writes it back.
+ // The rows stay locked while it waits for the warehouse, so the counts can't change underneath it.
+ const http = require('http')
+-const { pool } = require('./db')
++const { withTransaction } = require('./db')
+ 
+ const EVERY_MS = Number(process.env.SYNC_EVERY_MS || 3000)
+ const WAREHOUSE_URL = process.env.WAREHOUSE_URL || 'http://127.0.0.1:8084'
+@@ -19,19 +19,15 @@ function warehouseStock(skus) {
+ 
+ async function once() {
+   const t0 = Date.now()
+-  const client = await pool.connect()
+   try {
+-    await client.query('BEGIN')
+-    await client.query('SELECT sku FROM inventory WHERE sku = ANY($1) ORDER BY sku FOR UPDATE', [SKUS])
+-    await warehouseStock(SKUS)
+-    await client.query('UPDATE inventory SET stock = stock WHERE sku = ANY($1)', [SKUS])
+-    await client.query('COMMIT')
++    await withTransaction(async (client) => {
++      await client.query('SELECT sku FROM inventory WHERE sku = ANY($1) ORDER BY sku FOR UPDATE', [SKUS])
++      await warehouseStock(SKUS)
++      await client.query('UPDATE inventory SET stock = stock WHERE sku = ANY($1)', [SKUS])
++    })
+     console.log(`${new Date().toISOString()} INFO inventory sync done in ${Date.now() - t0} ms`)
+   } catch (e) {
+-    await client.query('ROLLBACK').catch(() => {})
+     console.log(`${new Date().toISOString()} WARN inventory sync failed: ${e.message}`)
+-  } finally {
+-    client.release()
+   }
+ }
+ 

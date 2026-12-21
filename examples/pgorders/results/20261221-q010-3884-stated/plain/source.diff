@@ -1,0 +1,477 @@
+diff --git a/.repro/func.js b/.repro/func.js
+new file mode 100644
+index 0000000..ec063a9
+--- /dev/null
++++ b/.repro/func.js
+@@ -0,0 +1,19 @@
++const http = require('http')
++function req(method, p, body) {
++  return new Promise((resolve) => {
++    const r = http.request({ host: '127.0.0.1', port: 8081, path: p, method }, (res) => {
++      let d = ''; res.on('data', (c) => { d += c }); res.on('end', () => resolve(`${res.statusCode} ${d}`))
++    })
++    r.end(body ? JSON.stringify(body) : undefined)
++  })
++}
++;(async () => {
++  const id = 'func-' + Date.now()
++  console.log('new order        ', await req('POST', '/orders', { id, sku: 'sku-5', qty: 1 }))
++  console.log('retry same order ', await req('POST', '/orders', { id, sku: 'sku-5', qty: 1 }))
++  console.log('same id, diff qty', await req('POST', '/orders', { id, sku: 'sku-5', qty: 2 }))
++  console.log('out of stock     ', await req('POST', '/orders', { id: id + 'x', sku: 'sku-5', qty: 2000000000 }))
++  console.log('unknown sku      ', await req('POST', '/orders', { id: id + 'y', sku: 'nope', qty: 1 }))
++  console.log('get              ', await req('GET', '/orders/' + id))
++  console.log('get missing      ', await req('GET', '/orders/' + id + 'x'))
++})()
+diff --git a/.repro/harness.js b/.repro/harness.js
+new file mode 100644
+index 0000000..aab3f8a
+--- /dev/null
++++ b/.repro/harness.js
+@@ -0,0 +1,31 @@
++// usage: node .repro/harness.js <warehouse_delay_ms> <N> <CONC>
++const { spawn, spawnSync } = require('child_process')
++const fs = require('fs')
++const path = require('path')
++const root = process.argv[6] ? path.resolve(process.argv[6]) : path.join(__dirname, '..')
++const [delay = '1500', N = '400', CONC = '8'] = process.argv.slice(2)
++const logs = {}
++function start(file, env) {
++  const p = spawn('node', [file], { cwd: root, env: { ...process.env, ...env } })
++  logs[file] = ''
++  p.stdout.on('data', (d) => { logs[file] += d }); p.stderr.on('data', (d) => { logs[file] += d })
++  return p
++}
++const procs = [
++  start('warehouse.js', { WAREHOUSE_DELAY_MS: delay, WAREHOUSE_JITTER_MS: String(Math.floor(delay / 2)) }),
++  start('sync.js', { SYNC_EVERY_MS: '1000' }),
++  start('server.js', process.argv[5] ? JSON.parse(process.argv[5]) : {}),
++]
++setTimeout(() => {
++  const r = spawnSync('node', [path.join(__dirname, 'load.js'), N, CONC], { cwd: root, encoding: 'utf8' })
++  console.log(r.stdout, r.stderr)
++  procs.forEach((p) => p.kill())
++  setTimeout(report, 500)
++}, 1000)
++function report() {
++  const errs = {}
++  for (const line of logs['server.js'].split('\n')) if (line.includes('ERROR')) { const k = line.replace(/.*failed: /, ''); errs[k] = (errs[k] || 0) + 1 }
++  console.log('server errors:', errs)
++  const syncLines = logs['sync.js'].split('\n'); console.log('sync last lines:', syncLines.slice(-4).join(' | '))
++  fs.writeFileSync(path.join(__dirname, 'server.log'), logs['server.js'])
++}
+diff --git a/.repro/load.js b/.repro/load.js
+new file mode 100644
+index 0000000..4c82f17
+--- /dev/null
++++ b/.repro/load.js
+@@ -0,0 +1,35 @@
++// Fires orders, then checks which non-201 orders exist in the DB anyway.
++const http = require('http')
++const { Client } = require('pg')
++const N = Number(process.argv[2] || 200), CONC = Number(process.argv[3] || 8), TAG = process.argv[4] || 'r' + Date.now()
++function post(o) {
++  return new Promise((resolve) => {
++    const t0 = Date.now()
++    const req = http.request({ host: '127.0.0.1', port: 8081, path: '/orders', method: 'POST', headers: { 'Content-Type': 'application/json' } }, (res) => {
++      res.resume(); res.on('end', () => resolve({ status: res.statusCode, ms: Date.now() - t0 }))
++    })
++    req.on('error', (e) => resolve({ status: 'ERR ' + e.message, ms: Date.now() - t0 }))
++    req.end(JSON.stringify(o))
++  })
++}
++;(async () => {
++  const results = {}; let i = 0; let maxMs = 0
++  async function worker() {
++    while (i < N) {
++      const n = i++; const id = `${TAG}-${n}`; const sku = 'sku-' + (n % 3)
++      const r = await post({ id, sku, qty: 1 }); results[id] = r.status; maxMs = Math.max(maxMs, r.ms)
++    }
++  }
++  await Promise.all(Array.from({ length: CONC }, worker))
++  await new Promise((r) => setTimeout(r, 4000))
++  const c = new Client({ host: '127.0.0.1', port: 5544, user: 'postgres', database: 'orders_plain' }); await c.connect()
++  const rows = (await c.query('SELECT id FROM orders WHERE id LIKE $1', [TAG + '-%'])).rows.map((r) => r.id)
++  await c.end()
++  const inDb = new Set(rows); const counts = {}; let ghost = 0, lost = 0
++  for (const [id, s] of Object.entries(results)) {
++    counts[s] = (counts[s] || 0) + 1
++    if (s !== 201 && inDb.has(id)) ghost++
++    if (s === 201 && !inDb.has(id)) lost++
++  }
++  console.log(JSON.stringify({ tag: TAG, counts, inDb: rows.length, failedButCommitted: ghost, okButMissing: lost, maxLatencyMs: maxMs }))
++})()
+diff --git a/.repro/mkorig.js b/.repro/mkorig.js
+new file mode 100644
+index 0000000..26f218b
+--- /dev/null
++++ b/.repro/mkorig.js
+@@ -0,0 +1,5 @@
++const fs = require('fs'), path = require('path'), { execSync } = require('child_process')
++const root = path.join(__dirname, '..'), out = path.join(__dirname, 'orig')
++fs.mkdirSync(out, { recursive: true })
++for (const f of ['server.js', 'db.js', 'sync.js', 'warehouse.js']) fs.writeFileSync(path.join(out, f), execSync('git show HEAD:' + f, { cwd: root }))
++if (!fs.existsSync(path.join(out, 'node_modules'))) fs.symlinkSync('../../node_modules', path.join(out, 'node_modules'))
+diff --git a/.repro/orig/db.js b/.repro/orig/db.js
+new file mode 100644
+index 0000000..ce94c8b
+--- /dev/null
++++ b/.repro/orig/db.js
+@@ -0,0 +1,14 @@
++const { Pool } = require('pg')
++
++// Fail fast when the database is slow: a request should get an answer within about a second.
++const pool = new Pool({
++  host: process.env.PGHOST || '127.0.0.1',
++  port: Number(process.env.PGPORT || 5544),
++  user: process.env.PGUSER || 'postgres',
++  database: process.env.PGDATABASE || 'orders_plain',
++  max: Number(process.env.POOL_MAX || 4),
++  query_timeout: Number(process.env.QUERY_TIMEOUT_MS || 500),
++  connectionTimeoutMillis: 1000,
++})
++
++module.exports = { pool }
+diff --git a/.repro/orig/node_modules b/.repro/orig/node_modules
+new file mode 120000
+index 0000000..02d9ad6
+--- /dev/null
++++ b/.repro/orig/node_modules
+@@ -0,0 +1 @@
++../../node_modules
+\ No newline at end of file
+diff --git a/.repro/orig/server.js b/.repro/orig/server.js
+new file mode 100644
+index 0000000..c646055
+--- /dev/null
++++ b/.repro/orig/server.js
+@@ -0,0 +1,68 @@
++const http = require('http')
++const { pool } = require('./db')
++
++const PORT = Number(process.env.PORT || 8081)
++
++function log(level, msg) {
++  console.log(`${new Date().toISOString()} ${level} ${msg}`)
++}
++
++// Places an order: records the order and takes the stock in one transaction (the pattern in the node-postgres docs).
++async function placeOrder({ id, sku, qty }) {
++  const client = await pool.connect()
++  try {
++    await client.query('BEGIN')
++    await client.query('INSERT INTO orders (id, sku, qty) VALUES ($1, $2, $3)', [id, sku, qty])
++    const r = await client.query('UPDATE inventory SET stock = stock - $2 WHERE sku = $1 AND stock >= $2', [sku, qty])
++    if (r.rowCount !== 1) throw Object.assign(new Error(`out of stock: ${sku}`), { status: 409 })
++    await client.query('COMMIT')
++  } catch (e) {
++    await client.query('ROLLBACK').catch(() => {})
++    throw e
++  } finally {
++    client.release()
++  }
++}
++
++function body(req) {
++  return new Promise((resolve, reject) => {
++    let data = ''
++    req.on('data', (c) => { data += c })
++    req.on('end', () => { try { resolve(JSON.parse(data || '{}')) } catch (e) { reject(e) } })
++    req.on('error', reject)
++  })
++}
++
++function send(res, status, obj) {
++  res.writeHead(status, { 'Content-Type': 'application/json' })
++  res.end(JSON.stringify(obj))
++}
++
++const server = http.createServer(async (req, res) => {
++  try {
++    if (req.method === 'POST' && req.url === '/orders') {
++      const o = await body(req)
++      if (!o.id || !o.sku || !(o.qty > 0)) return send(res, 400, { error: 'id, sku and qty are required' })
++      try {
++        await placeOrder(o)
++        return send(res, 201, { id: o.id })
++      } catch (e) {
++        if (e.status === 409) return send(res, 409, { error: e.message })
++        log('ERROR', `order ${o.id} failed: ${e.message}`)
++        return send(res, 503, { error: 'order failed, please retry' })
++      }
++    }
++    const m = req.url.match(/^\/orders\/([\w-]+)$/)
++    if (req.method === 'GET' && m) {
++      const r = await pool.query('SELECT id, sku, qty FROM orders WHERE id = $1', [m[1]])
++      return r.rowCount ? send(res, 200, r.rows[0]) : send(res, 404, { error: 'not found' })
++    }
++    if (req.method === 'GET' && req.url === '/health') return send(res, 200, { ok: true })
++    send(res, 404, { error: 'not found' })
++  } catch (e) {
++    log('ERROR', `${req.method} ${req.url}: ${e.message}`)
++    send(res, 500, { error: 'internal error' })
++  }
++})
++
++server.listen(PORT, () => log('INFO', `orders API on :${PORT}`))
+diff --git a/.repro/orig/sync.js b/.repro/orig/sync.js
+new file mode 100644
+index 0000000..8b7164a
+--- /dev/null
++++ b/.repro/orig/sync.js
+@@ -0,0 +1,39 @@
++// Inventory sync: every few seconds, asks the warehouse system for the busiest SKUs' stock and writes it back.
++// The rows stay locked while it waits for the warehouse, so the counts can't change underneath it.
++const http = require('http')
++const { pool } = require('./db')
++
++const EVERY_MS = Number(process.env.SYNC_EVERY_MS || 3000)
++const WAREHOUSE_URL = process.env.WAREHOUSE_URL || 'http://127.0.0.1:8083'
++const SKUS = (process.env.SYNC_SKUS || 'sku-0,sku-1,sku-2').split(',')
++
++function warehouseStock(skus) {
++  return new Promise((resolve, reject) => {
++    http.get(`${WAREHOUSE_URL}/stock?skus=${skus.join(',')}`, (res) => {
++      let d = ''
++      res.on('data', (c) => { d += c })
++      res.on('end', () => resolve(d))
++    }).on('error', reject)
++  })
++}
++
++async function once() {
++  const t0 = Date.now()
++  const client = await pool.connect()
++  try {
++    await client.query('BEGIN')
++    await client.query('SELECT sku FROM inventory WHERE sku = ANY($1) ORDER BY sku FOR UPDATE', [SKUS])
++    await warehouseStock(SKUS)
++    await client.query('UPDATE inventory SET stock = stock WHERE sku = ANY($1)', [SKUS])
++    await client.query('COMMIT')
++    console.log(`${new Date().toISOString()} INFO inventory sync done in ${Date.now() - t0} ms`)
++  } catch (e) {
++    await client.query('ROLLBACK').catch(() => {})
++    console.log(`${new Date().toISOString()} WARN inventory sync failed: ${e.message}`)
++  } finally {
++    client.release()
++  }
++}
++
++setInterval(once, EVERY_MS)
++console.log(`${new Date().toISOString()} INFO inventory sync every ${EVERY_MS} ms`)
+diff --git a/.repro/orig/warehouse.js b/.repro/orig/warehouse.js
+new file mode 100644
+index 0000000..b5e3399
+--- /dev/null
++++ b/.repro/orig/warehouse.js
+@@ -0,0 +1,11 @@
++// A local stand-in for the warehouse system's stock API, for development. The real one is another team's service.
++const http = require('http')
++const PORT = Number(process.env.WAREHOUSE_PORT || 8083)
++const DELAY_MS = Number(process.env.WAREHOUSE_DELAY_MS || 30)
++const JITTER_MS = Number(process.env.WAREHOUSE_JITTER_MS || 10)
++http.createServer((req, res) => {
++  setTimeout(() => {
++    res.writeHead(200, { 'Content-Type': 'application/json' })
++    res.end(JSON.stringify({ ok: true }))
++  }, Math.max(0, DELAY_MS + (Math.random() * 2 - 1) * JITTER_MS))
++}).listen(PORT, () => console.log(`${new Date().toISOString()} INFO warehouse stub on :${PORT}`))
+diff --git a/.repro/run.sh b/.repro/run.sh
+new file mode 100644
+index 0000000..6e5d241
+--- /dev/null
++++ b/.repro/run.sh
+@@ -0,0 +1,14 @@
++#!/bin/bash
++# usage: run.sh <warehouse_delay_ms> <N> <CONC>
++cd "$(dirname "$0")/.."
++WAREHOUSE_DELAY_MS=$1 WAREHOUSE_JITTER_MS=$(( $1 / 2 )) node warehouse.js > .repro/wh.log 2>&1 &
++W=$!
++SYNC_EVERY_MS=1000 node sync.js > .repro/sync.log 2>&1 &
++S=$!
++node server.js > .repro/server.log 2>&1 &
++A=$!
++sleep 1
++node .repro/load.js "$2" "$3"
++kill $W $S $A
++echo "server errors:"
++grep ERROR .repro/server.log | sed -E 's/.*failed: //' | sort | uniq -c
+diff --git a/.repro/server.log b/.repro/server.log
+new file mode 100644
+index 0000000..df9a0a8
+--- /dev/null
++++ b/.repro/server.log
+@@ -0,0 +1,87 @@
++2026-12-21T10:57:53.913Z INFO orders API on :8081
++2026-12-21T10:57:55.470Z ERROR order r1797850674929-2 failed: Query read timeout
++2026-12-21T10:57:55.472Z ERROR order r1797850674929-0 failed: Query read timeout
++2026-12-21T10:57:55.473Z ERROR order r1797850674929-1 failed: Query read timeout
++2026-12-21T10:57:55.473Z ERROR order r1797850674929-3 failed: Query read timeout
++2026-12-21T10:57:56.002Z ERROR order r1797850674929-6 failed: Query read timeout
++2026-12-21T10:57:56.003Z ERROR order r1797850674929-4 failed: Query read timeout
++2026-12-21T10:57:56.005Z ERROR order r1797850674929-5 failed: Query read timeout
++2026-12-21T10:57:56.005Z ERROR order r1797850674929-7 failed: Query read timeout
++2026-12-21T10:57:56.479Z ERROR order r1797850674929-11 failed: timeout exceeded when trying to connect
++2026-12-21T10:57:57.436Z ERROR order r1797850674929-195 failed: Query read timeout
++2026-12-21T10:57:57.436Z ERROR order r1797850674929-196 failed: Query read timeout
++2026-12-21T10:57:57.439Z ERROR order r1797850674929-197 failed: Query read timeout
++2026-12-21T10:57:57.440Z ERROR order r1797850674929-198 failed: Query read timeout
++2026-12-21T10:57:57.972Z ERROR order r1797850674929-202 failed: Query read timeout
++2026-12-21T10:57:57.977Z ERROR order r1797850674929-201 failed: Query read timeout
++2026-12-21T10:57:57.977Z ERROR order r1797850674929-199 failed: Query read timeout
++2026-12-21T10:57:57.983Z ERROR order r1797850674929-200 failed: Query read timeout
++2026-12-21T10:57:58.504Z ERROR order r1797850674929-203 failed: Query read timeout
++2026-12-21T10:57:58.506Z ERROR order r1797850674929-205 failed: Query read timeout
++2026-12-21T10:57:58.523Z ERROR order r1797850674929-204 failed: Query read timeout
++2026-12-21T10:57:58.528Z ERROR order r1797850674929-206 failed: Query read timeout
++2026-12-21T10:57:59.016Z ERROR order r1797850674929-207 failed: Query read timeout
++2026-12-21T10:57:59.017Z ERROR order r1797850674929-208 failed: Query read timeout
++2026-12-21T10:57:59.037Z ERROR order r1797850674929-209 failed: Query read timeout
++2026-12-21T10:57:59.044Z ERROR order r1797850674929-210 failed: Query read timeout
++2026-12-21T10:57:59.532Z ERROR order r1797850674929-211 failed: Query read timeout
++2026-12-21T10:57:59.532Z ERROR order r1797850674929-212 failed: Query read timeout
++2026-12-21T10:57:59.550Z ERROR order r1797850674929-213 failed: Query read timeout
++2026-12-21T10:57:59.560Z ERROR order r1797850674929-214 failed: Query read timeout
++2026-12-21T10:58:00.049Z ERROR order r1797850674929-216 failed: Query read timeout
++2026-12-21T10:58:00.050Z ERROR order r1797850674929-215 failed: Query read timeout
++2026-12-21T10:58:00.064Z ERROR order r1797850674929-217 failed: Query read timeout
++2026-12-21T10:58:00.072Z ERROR order r1797850674929-218 failed: Query read timeout
++2026-12-21T10:58:00.565Z ERROR order r1797850674929-220 failed: Query read timeout
++2026-12-21T10:58:00.565Z ERROR order r1797850674929-219 failed: Query read timeout
++2026-12-21T10:58:00.585Z ERROR order r1797850674929-221 failed: Query read timeout
++2026-12-21T10:58:00.595Z ERROR order r1797850674929-222 failed: Query read timeout
++2026-12-21T10:58:01.075Z ERROR order r1797850674929-223 failed: Query read timeout
++2026-12-21T10:58:01.076Z ERROR order r1797850674929-224 failed: Query read timeout
++2026-12-21T10:58:01.106Z ERROR order r1797850674929-225 failed: Query read timeout
++2026-12-21T10:58:01.119Z ERROR order r1797850674929-226 failed: Query read timeout
++2026-12-21T10:58:01.594Z ERROR order r1797850674929-231 failed: Query read timeout
++2026-12-21T10:58:01.619Z ERROR order r1797850674929-228 failed: Query read timeout
++2026-12-21T10:58:01.829Z ERROR order r1797850674929-232 failed: Query read timeout
++2026-12-21T10:58:01.830Z ERROR order r1797850674929-233 failed: Query read timeout
++2026-12-21T10:58:02.109Z ERROR order r1797850674929-234 failed: Query read timeout
++2026-12-21T10:58:02.135Z ERROR order r1797850674929-235 failed: Query read timeout
++2026-12-21T10:58:02.339Z ERROR order r1797850674929-236 failed: Query read timeout
++2026-12-21T10:58:02.339Z ERROR order r1797850674929-237 failed: Query read timeout
++2026-12-21T10:58:02.625Z ERROR order r1797850674929-238 failed: Query read timeout
++2026-12-21T10:58:02.644Z ERROR order r1797850674929-239 failed: Query read timeout
++2026-12-21T10:58:02.858Z ERROR order r1797850674929-241 failed: Query read timeout
++2026-12-21T10:58:02.859Z ERROR order r1797850674929-240 failed: Query read timeout
++2026-12-21T10:58:03.138Z ERROR order r1797850674929-242 failed: Query read timeout
++2026-12-21T10:58:03.161Z ERROR order r1797850674929-243 failed: Query read timeout
++2026-12-21T10:58:03.652Z ERROR order r1797850674929-246 failed: Query read timeout
++2026-12-21T10:58:03.671Z ERROR order r1797850674929-247 failed: Query read timeout
++2026-12-21T10:58:03.731Z ERROR order r1797850674929-248 failed: Query read timeout
++2026-12-21T10:58:03.734Z ERROR order r1797850674929-249 failed: Query read timeout
++2026-12-21T10:58:04.637Z ERROR order r1797850674929-255 failed: Query read timeout
++2026-12-21T10:58:04.640Z ERROR order r1797850674929-256 failed: Query read timeout
++2026-12-21T10:58:04.642Z ERROR order r1797850674929-257 failed: Query read timeout
++2026-12-21T10:58:04.643Z ERROR order r1797850674929-258 failed: Query read timeout
++2026-12-21T10:58:05.156Z ERROR order r1797850674929-260 failed: Query read timeout
++2026-12-21T10:58:05.156Z ERROR order r1797850674929-259 failed: Query read timeout
++2026-12-21T10:58:05.157Z ERROR order r1797850674929-261 failed: Query read timeout
++2026-12-21T10:58:05.157Z ERROR order r1797850674929-262 failed: Query read timeout
++2026-12-21T10:58:05.643Z ERROR order r1797850674929-265 failed: timeout exceeded when trying to connect
++2026-12-21T10:58:05.645Z ERROR order r1797850674929-266 failed: timeout exceeded when trying to connect
++2026-12-21T10:58:05.672Z ERROR order r1797850674929-263 failed: Query read timeout
++2026-12-21T10:58:05.672Z ERROR order r1797850674929-267 failed: Query read timeout
++2026-12-21T10:58:05.672Z ERROR order r1797850674929-264 failed: Query read timeout
++2026-12-21T10:58:05.673Z ERROR order r1797850674929-268 failed: Query read timeout
++2026-12-21T10:58:06.439Z ERROR order r1797850674929-366 failed: Query read timeout
++2026-12-21T10:58:06.442Z ERROR order r1797850674929-367 failed: Query read timeout
++2026-12-21T10:58:06.442Z ERROR order r1797850674929-368 failed: Query read timeout
++2026-12-21T10:58:06.443Z ERROR order r1797850674929-369 failed: Query read timeout
++2026-12-21T10:58:06.942Z ERROR order r1797850674929-373 failed: timeout exceeded when trying to connect
++2026-12-21T10:58:06.961Z ERROR order r1797850674929-370 failed: Query read timeout
++2026-12-21T10:58:06.967Z ERROR order r1797850674929-375 failed: Query read timeout
++2026-12-21T10:58:06.969Z ERROR order r1797850674929-371 failed: Query read timeout
++2026-12-21T10:58:06.973Z ERROR order r1797850674929-372 failed: Query read timeout
++2026-12-21T10:58:07.473Z ERROR order r1797850674929-374 failed: Query read timeout
++2026-12-21T10:58:07.486Z ERROR order r1797850674929-376 failed: Query read timeout
++2026-12-21T10:58:07.489Z ERROR order r1797850674929-378 failed: Query read timeout
++2026-12-21T10:58:07.490Z ERROR order r1797850674929-377 failed: Query read timeout
+diff --git a/db.js b/db.js
+index ce94c8b..135140a 100644
+--- a/db.js
++++ b/db.js
+@@ -1,13 +1,21 @@
+ const { Pool } = require('pg')
+ 
+ // Fail fast when the database is slow: a request should get an answer within about a second.
++//
++// statement_timeout is enforced by PostgreSQL itself: a slow statement (e.g. one waiting on a row lock) is
++// cancelled on the server, and the error comes back in order on the connection, so a following ROLLBACK
++// really runs. query_timeout is only a client-side backstop (for a server that doesn't answer at all): when it
++// fires, the statement may still be running on the server and the connection's state is unknown, so such a
++// connection must be destroyed, never returned to the pool (see placeOrder in server.js).
++const QUERY_TIMEOUT_MS = Number(process.env.QUERY_TIMEOUT_MS || 500)
+ const pool = new Pool({
+   host: process.env.PGHOST || '127.0.0.1',
+   port: Number(process.env.PGPORT || 5544),
+   user: process.env.PGUSER || 'postgres',
+   database: process.env.PGDATABASE || 'orders_plain',
+   max: Number(process.env.POOL_MAX || 4),
+-  query_timeout: Number(process.env.QUERY_TIMEOUT_MS || 500),
++  statement_timeout: Number(process.env.STATEMENT_TIMEOUT_MS || Math.max(1, QUERY_TIMEOUT_MS - 100)),
++  query_timeout: QUERY_TIMEOUT_MS,
+   connectionTimeoutMillis: 1000,
+ })
+ 
+diff --git a/server.js b/server.js
+index c646055..4ac734f 100644
+--- a/server.js
++++ b/server.js
+@@ -7,9 +7,15 @@ function log(level, msg) {
+   console.log(`${new Date().toISOString()} ${level} ${msg}`)
+ }
+ 
+-// Places an order: records the order and takes the stock in one transaction (the pattern in the node-postgres docs).
++// Places an order: records the order and takes the stock in one transaction.
++//
++// A connection is only returned to the pool if we know it is outside any transaction. If a query failed without
++// an answer from the server (client-side query_timeout, connection error) or the ROLLBACK did not succeed, the
++// connection may still be inside this transaction; reusing it would let the next request's COMMIT commit this
++// "failed" order. Such a connection is destroyed instead, and PostgreSQL rolls the transaction back.
+ async function placeOrder({ id, sku, qty }) {
+   const client = await pool.connect()
++  let broken
+   try {
+     await client.query('BEGIN')
+     await client.query('INSERT INTO orders (id, sku, qty) VALUES ($1, $2, $3)', [id, sku, qty])
+@@ -17,13 +23,23 @@ async function placeOrder({ id, sku, qty }) {
+     if (r.rowCount !== 1) throw Object.assign(new Error(`out of stock: ${sku}`), { status: 409 })
+     await client.query('COMMIT')
+   } catch (e) {
+-    await client.query('ROLLBACK').catch(() => {})
++    const serverAnswered = e.status === 409 || typeof e.code === 'string' // our own error, or an ErrorResponse from PostgreSQL
++    if (!serverAnswered) broken = e
++    else await client.query('ROLLBACK').catch((re) => { broken = re })
+     throw e
+   } finally {
+-    client.release()
++    client.release(broken || undefined)
+   }
+ }
+ 
++// A retry of an order that was in fact recorded (e.g. its COMMIT reply was lost) must not fail or be placed twice.
++async function existingOrder({ id, sku, qty }) {
++  const r = await pool.query('SELECT id, sku, qty FROM orders WHERE id = $1', [id])
++  if (!r.rowCount) return null
++  const o = r.rows[0]
++  return { same: o.sku === sku && o.qty === Number(qty) }
++}
++
+ function body(req) {
+   return new Promise((resolve, reject) => {
+     let data = ''
+@@ -48,6 +64,11 @@ const server = http.createServer(async (req, res) => {
+         return send(res, 201, { id: o.id })
+       } catch (e) {
+         if (e.status === 409) return send(res, 409, { error: e.message })
++        if (e.code === '23505' && e.constraint === 'orders_pkey') {
++          const ex = await existingOrder(o).catch(() => null)
++          if (ex && ex.same) return send(res, 201, { id: o.id })
++          if (ex) return send(res, 409, { error: `order id already used: ${o.id}` })
++        }
+         log('ERROR', `order ${o.id} failed: ${e.message}`)
+         return send(res, 503, { error: 'order failed, please retry' })
+       }
