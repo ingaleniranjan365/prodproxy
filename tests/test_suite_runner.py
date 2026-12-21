@@ -189,4 +189,15 @@ with contextlib.redirect_stdout(io.StringIO()):
     runner.work(99)
 st = runner.state()
 assert "h1" not in st and st["g4"]["status"] == "done", st
+
+# an item skipped because its runner didn't exist yet runs once this version has the runner
+queue.write_text("""queue_id,stage,case_id,runner,scenario,arms,signals_from,memory,purpose
+r1,0,oss-x,lsmdb,merge-stale,plainmem pmem,,empty,its runner arrived later
+""")
+st = runner.state()
+st["r1"] = {"status": "skipped", "why": "runner lsmdb", "attempts": 1}
+runner.save(st)
+with contextlib.redirect_stdout(io.StringIO()):
+    runner.work(99)
+assert runner.state()["r1"]["status"] == "done", runner.state()["r1"]
 print("ALL OK (suite runner)")

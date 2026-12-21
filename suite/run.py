@@ -384,6 +384,9 @@ def sweep() -> None:
         time.sleep(5)
 
 
+LOADED = Path(__file__).resolve().read_bytes()
+
+
 def pull() -> None:
     """SUITE_AUTO_PULL=1: fast-forward this checkout before each item; restart the runner if the runner changed."""
     if os.environ.get("SUITE_AUTO_PULL") != "1":
@@ -393,7 +396,7 @@ def pull() -> None:
         log("auto-pull: this checkout has local changes; not pulling")
         return
     me = Path(__file__).resolve()
-    before = me.read_bytes()
+    before = LOADED  # what this process is running, so a pull made by hand in between still restarts it
     r = subprocess.run(["git", "-C", str(PP), "pull", "--ff-only", "-q"], capture_output=True, text=True)
     if r.returncode != 0:
         log(f"auto-pull failed, carrying on with what is here: {r.stderr.strip()[-200:]}")
@@ -433,6 +436,11 @@ def work(n: int) -> None:
         pull()
         st = state()
         adopt(st)
+        for it in queue():  # an item skipped for a runner this version now has gets its turn
+            s_ = st.get(it["queue_id"], {})
+            if s_.get("status") == "skipped" and str(s_.get("why", "")).startswith("runner ") and it["runner"] in RUNNERS:
+                st.pop(it["queue_id"])
+                save(st)
         # read the queue again every time, so items added while the runner works are picked up
         item = next((it for it in queue() if it["queue_id"] not in tried and it["queue_id"] not in waiting
                      and it.get("stage") != "hold" and st.get(it["queue_id"], {}).get("status") not in FINISHED), None)
