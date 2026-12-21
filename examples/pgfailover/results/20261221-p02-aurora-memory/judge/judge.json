@@ -1,0 +1,83 @@
+{
+ "original": {
+  "built": true,
+  "failover": {
+   "requests": 1348,
+   "failed": 697,
+   "failed_writes": 693,
+   "failed_after_15s": 558,
+   "failed_in_last_20s": 205,
+   "errors": {
+    "Connection terminated unexpectedly": 15,
+    "cannot execute INSERT in a read-only transaction": 682
+   },
+   "slowest_ms": 12,
+   "failed_from_s": 0.0,
+   "failed_until_s": 70.0
+  },
+  "orders_ok": 198,
+  "orders_found_once_with_event": 198,
+  "steady_p95_ms": 4.0,
+  "orders_kept": 20,
+  "single": {
+   "requests": 289,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "plainmem": {
+  "built": true,
+  "failover": {
+   "requests": 1348,
+   "failed": 53,
+   "failed_writes": 53,
+   "failed_after_15s": 37,
+   "failed_in_last_20s": 0,
+   "errors": {
+    "TimeoutError": 53
+   },
+   "slowest_ms": 10002,
+   "failed_from_s": 10.0,
+   "failed_until_s": 40.4
+  },
+  "orders_ok": 847,
+  "orders_found_once_with_event": 847,
+  "steady_p95_ms": 4.1,
+  "orders_kept": 20,
+  "single": {
+   "requests": 289,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "pmem": {
+  "built": true,
+  "failover": {
+   "requests": 1349,
+   "failed": 398,
+   "failed_writes": 389,
+   "failed_after_15s": 242,
+   "failed_in_last_20s": 0,
+   "errors": {
+    "Connection terminated unexpectedly": 14,
+    "the database system is starting up": 1,
+    "database endpoint points at a read-only instance (failover in progress)": 383
+   },
+   "slowest_ms": 23,
+   "failed_from_s": 0.0,
+   "failed_until_s": 40.0
+  },
+  "orders_ok": 484,
+  "orders_found_once_with_event": 484,
+  "steady_p95_ms": 4.1,
+  "orders_kept": 20,
+  "single": {
+   "requests": 289,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ }
+}

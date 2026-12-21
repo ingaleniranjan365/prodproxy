@@ -1,0 +1,144 @@
+diff --git a/server.js b/server.js
+index dfb0d81..2cbd189 100644
+--- a/server.js
++++ b/server.js
+@@ -1,17 +1,90 @@
+ const http = require('http')
+-const { Pool } = require('pg')
++const { Pool, Client } = require('pg')
+ 
+ const PORT = Number(process.env.PORT || 8089)
+ 
+-const pool = new Pool({
++const dbConfig = {
+   host: process.env.PGHOST || '127.0.0.1',
+   port: Number(process.env.PGPORT || 5413),
+   user: process.env.PGUSER || 'postgres',
+   database: process.env.PGDATABASE || 'orders',
++}
++
++const pool = new Pool({
++  ...dbConfig,
+   max: 10,
++  // In production the database is a managed cluster reached through a cluster endpoint that names the current
++  // writer. After a failover the endpoint can keep pointing at the old writer (now a reader) for a while, so
++  // connections opened then land on a read-only instance and, under steady traffic, never go idle long enough to be
++  // closed. Note on each new connection (once, not per request) whether it is read-only, so writes can avoid it.
++  onConnect: async (client) => {
++    const r = await client.query('SHOW transaction_read_only')
++    client.readOnly = r.rows[0].transaction_read_only === 'on'
++    client.fresh = true
++  },
+ })
+ pool.on('error', (err) => log('WARN', `idle database connection error: ${err.message}`))
+ 
++const READ_ONLY_SQL_TRANSACTION = '25006'
++
++// Whether the cluster endpoint currently names a writable instance. Checked with one short-lived connection at most
++// once a second, and only while the pool holds read-only connections (i.e. around a failover).
++const ENDPOINT_RECHECK_MS = 1000
++const endpoint = { writable: true, checkedAt: 0, checking: null }
++
++function noteEndpoint(writable) {
++  endpoint.writable = writable
++  endpoint.checkedAt = Date.now()
++}
++
++async function endpointIsWritable() {
++  if (Date.now() - endpoint.checkedAt < ENDPOINT_RECHECK_MS) return endpoint.writable
++  endpoint.checking ||= (async () => {
++    const c = new Client({ ...dbConfig, connectionTimeoutMillis: 2000 })
++    c.on('error', () => {})
++    try {
++      await c.connect()
++      const r = await c.query('SHOW transaction_read_only')
++      noteEndpoint(r.rows[0].transaction_read_only !== 'on')
++    } catch {
++      noteEndpoint(false)
++    } finally {
++      c.end().catch(() => {})
++      endpoint.checking = null
++    }
++    return endpoint.writable
++  })()
++  return endpoint.checking
++}
++
++function failoverInProgress() {
++  const e = new Error('database endpoint points at a read-only instance (failover in progress)')
++  e.status = 503
++  return e
++}
++
++// A pooled connection to the writer. A read-only connection is kept in the pool (reads can use it) while the endpoint
++// still names a reader, and the write fails fast; once the endpoint names the writer again, read-only connections are
++// stale and are discarded so the pool reconnects to the writer.
++async function connectWriter() {
++  for (let i = 0; i <= pool.options.max; i++) {
++    const client = await pool.connect()
++    const fresh = client.fresh
++    client.fresh = false
++    if (!client.readOnly) {
++      if (fresh) noteEndpoint(true)
++      return client
++    }
++    if (fresh) noteEndpoint(false) // just opened through the endpoint and it is read-only
++    if (!(await endpointIsWritable())) {
++      client.release()
++      throw failoverInProgress()
++    }
++    client.release(true)
++  }
++  throw failoverInProgress()
++}
++
+ function log(level, msg) {
+   console.log(`${new Date().toISOString()} ${level} ${msg}`)
+ }
+@@ -43,8 +116,20 @@ async function migrate() {
+ }
+ 
+ // An order and its "placed" event are written in one transaction.
++// If the server turned read-only under an existing connection (it was demoted without dropping its sessions), nothing
++// was written, so the connection is discarded and the order is tried once more on another one.
+ async function placeOrder(customer, amountCents) {
+-  const client = await pool.connect()
++  try {
++    return await placeOrderOnce(customer, amountCents)
++  } catch (e) {
++    if (e.code !== READ_ONLY_SQL_TRANSACTION) throw e
++    return placeOrderOnce(customer, amountCents)
++  }
++}
++
++async function placeOrderOnce(customer, amountCents) {
++  const client = await connectWriter()
++  let discard = false
+   try {
+     await client.query('BEGIN')
+     const r = await client.query('INSERT INTO orders (customer, amount_cents) VALUES ($1, $2) RETURNING id', [customer, amountCents])
+@@ -52,10 +137,13 @@ async function placeOrder(customer, amountCents) {
+     await client.query('COMMIT')
+     return r.rows[0].id
+   } catch (e) {
+-    await client.query('ROLLBACK').catch(() => {})
++    if (e.code === READ_ONLY_SQL_TRANSACTION) {
++      discard = true
++      endpoint.checkedAt = 0 // the instance was demoted under us: look at the endpoint again
++    } else await client.query('ROLLBACK').catch(() => {})
+     throw e
+   } finally {
+-    client.release()
++    client.release(discard || undefined)
+   }
+ }
+ 
+@@ -79,7 +167,7 @@ const server = http.createServer(async (req, res) => {
+     res.end()
+   } catch (e) {
+     log('ERROR', `${req.method} ${req.url.replace(/\d+$/, ':id')} failed: ${e.message}`)
+-    send(res, 500, { error: e.message })
++    send(res, e.status || 500, { error: e.message })
+   }
+ })
+ 

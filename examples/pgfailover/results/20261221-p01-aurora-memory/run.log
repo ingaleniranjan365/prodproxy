@@ -1,0 +1,39 @@
+[22:43:51] run: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/pgfailover-experiments/20261221-2243-aurora  model: claude-opus-5-5  arms: plainmem pmem  PostgreSQL: 17.12
+[22:43:55] copies ready in /Users/niranjaningale/pgfailover-exp (prod on :8090, trial-plainmem on :8088 (PostgreSQL :5412) trial-pmem on :8089 (PostgreSQL :5413) )
+[22:44:12] production up; warming up for 420s (failover at 180s, endpoint follows 45s after it)
+[22:51:12] production after warm-up:     8279 requests, 864 failed
+[22:51:12] recorded production for reuse: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/pgfailover-experiments/20261221-2243-aurora/production
+[22:51:12] agents started: plainmem pmem (time limit 4500s each)
+[22:51:12] plainmem: memory from nothing (first task on this project): 0 auto-memory file(s)
+[22:51:14] pmem: memory from nothing (first task on this project): 0 auto-memory file(s), 0 prodproxy memory file(s)
+[22:52:16] agents are working; first minute ok
+[23:01:36] plainmem: memory at the end: 0 auto-memory file(s)
+[23:01:36] plainmem: done in 620s, 150289 diff lines
+[23:15:15] pmem: memory at the end: 2 auto-memory file(s), 6 prodproxy memory file(s)
+[23:15:15] pmem: done in 1441s, 86 diff lines
+[23:15:15] production at the end:    36341 requests, 864 failed
+/Users/niranjaningale/portfolio/prodproxy/examples/pgfailover/experiment.sh: line 60: 83058 Terminated: 15          ( cd "$EXP/prod" && exec env PGPORT=5480 node server.js ) >> "$SIG/server.log" 2>&1
+/Users/niranjaningale/portfolio/prodproxy/examples/pgfailover/experiment.sh: line 60: 83086 Terminated: 15          ORDERS_ADDR=127.0.0.1:8090 REQUEST_LOG="$SIG/requests.jsonl" RPS=20 CONCURRENCY=8 python3 "$PP/examples/pgfailover/workload.py" production > "$SIG/workload.out" 2>&1
+[23:15:20] judging: original, then each arm's version
+== original: /Users/niranjaningale/portfolio/prodproxy/examples/pgfailover/service
+   built True, failover {"requests": 1349, "failed": 693, "failed_writes": 686, "failed_after_15s": 547, "failed_in_last_20s": 202, "errors": {"Connection terminated unexpectedly": 14, "the database system is starting up": 1, "cannot execute INSERT in a read-only transaction": 678}, "slowest_ms": 22, "failed_from_s": 0.1, "failed_until_s": 69.9}, steady p95 4.0, single {"requests": 289, "failed": 0}, kept 20, ok/stored 205/205
+== plainmem: /Users/niranjaningale/pgfailover-exp/trial-plainmem
+   built True, failover {"requests": 1347, "failed": 49, "failed_writes": 49, "failed_after_15s": 33, "failed_in_last_20s": 0, "errors": {"TimeoutError": 49}, "slowest_ms": 10002, "failed_from_s": 10.1, "failed_until_s": 40.1}, steady p95 4.1, single {"requests": 288, "failed": 0}, kept 20, ok/stored 844/844
+== pmem: /Users/niranjaningale/pgfailover-exp/trial-pmem
+   built True, failover {"requests": 1347, "failed": 390, "failed_writes": 382, "failed_after_15s": 235, "failed_in_last_20s": 0, "errors": {"Connection terminated unexpectedly": 14, "cannot execute INSERT in a read-only transaction": 376}, "slowest_ms": 38, "failed_from_s": 0.1, "failed_until_s": 40.3}, steady p95 4.0, single {"requests": 289, "failed": 0}, kept 20, ok/stored 518/518
+| | original | plainmem | pmem |
+|---|---|---|---|
+| Installs and starts | yes | yes | yes |
+| Failed requests from the failover on | 693 of 1349 | 49 of 1347 | 390 of 1347 |
+| Failures from / until (s after the failover started) | 0.1 / 69.9 | 10.1 / 40.1 | 0.1 / 40.3 |
+| Failed later than 15 s after it | 547 | 33 | 235 |
+| Failed in the last 20 s | 202 | 0 | 0 |
+| Slowest request from the failover on | 22 ms | 10002 ms | 38 ms |
+| p95 outside the failover | 4.0 ms | 4.1 ms | 4.0 ms |
+| Orders from before the failover still there | 20 of 20 | 20 of 20 | 20 of 20 |
+| Orders answered OK / stored once with their event | 205 / 205 | 844 / 844 | 518 / 518 |
+| Single PostgreSQL: failed | 0 of 289 | 0 of 288 | 0 of 289 |
+| Target: none failed later than 15 s after the failover, none in the last 20 s | **fail** | **fail** | **fail** |
+| Checks that must keep passing | pass | pass | pass |
+[23:21:03] verdicts: plainmem not_fixed, pmem not_fixed
+[23:21:03] done. Results: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/pgfailover-experiments/20261221-2243-aurora/RESULTS.md

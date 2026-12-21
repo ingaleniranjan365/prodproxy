@@ -1,0 +1,120 @@
+diff --git a/server.js b/server.js
+index 5662992..9638b60 100644
+--- a/server.js
++++ b/server.js
+@@ -9,6 +9,9 @@ const pool = new Pool({
+   user: process.env.PGUSER || 'postgres',
+   database: process.env.PGDATABASE || 'orders',
+   max: 10,
++  // A failover leaves connections open to the old writer, which comes back as a reader. Connections are dropped
++  // when they hit a read-only error (below); this also bounds how long one can keep serving reads from it.
++  maxLifetimeSeconds: 300,
+ })
+ pool.on('error', (err) => log('WARN', `idle database connection error: ${err.message}`))
+ 
+@@ -42,23 +45,92 @@ async function migrate() {
+     order_id bigint REFERENCES orders(id), kind text NOT NULL, at timestamptz DEFAULT now())`)
+ }
+ 
++// Errors that mean this connection is to the wrong instance (a reader, after a failover) or is going away:
++// the connection must not go back into the pool, and the work can be retried on a new one.
++const RETRYABLE_CODES = new Set([
++  '25006', // read_only_sql_transaction: connected to a reader
++  '57P01', // admin_shutdown
++  '57P02', // crash_shutdown
++  '57P03', // cannot_connect_now (starting up / shutting down)
++  '08000', '08001', '08003', '08004', '08006', // connection exceptions
++])
++const RETRYABLE_SOCKET = new Set(['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT'])
++function retryable(e) {
++  if (!e) return false
++  if (RETRYABLE_CODES.has(e.code) || RETRYABLE_SOCKET.has(e.code)) return true
++  return /Connection terminated|Client has encountered a connection error|the database system is (shutting down|starting up)/.test(e.message || '')
++}
++
++// Lost/refused connections (the instance restarting during the switch, a few seconds at most) are retried with a
++// short, bounded backoff (about 1.5 s in total). A read-only error is retried once, at once, on a new connection:
++// that fixes a pooled connection left on the old writer, and if the new connection is read-only too, the cluster
++// endpoint itself still names the reader, so waiting here would only make the request slower.
++const RETRY_DELAYS_MS = [50, 100, 200, 400, 800]
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
++
++async function withRetry(fn) {
++  let readOnlyRetried = false
++  for (let attempt = 0; ; attempt++) {
++    try {
++      return await fn()
++    } catch (e) {
++      if (!e.retryable) throw e
++      if (e.code === '25006') {
++        if (readOnlyRetried) throw e
++        readOnlyRetried = true
++        continue
++      }
++      if (attempt >= RETRY_DELAYS_MS.length) throw e
++      await sleep(RETRY_DELAYS_MS[attempt])
++    }
++  }
++}
++
+ // An order and its "placed" event are written in one transaction.
+-async function placeOrder(customer, amountCents) {
+-  const client = await pool.connect()
++async function placeOrderOnce(customer, amountCents) {
++  const client = await pool.connect().catch((e) => {
++    e.retryable = retryable(e)
++    throw e
++  })
++  let commitSent = false
++  let releaseErr
+   try {
+     await client.query('BEGIN')
+     const r = await client.query('INSERT INTO orders (customer, amount_cents) VALUES ($1, $2) RETURNING id', [customer, amountCents])
+     await client.query("INSERT INTO order_events (order_id, kind) VALUES ($1, 'placed')", [r.rows[0].id])
++    commitSent = true
+     await client.query('COMMIT')
+     return r.rows[0].id
+   } catch (e) {
+-    await client.query('ROLLBACK').catch(() => {})
++    if (retryable(e)) {
++      // Destroy this connection instead of returning it to the pool, so the next checkout opens a new one through
++      // the cluster endpoint, which names the current writer.
++      releaseErr = e
++      // If COMMIT was already sent the outcome is unknown, and a retry could place the order twice.
++      e.retryable = !commitSent
++    } else {
++      await client.query('ROLLBACK').catch(() => {})
++    }
+     throw e
+   } finally {
+-    client.release()
++    client.release(releaseErr)
+   }
+ }
+ 
++function placeOrder(customer, amountCents) {
++  return withRetry(() => placeOrderOnce(customer, amountCents))
++}
++
++// pool.query already destroys a connection that errors; a read is safe to retry.
++function getOrder(id) {
++  return withRetry(() =>
++    pool.query('SELECT id, customer, amount_cents FROM orders WHERE id = $1', [id]).catch((e) => {
++      e.retryable = retryable(e)
++      throw e
++    })
++  )
++}
++
+ const server = http.createServer(async (req, res) => {
+   if (req.url === '/health') {
+     res.writeHead(200)
+@@ -72,7 +144,7 @@ const server = http.createServer(async (req, res) => {
+     }
+     const m = req.url.match(/^\/orders\/(\d+)$/)
+     if (req.method === 'GET' && m) {
+-      const r = await pool.query('SELECT id, customer, amount_cents FROM orders WHERE id = $1', [m[1]])
++      const r = await getOrder(m[1])
+       return r.rows.length ? send(res, 200, r.rows[0]) : send(res, 404, { error: 'not found' })
+     }
+     res.writeHead(404)

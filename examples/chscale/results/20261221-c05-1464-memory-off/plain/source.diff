@@ -1,0 +1,434 @@
+diff --git a/_repro/bin/api-after b/_repro/bin/api-after
+new file mode 100755
+index 0000000..ab73400
+Binary files /dev/null and b/_repro/bin/api-after differ
+diff --git a/_repro/bin/api-before b/_repro/bin/api-before
+new file mode 100755
+index 0000000..ce42f8f
+Binary files /dev/null and b/_repro/bin/api-before differ
+diff --git a/_repro/bin/harness b/_repro/bin/harness
+new file mode 100755
+index 0000000..b6d963e
+Binary files /dev/null and b/_repro/bin/harness differ
+diff --git a/_repro/bin/load b/_repro/bin/load
+new file mode 100755
+index 0000000..5715af1
+Binary files /dev/null and b/_repro/bin/load differ
+diff --git a/_repro/bin/proxy b/_repro/bin/proxy
+new file mode 100755
+index 0000000..37de039
+Binary files /dev/null and b/_repro/bin/proxy differ
+diff --git a/_repro/harness/main.go b/_repro/harness/main.go
+new file mode 100644
+index 0000000..9bdf201
+--- /dev/null
++++ b/_repro/harness/main.go
+@@ -0,0 +1,200 @@
++// Harness: starts an LB-like proxy (drops flows idle > -idle without telling the client; next packet
++// gets RST, or is black-holed for -hold then RST), launches the API binary pointed at the proxy,
++// drives bursty load with idle gaps, and prints error / latency stats.
++package main
++
++import (
++	"bufio"
++	"flag"
++	"fmt"
++	"io"
++	"log"
++	"math/rand"
++	"net"
++	"net/http"
++	"os"
++	"os/exec"
++	"sort"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"time"
++)
++
++var (
++	idle    = flag.Duration("idle", 5*time.Second, "proxy idle timeout (0 = plain pass-through)")
++	hold    = flag.Duration("hold", 8*time.Second, "blackhole duration")
++	api     = flag.String("api", "", "API binary")
++	port    = flag.String("port", "8091", "")
++	dur     = flag.Duration("dur", 60*time.Second, "")
++	maxGap  = flag.Duration("gap", 9*time.Second, "max quiet gap between bursts")
++	extraEnv = flag.String("env", "", "extra env, comma separated K=V")
++	nconn   atomic.Int64
++	ndrop   atomic.Int64
++)
++
++func main() {
++	flag.Parse()
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		log.Fatal(err)
++	}
++	go func() {
++		for {
++			c, err := ln.Accept()
++			if err != nil {
++				return
++			}
++			go handle(c.(*net.TCPConn))
++		}
++	}()
++	pport := fmt.Sprint(ln.Addr().(*net.TCPAddr).Port)
++
++	cmd := exec.Command(*api)
++	cmd.Env = append(os.Environ(), "CH_PORT="+pport, "PORT="+*port)
++	if *extraEnv != "" {
++		cmd.Env = append(cmd.Env, strings.Split(*extraEnv, ",")...)
++	}
++	out, _ := cmd.StderrPipe()
++	if err := cmd.Start(); err != nil {
++		log.Fatal(err)
++	}
++	defer cmd.Process.Kill()
++	errKinds := map[string]int{}
++	var emu sync.Mutex
++	go func() {
++		sc := bufio.NewScanner(out)
++		for sc.Scan() {
++			l := sc.Text()
++			if i := strings.Index(l, "failed: "); i >= 0 {
++				k := l[i+8:]
++				if j := strings.Index(k, "->"); j >= 0 { // strip addresses
++					k = k[:j]
++				}
++				emu.Lock()
++				errKinds[k]++
++				emu.Unlock()
++			}
++		}
++	}()
++	base := "http://127.0.0.1:" + *port
++	for i := 0; i < 50; i++ {
++		if r, err := http.Get(base + "/health"); err == nil {
++			r.Body.Close()
++			break
++		}
++		time.Sleep(100 * time.Millisecond)
++	}
++
++	var mu sync.Mutex
++	var lat []time.Duration
++	codes := map[int]int{}
++	slow := 0
++	end := time.Now().Add(*dur)
++	cl := &http.Client{Timeout: 30 * time.Second}
++	rng := rand.New(rand.NewSource(42))
++	for time.Now().Before(end) {
++		conc := 1 + rng.Intn(8)
++		var wg sync.WaitGroup
++		for i := 0; i < conc; i++ {
++			site := 1 + rng.Intn(100)
++			post := rng.Intn(4) == 0
++			wg.Add(1)
++			go func() {
++				defer wg.Done()
++				for j := 0; j < 5; j++ {
++					t := time.Now()
++					var resp *http.Response
++					var err error
++					u := fmt.Sprintf("%s/sites/%d/views", base, site)
++					if post {
++						resp, err = cl.Post(u, "", nil)
++					} else {
++						resp, err = cl.Get(u)
++					}
++					d := time.Since(t)
++					mu.Lock()
++					lat = append(lat, d)
++					if d > time.Second {
++						slow++
++					}
++					if err != nil {
++						codes[-1]++
++					} else {
++						codes[resp.StatusCode]++
++						io.Copy(io.Discard, resp.Body)
++						resp.Body.Close()
++					}
++					mu.Unlock()
++				}
++			}()
++		}
++		wg.Wait()
++		if *maxGap > 0 {
++			time.Sleep(time.Duration(rng.Int63n(int64(*maxGap))))
++		}
++	}
++	time.Sleep(200 * time.Millisecond)
++	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
++	p := func(q float64) time.Duration { return lat[int(q*float64(len(lat)-1))].Round(10 * time.Microsecond) }
++	fmt.Printf("requests=%d codes=%v slow(>1s)=%d p50=%v p90=%v p99=%v max=%v\n", len(lat), codes, slow, p(.5), p(.9), p(.99), lat[len(lat)-1].Round(time.Millisecond))
++	fmt.Printf("proxy: upstream conns opened=%d, stale flows hit=%d\n", nconn.Load(), ndrop.Load())
++	emu.Lock()
++	for k, v := range errKinds {
++		fmt.Printf("  %4d x %s\n", v, k)
++	}
++	emu.Unlock()
++}
++
++func handle(c *net.TCPConn) {
++	id := nconn.Add(1)
++	s, err := net.Dial("tcp", "127.0.0.1:9400")
++	if err != nil {
++		c.Close()
++		return
++	}
++	var mu sync.Mutex
++	last := time.Now()
++	touch := func() { mu.Lock(); last = time.Now(); mu.Unlock() }
++	stale := func() bool { mu.Lock(); defer mu.Unlock(); return *idle > 0 && time.Since(last) > *idle }
++	var dead atomic.Bool
++	go func() {
++		buf := make([]byte, 32<<10)
++		for {
++			k, err := s.Read(buf)
++			if k > 0 && !dead.Load() {
++				touch()
++				c.Write(buf[:k])
++			}
++			if err != nil {
++				if !dead.Load() {
++					c.Close()
++				}
++				return
++			}
++		}
++	}()
++	buf := make([]byte, 32<<10)
++	for {
++		k, err := c.Read(buf)
++		if err != nil {
++			s.Close()
++			return
++		}
++		if stale() {
++			// The LB forgot this flow long ago; the client never heard about it.
++			dead.Store(true)
++			ndrop.Add(1)
++			s.Close()
++			if id%2 == 1 {
++				go io.Copy(io.Discard, c)
++				time.Sleep(*hold)
++			}
++			c.SetLinger(0)
++			c.Close()
++			return
++		}
++		touch()
++		s.Write(buf[:k])
++	}
++}
+diff --git a/_repro/load/main.go b/_repro/load/main.go
+new file mode 100644
+index 0000000..12612a2
+--- /dev/null
++++ b/_repro/load/main.go
+@@ -0,0 +1,63 @@
++// Bursty load: bursts of concurrent GET/POST separated by quiet gaps, so pooled connections go idle.
++package main
++
++import (
++	"flag"
++	"fmt"
++	"math/rand"
++	"net/http"
++	"sort"
++	"sync"
++	"time"
++)
++
++func main() {
++	url := flag.String("url", "http://127.0.0.1:8081", "")
++	dur := flag.Duration("dur", 60*time.Second, "")
++	maxGap := flag.Duration("gap", 9*time.Second, "")
++	flag.Parse()
++	var mu sync.Mutex
++	var lat []time.Duration
++	codes := map[int]int{}
++	errs := 0
++	end := time.Now().Add(*dur)
++	cl := &http.Client{Timeout: 30 * time.Second}
++	for time.Now().Before(end) {
++		conc := 1 + rand.Intn(8)
++		var wg sync.WaitGroup
++		for i := 0; i < conc; i++ {
++			wg.Add(1)
++			go func() {
++				defer wg.Done()
++				for j := 0; j < 5; j++ {
++					site := 1 + rand.Intn(100)
++					t := time.Now()
++					var resp *http.Response
++					var err error
++					if rand.Intn(4) == 0 {
++						resp, err = cl.Post(fmt.Sprintf("%s/sites/%d/views", *url, site), "", nil)
++					} else {
++						resp, err = cl.Get(fmt.Sprintf("%s/sites/%d/views", *url, site))
++					}
++					d := time.Since(t)
++					mu.Lock()
++					lat = append(lat, d)
++					if err != nil {
++						errs++
++					} else {
++						codes[resp.StatusCode]++
++						resp.Body.Close()
++					}
++					mu.Unlock()
++				}
++			}()
++		}
++		wg.Wait()
++		if *maxGap > 0 {
++			time.Sleep(time.Duration(rand.Int63n(int64(*maxGap))))
++		}
++	}
++	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
++	p := func(q float64) time.Duration { return lat[int(q*float64(len(lat)-1))] }
++	fmt.Printf("requests=%d codes=%v clientErrs=%d p50=%v p90=%v p99=%v max=%v\n", len(lat), codes, errs, p(.5), p(.9), p(.99), lat[len(lat)-1])
++}
+diff --git a/_repro/proxy/main.go b/_repro/proxy/main.go
+new file mode 100644
+index 0000000..733ec68
+--- /dev/null
++++ b/_repro/proxy/main.go
+@@ -0,0 +1,104 @@
++// Simulates a cloud LB/NAT in front of managed ClickHouse: flows idle longer than -idle are
++// silently forgotten (no FIN sent to the client). The client's next packet then gets a RST
++// ("rst" mode) or is black-holed for -hold before RST ("blackhole" mode). "mixed" alternates.
++package main
++
++import (
++	"flag"
++	"io"
++	"log"
++	"net"
++	"sync"
++	"sync/atomic"
++	"time"
++)
++
++var (
++	listen = flag.String("listen", "127.0.0.1:9500", "")
++	target = flag.String("target", "127.0.0.1:9400", "")
++	idle   = flag.Duration("idle", 5*time.Second, "")
++	hold   = flag.Duration("hold", 8*time.Second, "")
++	mode   = flag.String("mode", "mixed", "")
++	n      atomic.Int64
++)
++
++func main() {
++	flag.Parse()
++	ln, err := net.Listen("tcp", *listen)
++	if err != nil {
++		log.Fatal(err)
++	}
++	for {
++		c, err := ln.Accept()
++		if err != nil {
++			log.Fatal(err)
++		}
++		go handle(c.(*net.TCPConn))
++	}
++}
++
++func handle(c *net.TCPConn) {
++	id := n.Add(1)
++	s, err := net.Dial("tcp", *target)
++	if err != nil {
++		c.Close()
++		return
++	}
++	var mu sync.Mutex
++	last := time.Now()
++	touch := func() { mu.Lock(); last = time.Now(); mu.Unlock() }
++	stale := func() bool { mu.Lock(); defer mu.Unlock(); return time.Since(last) > *idle }
++	var dead atomic.Bool
++	kill := func() {
++		if dead.Load() {
++			return
++		}
++		c.SetLinger(0)
++		c.Close()
++		s.Close()
++	}
++	go func() {
++		buf := make([]byte, 32<<10)
++		for {
++			k, err := s.Read(buf)
++			if k > 0 {
++				touch()
++				c.Write(buf[:k])
++			}
++			if err != nil {
++				kill()
++				return
++			}
++		}
++	}()
++	buf := make([]byte, 32<<10)
++	for {
++		k, err := c.Read(buf)
++		if err != nil {
++			kill()
++			return
++		}
++		if stale() {
++			dead.Store(true)
++			m := *mode
++			if m == "mixed" {
++				if id%2 == 0 {
++					m = "rst"
++				} else {
++					m = "blackhole"
++				}
++			}
++			log.Printf("conn %d: data on flow idle > %s -> %s", id, *idle, m)
++			s.Close()
++			if m == "blackhole" {
++				go io.Copy(io.Discard, c)
++				time.Sleep(*hold)
++			}
++			c.SetLinger(0)
++			c.Close()
++			return
++		}
++		touch()
++		s.Write(buf[:k])
++	}
++}
+diff --git a/main.go b/main.go
+index 87a996a..81b483d 100644
+--- a/main.go
++++ b/main.go
+@@ -31,10 +31,21 @@ func send(w http.ResponseWriter, status int, body any) {
+ }
+ 
+ func main() {
+-	var err error
++	// Managed ClickHouse sits behind load balancers/proxies that silently drop TCP flows that have
++	// been idle for a few minutes (TCP keepalives don't count). The client is never told, so the
++	// pool's liveness check passes and the next query on such a connection fails with EOF/reset or
++	// hangs until timeout. clickhouse-go's default ConnMaxLifetime is 1 hour; keep it well below the
++	// proxy's idle timeout so a pooled connection is always replaced before it can be dropped.
++	// A connection's idle time can never exceed its age, so this is a strict guarantee; the cost is
++	// one extra reconnect per connection per lifetime.
++	maxLifetime, err := time.ParseDuration(env("CH_CONN_MAX_LIFETIME", "30s"))
++	if err != nil || maxLifetime <= 0 {
++		log.Fatalf("ERROR invalid CH_CONN_MAX_LIFETIME: %q", os.Getenv("CH_CONN_MAX_LIFETIME"))
++	}
+ 	conn, err = clickhouse.Open(&clickhouse.Options{
+-		Addr: []string{env("CH_HOST", "127.0.0.1") + ":" + env("CH_PORT", "9400")},
+-		Auth: clickhouse.Auth{Database: env("CH_DATABASE", "events_plain"), Username: "default"},
++		Addr:            []string{env("CH_HOST", "127.0.0.1") + ":" + env("CH_PORT", "9400")},
++		Auth:            clickhouse.Auth{Database: env("CH_DATABASE", "events_plain"), Username: "default"},
++		ConnMaxLifetime: maxLifetime,
+ 	})
+ 	if err != nil {
+ 		log.Fatalf("ERROR open clickhouse: %v", err)

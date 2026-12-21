@@ -1,0 +1,29 @@
+diff --git a/server.js b/server.js
+index 5662992..afbc316 100644
+--- a/server.js
++++ b/server.js
+@@ -45,6 +45,7 @@ async function migrate() {
+ // An order and its "placed" event are written in one transaction.
+ async function placeOrder(customer, amountCents) {
+   const client = await pool.connect()
++  let failure
+   try {
+     await client.query('BEGIN')
+     const r = await client.query('INSERT INTO orders (customer, amount_cents) VALUES ($1, $2) RETURNING id', [customer, amountCents])
+@@ -52,10 +53,15 @@ async function placeOrder(customer, amountCents) {
+     await client.query('COMMIT')
+     return r.rows[0].id
+   } catch (e) {
++    failure = e
+     await client.query('ROLLBACK').catch(() => {})
+     throw e
+   } finally {
+-    client.release()
++    // Passing the error destroys the connection instead of returning it to the pool (pool.query does the same).
++    // After a failover, a connection to the old writer (now a reader) fails every write with "read-only
++    // transaction" but stays healthy for ROLLBACK and reads; returned to a busy pool, it is never idle long enough
++    // to be closed, so writes kept failing until a restart. Destroyed, the next connection follows the cluster endpoint.
++    client.release(failure)
+   }
+ }
+ 

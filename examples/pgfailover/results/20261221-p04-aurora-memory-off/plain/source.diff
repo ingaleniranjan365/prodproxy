@@ -1,0 +1,75 @@
+diff --git a/server.js b/server.js
+index acd041f..8f16e26 100644
+--- a/server.js
++++ b/server.js
+@@ -42,20 +42,66 @@ async function migrate() {
+     order_id bigint REFERENCES orders(id), kind text NOT NULL, at timestamptz DEFAULT now())`)
+ }
+ 
++// During a failover of the managed cluster the old writer comes back as a read-only
++// reader, and the cluster endpoint can keep sending new connections to it for a few
++// seconds. A pooled connection to it stays there forever (the pool keeps busy
++// connections), so it must be thrown away when it turns out to be read-only.
++const READ_ONLY = '25006' // read_only_sql_transaction
++const FAILOVER_RETRY_MS = 8000
++
++function isConnectionError(e) {
++  if (e.code) return /^(08|57P0)/.test(e.code) || /^E[A-Z]+$/.test(e.code) // SQLSTATE class 08 / shutdown, or socket errors
++  return /Connection terminated|connection error|Client was closed/i.test(e.message)
++}
++
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
++
+ // An order and its "placed" event are written in one transaction.
+-async function placeOrder(customer, amountCents) {
+-  const client = await pool.connect()
++async function placeOrderOnce(customer, amountCents) {
++  let client
++  try {
++    client = await pool.connect()
++  } catch (e) {
++    e.retryable = true // nothing was sent
++    throw e
++  }
++  let committing = false
++  let broken = false
+   try {
+     await client.query('BEGIN')
+     const r = await client.query('INSERT INTO orders (customer, amount_cents) VALUES ($1, $2) RETURNING id', [customer, amountCents])
+     await client.query("INSERT INTO order_events (order_id, kind) VALUES ($1, 'placed')", [r.rows[0].id])
++    committing = true
+     await client.query('COMMIT')
+     return r.rows[0].id
+   } catch (e) {
+-    await client.query('ROLLBACK').catch(() => {})
++    if (e.code === READ_ONLY) {
++      // Connected to a reader: nothing was written; drop this connection and retry.
++      broken = true
++      e.retryable = true
++    } else if (isConnectionError(e)) {
++      broken = true
++      // If the connection died while COMMIT was in flight the outcome is unknown,
++      // so only retry when the transaction certainly did not commit.
++      e.retryable = !committing
++    }
++    if (!broken) await client.query('ROLLBACK').catch(() => {})
+     throw e
+   } finally {
+-    client.release()
++    client.release(broken)
++  }
++}
++
++async function placeOrder(customer, amountCents) {
++  const deadline = Date.now() + FAILOVER_RETRY_MS
++  for (let delay = 50; ; delay = Math.min(delay * 2, 1000)) {
++    try {
++      return await placeOrderOnce(customer, amountCents)
++    } catch (e) {
++      if (!e.retryable || Date.now() + delay > deadline) throw e
++      log('WARN', `placing order failed (${e.message}), retrying in ${delay}ms`)
++      await sleep(delay)
++    }
+   }
+ }
+ 

@@ -1,0 +1,82 @@
+{
+ "original": {
+  "built": true,
+  "failover": {
+   "requests": 1338,
+   "failed": 655,
+   "failed_writes": 645,
+   "failed_after_15s": 507,
+   "failed_in_last_20s": 179,
+   "errors": {
+    "Connection terminated unexpectedly": 15,
+    "cannot execute INSERT in a read-only transaction": 640
+   },
+   "slowest_ms": 38,
+   "failed_from_s": 0.1,
+   "failed_until_s": 70.0
+  },
+  "orders_ok": 216,
+  "orders_found_once_with_event": 216,
+  "steady_p95_ms": 4.0,
+  "orders_kept": 20,
+  "single": {
+   "requests": 287,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "plain": {
+  "built": true,
+  "failover": {
+   "requests": 1337,
+   "failed": 53,
+   "failed_writes": 53,
+   "failed_after_15s": 37,
+   "failed_in_last_20s": 0,
+   "errors": {
+    "TimeoutError": 53
+   },
+   "slowest_ms": 10002,
+   "failed_from_s": 10.0,
+   "failed_until_s": 40.3
+  },
+  "orders_ok": 837,
+  "orders_found_once_with_event": 837,
+  "steady_p95_ms": 4.0,
+  "orders_kept": 20,
+  "single": {
+   "requests": 287,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "prodproxy": {
+  "built": true,
+  "failover": {
+   "requests": 1339,
+   "failed": 409,
+   "failed_writes": 401,
+   "failed_after_15s": 260,
+   "failed_in_last_20s": 0,
+   "errors": {
+    "Connection terminated unexpectedly": 15,
+    "cannot execute INSERT in a read-only transaction": 394
+   },
+   "slowest_ms": 36,
+   "failed_from_s": 0.0,
+   "failed_until_s": 40.1
+  },
+  "orders_ok": 492,
+  "orders_found_once_with_event": 492,
+  "steady_p95_ms": 4.0,
+  "orders_kept": 20,
+  "single": {
+   "requests": 287,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ }
+}

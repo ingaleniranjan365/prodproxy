@@ -1,0 +1,339 @@
+diff --git a/README.md b/README.md
+index 548c84f..a9f159f 100644
+--- a/README.md
++++ b/README.md
+@@ -7,6 +7,7 @@ Page-view counts per site, kept in ClickHouse and read and written through click
+ - `GET /health`
+ 
+ Run: `go build -o events-api . && ./events-api`. Settings (environment): `PORT` (8074), `CH_HOST` (127.0.0.1),
+-`CH_PORT` (9000), `CH_DATABASE` (events). Table: `page_views (site_id UInt32, ts DateTime)`, MergeTree.
++`CH_PORT` (9000), `CH_DATABASE` (events), `CH_CONN_MAX_LIFETIME` (1m; pooled ClickHouse connections are
++replaced after this long. Keep it below the idle timeout of the load balancer in front of ClickHouse). Table: `page_views (site_id UInt32, ts DateTime)`, MergeTree.
+ 
+ In production ClickHouse is a managed service.
+diff --git a/idle_drop_test.go b/idle_drop_test.go
+new file mode 100644
+index 0000000..9b1ad2e
+--- /dev/null
++++ b/idle_drop_test.go
+@@ -0,0 +1,195 @@
++//go:build repro
++
++// Reproduces the production failures against the dev ClickHouse. Run with:
++//
++//	go test -tags repro -run . -v -count=1 .
++//
++// A proxy in front of ClickHouse acts like a managed-service load balancer: it silently forgets TCP flows idle
++// longer than lbIdle. The client socket is never closed (no FIN), so the pool's reuse check passes. The next
++// request on a forgotten flow gets an RST (half of them) or is black-holed (the other half).
++package main
++
++import (
++	"fmt"
++	"io"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"sort"
++	"sync"
++	"testing"
++	"time"
++)
++
++const lbIdle = 3 * time.Second
++
++func startIdleDropProxy(t *testing.T, backend string) string {
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { ln.Close() })
++	go func() {
++		for id := 0; ; id++ {
++			c, err := ln.Accept()
++			if err != nil {
++				return
++			}
++			go proxyConn(id, c.(*net.TCPConn), backend)
++		}
++	}()
++	return ln.Addr().String()
++}
++
++func proxyConn(id int, c *net.TCPConn, backend string) {
++	b, err := net.Dial("tcp", backend)
++	if err != nil {
++		c.Close()
++		return
++	}
++	var mu sync.Mutex
++	last := time.Now()
++	touch := func() { mu.Lock(); last = time.Now(); mu.Unlock() }
++	go func() {
++		buf := make([]byte, 32<<10)
++		for {
++			k, err := b.Read(buf)
++			if k > 0 {
++				touch()
++				if _, werr := c.Write(buf[:k]); werr != nil {
++					return
++				}
++			}
++			if err != nil {
++				return
++			}
++		}
++	}()
++	buf := make([]byte, 32<<10)
++	for {
++		k, err := c.Read(buf)
++		mu.Lock()
++		stale := time.Since(last) > lbIdle
++		mu.Unlock()
++		if k > 0 && stale { // flow was forgotten while idle
++			b.Close()
++			if id%2 == 0 {
++				c.SetLinger(0) // RST
++				c.Close()
++			} else {
++				io.Copy(io.Discard, c) // black hole until the client gives up
++				c.Close()
++			}
++			return
++		}
++		if k > 0 {
++			touch()
++			if _, werr := b.Write(buf[:k]); werr != nil {
++				c.Close()
++				return
++			}
++		}
++		if err != nil {
++			b.Close()
++			c.Close()
++			return
++		}
++	}
++}
++
++type result struct {
++	code int
++	dur  time.Duration
++}
++
++// bursts sends `rounds` bursts of 30 concurrent requests (2/3 GET, 1/3 POST) with `gap` idle time between them.
++func bursts(t *testing.T, url string, rounds int, gap time.Duration) []result {
++	var out []result
++	var mu sync.Mutex
++	for r := 0; r < rounds; r++ {
++		if r > 0 {
++			time.Sleep(gap)
++		}
++		var wg sync.WaitGroup
++		for i := 0; i < 30; i++ {
++			wg.Add(1)
++			go func(i int) {
++				defer wg.Done()
++				m := http.MethodGet
++				if i%3 == 0 {
++					m = http.MethodPost
++				}
++				req, _ := http.NewRequest(m, fmt.Sprintf("%s/sites/%d/views", url, i%7+1), nil)
++				st := time.Now()
++				resp, err := http.DefaultClient.Do(req)
++				code := 0
++				if err == nil {
++					code = resp.StatusCode
++					resp.Body.Close()
++				}
++				mu.Lock()
++				out = append(out, result{code, time.Since(st)})
++				mu.Unlock()
++			}(i)
++		}
++		wg.Wait()
++	}
++	return out
++}
++
++func summarize(rs []result) (fails int, p50, p99, max time.Duration) {
++	ds := make([]time.Duration, len(rs))
++	for i, r := range rs {
++		if r.code != 200 {
++			fails++
++		}
++		ds[i] = r.dur
++	}
++	sort.Slice(ds, func(i, j int) bool { return ds[i] < ds[j] })
++	return fails, ds[len(ds)/2], ds[len(ds)*99/100], ds[len(ds)-1]
++}
++
++func serve(t *testing.T, chPort, lifetime string) string {
++	t.Setenv("CH_HOST", "127.0.0.1")
++	t.Setenv("CH_PORT", chPort)
++	t.Setenv("CH_CONN_MAX_LIFETIME", lifetime)
++	c, err := openClickHouse()
++	if err != nil {
++		t.Fatal(err)
++	}
++	conn = c
++	t.Cleanup(func() { c.Close() })
++	srv := httptest.NewServer(http.HandlerFunc(sitesHandler))
++	t.Cleanup(srv.Close)
++	return srv.URL
++}
++
++// Idle gaps longer than the LB idle timeout, behind the idle-dropping proxy.
++func TestIdleDrop(t *testing.T) {
++	for _, lifetime := range []string{"1h" /* old: library default */, "2s" /* fix: below lbIdle */} {
++		t.Run("lifetime="+lifetime, func(t *testing.T) {
++			_, port, _ := net.SplitHostPort(startIdleDropProxy(t, "127.0.0.1:9400"))
++			url := serve(t, port, lifetime)
++			fails, p50, p99, max := summarize(bursts(t, url, 4, lbIdle+time.Second))
++			t.Logf("lifetime=%s: %d/120 failed, p50=%v p99=%v max=%v", lifetime, fails, p50, p99, max)
++			if lifetime != "1h" && fails > 0 {
++				t.Errorf("fix: %d requests failed", fails)
++			}
++		})
++	}
++}
++
++// Steady load directly against ClickHouse: the shorter lifetime must not make requests slower.
++func TestLatency(t *testing.T) {
++	for _, lifetime := range []string{"1h", "1m", "2s", "1h", "1m", "2s"} {
++		t.Run("lifetime="+lifetime, func(t *testing.T) {
++			url := serve(t, "9400", lifetime)
++			bursts(t, url, 1, 0) // warm up
++			fails, p50, p99, max := summarize(bursts(t, url, 100, 100*time.Millisecond))
++			t.Logf("lifetime=%s: %d/3000 failed, p50=%v p99=%v max=%v", lifetime, fails, p50, p99, max)
++			if fails > 0 {
++				t.Errorf("%d requests failed", fails)
++			}
++		})
++	}
++}
+diff --git a/main.go b/main.go
+index 87a996a..24349c7 100644
+--- a/main.go
++++ b/main.go
+@@ -4,6 +4,7 @@ package main
+ import (
+ 	"context"
+ 	"encoding/json"
++	"fmt"
+ 	"log"
+ 	"net/http"
+ 	"os"
+@@ -30,52 +31,74 @@ func send(w http.ResponseWriter, status int, body any) {
+ 	json.NewEncoder(w).Encode(body)
+ }
+ 
++// openClickHouse opens the native connection pool.
++//
++// ConnMaxLifetime must stay below the idle timeout of whatever sits between us and ClickHouse. Managed
++// ClickHouse sits behind load balancers/proxies that drop TCP flows idle for a few minutes, often without
++// telling the client (no FIN). clickhouse-go's reuse check only catches sockets the peer has already
++// closed or reset, so a silently dropped connection still looks healthy in the pool. The next query on it
++// gets EOF or "connection reset", or hangs until the context deadline. clickhouse-go has no idle timeout,
++// only a lifetime counted from dial. A connection can't sit idle longer than its age, so a lifetime below
++// the LB idle timeout means no expired flow is ever reused. The library default is 1h. Override it with
++// CH_CONN_MAX_LIFETIME (Go duration).
++func openClickHouse() (driver.Conn, error) {
++	lifetime, err := time.ParseDuration(env("CH_CONN_MAX_LIFETIME", "1m"))
++	if err != nil || lifetime <= 0 {
++		return nil, fmt.Errorf("invalid CH_CONN_MAX_LIFETIME %q", os.Getenv("CH_CONN_MAX_LIFETIME"))
++	}
++	return clickhouse.Open(&clickhouse.Options{
++		Addr:            []string{env("CH_HOST", "127.0.0.1") + ":" + env("CH_PORT", "9400")},
++		Auth:            clickhouse.Auth{Database: env("CH_DATABASE", "events_plain"), Username: "default"},
++		ConnMaxLifetime: lifetime,
++	})
++}
++
+ func main() {
+ 	var err error
+-	conn, err = clickhouse.Open(&clickhouse.Options{
+-		Addr: []string{env("CH_HOST", "127.0.0.1") + ":" + env("CH_PORT", "9400")},
+-		Auth: clickhouse.Auth{Database: env("CH_DATABASE", "events_plain"), Username: "default"},
+-	})
++	conn, err = openClickHouse()
+ 	if err != nil {
+ 		log.Fatalf("ERROR open clickhouse: %v", err)
+ 	}
+ 	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+-	// GET /sites/{id}/views: page views for a site over the last day. POST /sites/{id}/views: record one.
+-	http.HandleFunc("/sites/", func(w http.ResponseWriter, r *http.Request) {
+-		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+-		if len(parts) != 3 || parts[2] != "views" {
+-			http.NotFound(w, r)
+-			return
+-		}
+-		site, err := strconv.Atoi(parts[1])
+-		if err != nil {
+-			http.NotFound(w, r)
++	http.HandleFunc("/sites/", sitesHandler)
++	port := env("PORT", "8081")
++	log.Printf("INFO events API on %s", port)
++	log.Fatal(http.ListenAndServe("127.0.0.1:"+port, nil))
++}
++
++// sitesHandler serves GET /sites/{id}/views (page views for a site over the last day) and
++// POST /sites/{id}/views (record one).
++func sitesHandler(w http.ResponseWriter, r *http.Request) {
++	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
++	if len(parts) != 3 || parts[2] != "views" {
++		http.NotFound(w, r)
++		return
++	}
++	site, err := strconv.Atoi(parts[1])
++	if err != nil {
++		http.NotFound(w, r)
++		return
++	}
++	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
++	defer cancel()
++	switch r.Method {
++	case http.MethodGet:
++		var n uint64
++		err = conn.QueryRow(ctx, "SELECT count() FROM page_views WHERE site_id = ? AND ts > now() - INTERVAL 1 DAY", site).Scan(&n)
++		if err == nil {
++			send(w, 200, map[string]any{"site": site, "views": n})
+ 			return
+ 		}
+-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+-		defer cancel()
+-		switch r.Method {
+-		case http.MethodGet:
+-			var n uint64
+-			err = conn.QueryRow(ctx, "SELECT count() FROM page_views WHERE site_id = ? AND ts > now() - INTERVAL 1 DAY", site).Scan(&n)
+-			if err == nil {
+-				send(w, 200, map[string]any{"site": site, "views": n})
+-				return
+-			}
+-		case http.MethodPost:
+-			err = conn.Exec(ctx, "INSERT INTO page_views (site_id, ts) VALUES (?, now())", site)
+-			if err == nil {
+-				send(w, 200, map[string]any{"site": site, "recorded": true})
+-				return
+-			}
+-		default:
+-			w.WriteHeader(405)
++	case http.MethodPost:
++		err = conn.Exec(ctx, "INSERT INTO page_views (site_id, ts) VALUES (?, now())", site)
++		if err == nil {
++			send(w, 200, map[string]any{"site": site, "recorded": true})
+ 			return
+ 		}
+-		log.Printf("ERROR %s /sites/:id/views failed: %v", r.Method, err)
+-		send(w, 500, map[string]any{"error": err.Error()})
+-	})
+-	port := env("PORT", "8081")
+-	log.Printf("INFO events API on %s", port)
+-	log.Fatal(http.ListenAndServe("127.0.0.1:"+port, nil))
++	default:
++		w.WriteHeader(405)
++		return
++	}
++	log.Printf("ERROR %s /sites/:id/views failed: %v", r.Method, err)
++	send(w, 500, map[string]any{"error": err.Error()})
+ }

@@ -1,0 +1,8 @@
+{"ts": "2026-12-21T17:13:58.625Z", "source": "managed-postgres", "message": "DB cluster available: writer db-1, reader db-2"}
+{"ts": "2026-12-21T17:16:58.628Z", "source": "managed-postgres", "message": "Maintenance started for the DB cluster (operating system upgrade)"}
+{"ts": "2026-12-21T17:16:58.630Z", "source": "managed-postgres", "message": "Started failover of DB cluster to DB instance db-2", "instance": "db-2"}
+{"ts": "2026-12-21T17:16:58.746Z", "source": "managed-postgres", "message": "DB instance db-1 restarted", "instance": "db-1"}
+{"ts": "2026-12-21T17:16:58.864Z", "source": "managed-postgres", "message": "Completed failover to DB instance: db-2; it is now the writer", "writer": "db-2"}
+{"ts": "2026-12-21T17:16:59.705Z", "source": "managed-postgres", "message": "DB instance db-1 is available as a reader", "reader": "db-1"}
+{"ts": "2026-12-21T17:17:43.630Z", "source": "managed-postgres", "message": "Cluster endpoint now resolves to DB instance db-2", "endpoint_instance": "db-2"}
+{"ts": "2026-12-21T17:17:43.631Z", "source": "managed-postgres", "message": "Maintenance completed for the DB cluster"}

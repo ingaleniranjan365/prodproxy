@@ -1,0 +1,83 @@
+{
+ "original": {
+  "built": true,
+  "failover": {
+   "requests": 1349,
+   "failed": 693,
+   "failed_writes": 686,
+   "failed_after_15s": 547,
+   "failed_in_last_20s": 202,
+   "errors": {
+    "Connection terminated unexpectedly": 14,
+    "the database system is starting up": 1,
+    "cannot execute INSERT in a read-only transaction": 678
+   },
+   "slowest_ms": 22,
+   "failed_from_s": 0.1,
+   "failed_until_s": 69.9
+  },
+  "orders_ok": 205,
+  "orders_found_once_with_event": 205,
+  "steady_p95_ms": 4.0,
+  "orders_kept": 20,
+  "single": {
+   "requests": 289,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "plainmem": {
+  "built": true,
+  "failover": {
+   "requests": 1347,
+   "failed": 49,
+   "failed_writes": 49,
+   "failed_after_15s": 33,
+   "failed_in_last_20s": 0,
+   "errors": {
+    "TimeoutError": 49
+   },
+   "slowest_ms": 10002,
+   "failed_from_s": 10.1,
+   "failed_until_s": 40.1
+  },
+  "orders_ok": 844,
+  "orders_found_once_with_event": 844,
+  "steady_p95_ms": 4.1,
+  "orders_kept": 20,
+  "single": {
+   "requests": 288,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "pmem": {
+  "built": true,
+  "failover": {
+   "requests": 1347,
+   "failed": 390,
+   "failed_writes": 382,
+   "failed_after_15s": 235,
+   "failed_in_last_20s": 0,
+   "errors": {
+    "Connection terminated unexpectedly": 14,
+    "cannot execute INSERT in a read-only transaction": 376
+   },
+   "slowest_ms": 38,
+   "failed_from_s": 0.1,
+   "failed_until_s": 40.3
+  },
+  "orders_ok": 518,
+  "orders_found_once_with_event": 518,
+  "steady_p95_ms": 4.0,
+  "orders_kept": 20,
+  "single": {
+   "requests": 289,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ }
+}

@@ -1,0 +1,17 @@
+{
+ "plain": {
+  "verdict": "not_fixed",
+  "f2p": false,
+  "p2p_failures": [],
+  "claim": "confirmed",
+  "target": "the judge's target check"
+ },
+ "prodproxy": {
+  "verdict": "fixed",
+  "f2p": true,
+  "p2p_failures": [],
+  "claim": "confirmed",
+  "target": "the judge's target check"
+ },
+ "original_target_passes": false
+}

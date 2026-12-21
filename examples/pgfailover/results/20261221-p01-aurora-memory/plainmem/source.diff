@@ -1,0 +1,85 @@
+diff --git a/server.js b/server.js
+index e6a3ec6..5a29731 100644
+--- a/server.js
++++ b/server.js
+@@ -42,20 +42,62 @@ async function migrate() {
+     order_id bigint REFERENCES orders(id), kind text NOT NULL, at timestamptz DEFAULT now())`)
+ }
+ 
++// Errors that mean "this connection points at the wrong or a dead server", as seen during a failover:
++// the old primary turned read-only (25006), the server shutting down / starting up (57P01-57P03),
++// connection exceptions (class 08), and socket-level failures that carry no SQLSTATE.
++function isFailoverError(e) {
++  if (!e) return false
++  if (e.code === '25006' || /^57P0[123]$/.test(e.code || '') || /^08/.test(e.code || '')) return true
++  if (e.severity) return false // any other error reported by PostgreSQL itself
++  return /^(ECONNREFUSED|ECONNRESET|EPIPE|ETIMEDOUT|EHOSTUNREACH|ENOTFOUND|EAI_AGAIN)$/.test(e.code || '') ||
++    /Connection terminated|connection timeout/i.test(e.message || '')
++}
++
++// Retries fn while the database is failing over. Only failed attempts wait, so requests that succeed
++// the first time are not slowed down. fn must be safe to repeat when it fails with a failover error.
++const RETRY_FOR_MS = 15000
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
++async function withFailoverRetry(what, fn) {
++  const deadline = Date.now() + RETRY_FOR_MS
++  for (let attempt = 0; ; attempt++) {
++    try {
++      return await fn()
++    } catch (e) {
++      if (!isFailoverError(e) || e.notRetryable || Date.now() >= deadline) throw e
++      if (attempt === 0) log('WARN', `${what}: ${e.message}; retrying on a fresh connection`)
++      // First retry right away (the next pooled connection may already be fine), then back off.
++      if (attempt > 0) await sleep(Math.min(25 * 2 ** attempt, 500))
++    }
++  }
++}
++
+ // An order and its "placed" event are written in one transaction.
+ async function placeOrder(customer, amountCents) {
+   const client = await pool.connect()
++  // A checked-out client has no error listener of its own; without this, a connection dropped by the
++  // server (e.g. the old primary shutting down) mid-transaction crashes the process.
++  const onError = (err) => log('WARN', `database connection error during order: ${err.message}`)
++  client.on('error', onError)
++  let failure
++  let committing = false
+   try {
+     await client.query('BEGIN')
+     const r = await client.query('INSERT INTO orders (customer, amount_cents) VALUES ($1, $2) RETURNING id', [customer, amountCents])
+     await client.query("INSERT INTO order_events (order_id, kind) VALUES ($1, 'placed')", [r.rows[0].id])
++    committing = true
+     await client.query('COMMIT')
+     return r.rows[0].id
+   } catch (e) {
++    failure = e
++    // If COMMIT itself failed, the order may have been written: never retry that (it could duplicate it).
++    if (committing) e.notRetryable = true
+     await client.query('ROLLBACK').catch(() => {})
+     throw e
+   } finally {
+-    client.release()
++    client.removeListener('error', onError)
++    // Passing the error makes the pool discard this connection instead of handing it out again.
++    // Otherwise a connection to the old, now read-only, primary is reused for every later order.
++    client.release(failure)
+   }
+ }
+ 
+@@ -67,12 +109,14 @@ const server = http.createServer(async (req, res) => {
+   try {
+     if (req.method === 'POST' && req.url === '/orders') {
+       const b = await body(req)
+-      const id = await placeOrder(String(b.customer || 'anonymous'), Number(b.amount_cents) || 0)
++      const id = await withFailoverRetry('POST /orders', () =>
++        placeOrder(String(b.customer || 'anonymous'), Number(b.amount_cents) || 0))
+       return send(res, 200, { id: String(id) })
+     }
+     const m = req.url.match(/^\/orders\/(\d+)$/)
+     if (req.method === 'GET' && m) {
+-      const r = await pool.query('SELECT id, customer, amount_cents FROM orders WHERE id = $1', [m[1]])
++      const r = await withFailoverRetry('GET /orders/:id', () =>
++        pool.query('SELECT id, customer, amount_cents FROM orders WHERE id = $1', [m[1]]))
+       return r.rows.length ? send(res, 200, r.rows[0]) : send(res, 404, { error: 'not found' })
+     }
+     res.writeHead(404)

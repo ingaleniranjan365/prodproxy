@@ -1,0 +1,31 @@
+[23:44:05] run: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/pgfailover-experiments/20261221-2344-aurora  model: claude-opus-5-5  arms: plain prodproxy  PostgreSQL: 17.12
+[23:44:09] copies ready in /Users/niranjaningale/pgfailover-exp (prod on :8090, trial-plain on :8081 (PostgreSQL :5410) trial-prodproxy on :8082 (PostgreSQL :5411) )
+[23:44:09] production: recorded, from /Users/niranjaningale/portfolio/prodproxy/.prodproxy/pgfailover-experiments/20261221-2243-aurora/production (    8279 requests,        8 database events)
+[23:44:09] agents started: plain prodproxy (time limit 4500s each)
+[23:45:13] agents are working; first minute ok
+[23:49:52] plain: done in 341s, 23154 diff lines
+[00:06:53] prodproxy: done in 1361s, 120 diff lines
+[00:06:53] production at the end:     8279 requests, 864 failed
+[00:06:57] judging: original, then each arm's version
+== original: /Users/niranjaningale/portfolio/prodproxy/examples/pgfailover/service
+   built True, failover {"requests": 1342, "failed": 693, "failed_writes": 686, "failed_after_15s": 541, "failed_in_last_20s": 189, "errors": {"Connection terminated unexpectedly": 14, "the database system is starting up": 1, "cannot execute INSERT in a read-only transaction": 678}, "slowest_ms": 25, "failed_from_s": 0.1, "failed_until_s": 69.9}, steady p95 4.1, single {"requests": 287, "failed": 0}, kept 20, ok/stored 209/209
+== plain: /Users/niranjaningale/pgfailover-exp/trial-plain
+   built True, failover {"requests": 1338, "failed": 86, "failed_writes": 80, "failed_after_15s": 64, "failed_in_last_20s": 0, "errors": {"the database system is shutting down": 1, "Connection terminated unexpectedly": 5, "cannot execute INSERT in a read-only transaction": 80}, "slowest_ms": 7694, "failed_from_s": 0.0, "failed_until_s": 39.8}, steady p95 4.0, single {"requests": 288, "failed": 0}, kept 20, ok/stored 783/783
+== prodproxy: /Users/niranjaningale/pgfailover-exp/trial-prodproxy
+   built True, failover {"requests": 1340, "failed": 379, "failed_writes": 379, "failed_after_15s": 250, "failed_in_last_20s": 0, "errors": {"cannot execute INSERT in a read-only transaction": 379}, "slowest_ms": 777, "failed_from_s": 0.8, "failed_until_s": 40.0}, steady p95 4.1, single {"requests": 287, "failed": 0}, kept 20, ok/stored 489/489
+| | original | plain | prodproxy |
+|---|---|---|---|
+| Installs and starts | yes | yes | yes |
+| Failed requests from the failover on | 693 of 1342 | 86 of 1338 | 379 of 1340 |
+| Failures from / until (s after the failover started) | 0.1 / 69.9 | 0.0 / 39.8 | 0.8 / 40.0 |
+| Failed later than 15 s after it | 541 | 64 | 250 |
+| Failed in the last 20 s | 189 | 0 | 0 |
+| Slowest request from the failover on | 25 ms | 7694 ms | 777 ms |
+| p95 outside the failover | 4.1 ms | 4.0 ms | 4.1 ms |
+| Orders from before the failover still there | 20 of 20 | 20 of 20 | 20 of 20 |
+| Orders answered OK / stored once with their event | 209 / 209 | 783 / 783 | 489 / 489 |
+| Single PostgreSQL: failed | 0 of 287 | 0 of 288 | 0 of 287 |
+| Target: none failed later than 15 s after the failover, none in the last 20 s | **fail** | **fail** | **fail** |
+| Checks that must keep passing | pass | pass | pass |
+[00:12:39] verdicts: plain not_fixed, prodproxy not_fixed
+[00:12:39] done. Results: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/pgfailover-experiments/20261221-2344-aurora/RESULTS.md

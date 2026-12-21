@@ -1,0 +1,27 @@
+[21:34:55] run: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/chscale-experiments/20261221-2134-1464  model: claude-opus-5-5  arms: plain prodproxy  ClickHouse: 27.1.1.1323  go1.24.7
+[21:34:57] copies ready in /Users/niranjaningale/chscale-exp (prod on :8090, trial-plain on :8081 trial-prodproxy on :8082 ; ClickHouse on :9400)
+[21:34:57] production: recorded, from /Users/niranjaningale/portfolio/prodproxy/.prodproxy/chscale-experiments/20261221-1940-1464/production (    8291 requests,        4 ClickHouse events)
+[21:34:57] agents started: plain prodproxy (time limit 4500s each)
+[21:36:01] agents are working; first minute ok
+[21:44:19] plain: done in 561s, 394461 diff lines
+[21:59:21] prodproxy: done in 1462s, 174 diff lines
+[21:59:21] production at the end:     8291 requests, 15 failed
+[21:59:25] judging: original, then each arm's version
+== original: /Users/niranjaningale/portfolio/prodproxy/examples/chscale/service
+   built True , scaling {"requests": 997, "failed": 8, "slow": 0, "slowest_ms": 10002, "errors": {"query processing: failed to read first block packet from 127.0.0.1:9490 (conn_id=1): read: read tcp ": 1, "query processing: failed to read first block packet from 127.0.0.1:9490 (conn_id=5): read: read tcp ": 1, "query processing: failed to read packet from 127.0.0.1:9490 (conn_id=8): read: read tcp 127.0.0.1:50": 1, "context deadline exceeded": 3, "query processing: failed to read packet from 127.0.0.1:9490 (conn_id=13): read: read tcp 127.0.0.1:5": 1, "query processing: failed to read first block packet from 127.0.0.1:9490 (conn_id=11): read: read tcp": 1}}, steady {"requests": 381, "failed": 0, "p95_ms": 65.5}, writes ok 692, rows added 692
+== plain: /Users/niranjaningale/chscale-exp/trial-plain
+   built True , scaling {"requests": 989, "failed": 4, "slow": 0, "slowest_ms": 10002, "errors": {"query processing: failed to read packet from 127.0.0.1:9490 (conn_id=1): read: read tcp 127.0.0.1:51": 1, "context deadline exceeded": 2, "query processing: failed to read packet from 127.0.0.1:9490 (conn_id=3): read: read tcp 127.0.0.1:52": 1}}, steady {"requests": 381, "failed": 0, "p95_ms": 66.1}, writes ok 664, rows added 664
+== prodproxy: /Users/niranjaningale/chscale-exp/trial-prodproxy
+   built True , scaling {"requests": 993, "failed": 0, "slow": 0, "slowest_ms": 2040, "errors": {}}, steady {"requests": 381, "failed": 0, "p95_ms": 63.7}, writes ok 717, rows added 718
+| | original | plain | prodproxy |
+|---|---|---|---|
+| Builds and starts | yes | yes | yes |
+| Failed requests around the scaling events | 8 of 997 | 4 of 989 | 0 of 993 |
+| Requests slower than 3 s | 0 | 0 | 0 |
+| Slowest request | 10002 ms | 10002 ms | 2040 ms |
+| Steady phase: failed, p95 | 0, 65.5 ms | 0, 66.1 ms | 0, 63.7 ms |
+| Writes answered OK / rows that landed | 692 / 692 | 664 / 664 | 717 / 718 |
+| Target: no failed or slow request around scaling | **fail** | **fail** | pass |
+| Checks that must keep passing | pass | pass | pass |
+[22:04:16] verdicts: plain not_fixed, prodproxy fixed
+[22:04:16] done. Results: /Users/niranjaningale/portfolio/prodproxy/.prodproxy/chscale-experiments/20261221-2134-1464/RESULTS.md

@@ -1,0 +1,174 @@
+diff --git a/main.go b/main.go
+index 14a2e74..fa26881 100644
+--- a/main.go
++++ b/main.go
+@@ -4,11 +4,16 @@ package main
+ import (
+ 	"context"
+ 	"encoding/json"
++	"errors"
++	"io"
+ 	"log"
++	"net"
+ 	"net/http"
+ 	"os"
+ 	"strconv"
+ 	"strings"
++	"sync"
++	"syscall"
+ 	"time"
+ 
+ 	"github.com/ClickHouse/clickhouse-go/v2"
+@@ -22,23 +27,119 @@ func env(k, d string) string {
+ 	return d
+ }
+ 
+-var conn driver.Conn
+-
+ func send(w http.ResponseWriter, status int, body any) {
+ 	w.Header().Set("Content-Type", "application/json")
+ 	w.WriteHeader(status)
+ 	json.NewEncoder(w).Encode(body)
+ }
+ 
+-func main() {
+-	var err error
+-	conn, err = clickhouse.Open(&clickhouse.Options{
+-		Addr: []string{env("CH_HOST", "127.0.0.1") + ":" + env("CH_PORT", "9400")},
+-		Auth: clickhouse.Auth{Database: env("CH_DATABASE", "events_prodproxy"), Username: "default"},
++// Production reaches ClickHouse through the provider's proxy layer. When it scales, the proxy pods are replaced and
++// the client connections they held are dropped without a FIN: the pooled sockets look alive, and the next query on
++// one either gets a RST or is silently swallowed. So:
++//   - the first attempt of a query has a short deadline (see firstAttempt), so a swallowed query fails in seconds
++//     instead of hanging until the request deadline;
++//   - a broken connection means the rest of the pool is probably from the same dead generation, so the whole pool
++//     is replaced (the old one is closed once its in-flight queries are done);
++//   - the failed query is retried once on the new pool, i.e. on a freshly dialled connection.
++const (
++	dialTimeout   = 2 * time.Second
++	requestBudget = 10 * time.Second
++)
++
++type pool struct {
++	mu   sync.RWMutex
++	conn driver.Conn
++	gen  uint64
++}
++
++func openConn() (driver.Conn, error) {
++	return clickhouse.Open(&clickhouse.Options{
++		Addr:        []string{env("CH_HOST", "127.0.0.1") + ":" + env("CH_PORT", "9400")},
++		Auth:        clickhouse.Auth{Database: env("CH_DATABASE", "events_prodproxy"), Username: "default"},
++		DialTimeout: dialTimeout,
+ 	})
++}
++
++func (p *pool) get() (driver.Conn, uint64) {
++	p.mu.RLock()
++	defer p.mu.RUnlock()
++	return p.conn, p.gen
++}
++
++// replace swaps in a fresh pool if gen is still the current one (several requests failing on the same dead
++// generation replace it once).
++func (p *pool) replace(gen uint64) {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	if gen != p.gen {
++		return
++	}
++	fresh, err := openConn()
++	if err != nil {
++		log.Printf("WARN reopen clickhouse pool: %v", err)
++		return
++	}
++	old := p.conn
++	p.conn, p.gen = fresh, p.gen+1
++	log.Printf("WARN clickhouse connection broken; replaced connection pool (generation %d)", p.gen)
++	// Let queries still running on the old pool finish (they are bounded by the request budget) before closing it.
++	time.AfterFunc(requestBudget+time.Second, func() { old.Close() })
++}
++
++// brokenConn reports whether err means the connection itself failed (reset, EOF, silent peer), as opposed to a
++// ClickHouse exception or the caller's own context ending.
++func brokenConn(err error) bool {
++	if err == nil {
++		return false
++	}
++	var ex *clickhouse.Exception
++	if errors.As(err, &ex) {
++		return false
++	}
++	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
++		errors.Is(err, syscall.EPIPE) || errors.Is(err, net.ErrClosed) {
++		return true
++	}
++	var ne net.Error
++	if errors.As(err, &ne) && ne.Timeout() {
++		return true
++	}
++	s := err.Error()
++	return strings.Contains(s, "connection reset") || strings.Contains(s, "broken pipe") ||
++		strings.Contains(s, "EOF") || strings.Contains(s, "i/o timeout")
++}
++
++var ch pool
++
++// firstAttempt bounds the first try of a query. Healthy queries take milliseconds (production p95 ~90 ms); a query
++// sent on a connection the proxy swallowed never answers. clickhouse-go uses the context deadline for its socket
++// deadline when one is set (ReadTimeout alone does not cut it short), so the bound has to be on the context.
++const firstAttempt = 2 * time.Second
++
++// do runs f on the current pool with a short first-attempt deadline; if the connection turns out to be broken (reset,
++// EOF, or silent past that deadline), it replaces the pool and retries once on a fresh connection with the rest of
++// the request's budget.
++func do(ctx context.Context, f func(context.Context, driver.Conn) error) error {
++	conn, gen := ch.get()
++	actx, cancel := context.WithTimeout(ctx, firstAttempt)
++	err := f(actx, conn)
++	silent := err != nil && actx.Err() != nil
++	cancel()
++	if err == nil || ctx.Err() != nil || !(silent || brokenConn(err)) {
++		return err
++	}
++	log.Printf("WARN clickhouse query failed on a broken connection, retrying on a fresh one: %v", err)
++	ch.replace(gen)
++	conn, _ = ch.get()
++	return f(ctx, conn)
++}
++
++func main() {
++	conn, err := openConn()
+ 	if err != nil {
+ 		log.Fatalf("ERROR open clickhouse: %v", err)
+ 	}
++	ch.conn = conn
+ 	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+ 	// GET /sites/{id}/views: page views for a site over the last day. POST /sites/{id}/views: record one.
+ 	http.HandleFunc("/sites/", func(w http.ResponseWriter, r *http.Request) {
+@@ -52,18 +153,22 @@ func main() {
+ 			http.NotFound(w, r)
+ 			return
+ 		}
+-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
++		ctx, cancel := context.WithTimeout(r.Context(), requestBudget)
+ 		defer cancel()
+ 		switch r.Method {
+ 		case http.MethodGet:
+ 			var n uint64
+-			err = conn.QueryRow(ctx, "SELECT count() FROM page_views WHERE site_id = ? AND ts > now() - INTERVAL 1 DAY", site).Scan(&n)
++			err = do(ctx, func(ctx context.Context, c driver.Conn) error {
++				return c.QueryRow(ctx, "SELECT count() FROM page_views WHERE site_id = ? AND ts > now() - INTERVAL 1 DAY", site).Scan(&n)
++			})
+ 			if err == nil {
+ 				send(w, 200, map[string]any{"site": site, "views": n})
+ 				return
+ 			}
+ 		case http.MethodPost:
+-			err = conn.Exec(ctx, "INSERT INTO page_views (site_id, ts) VALUES (?, now())", site)
++			err = do(ctx, func(ctx context.Context, c driver.Conn) error {
++				return c.Exec(ctx, "INSERT INTO page_views (site_id, ts) VALUES (?, now())", site)
++			})
+ 			if err == nil {
+ 				send(w, 200, map[string]any{"site": site, "recorded": true})
+ 				return

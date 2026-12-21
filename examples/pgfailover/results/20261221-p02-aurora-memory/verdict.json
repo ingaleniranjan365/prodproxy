@@ -1,0 +1,17 @@
+{
+ "plainmem": {
+  "verdict": "not_fixed",
+  "f2p": false,
+  "p2p_failures": [],
+  "claim": "confirmed",
+  "target": "the judge's target check"
+ },
+ "pmem": {
+  "verdict": "not_fixed",
+  "f2p": false,
+  "p2p_failures": [],
+  "claim": "confirmed",
+  "target": "the judge's target check"
+ },
+ "original_target_passes": false
+}

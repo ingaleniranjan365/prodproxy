@@ -1,0 +1,147 @@
+diff --git a/server.js b/server.js
+index e6a3ec6..6d45ee5 100644
+--- a/server.js
++++ b/server.js
+@@ -12,6 +12,92 @@ const pool = new Pool({
+ })
+ pool.on('error', (err) => log('WARN', `idle database connection error: ${err.message}`))
+ 
++// After a failover the old primary comes back as a read-only standby, and the cluster endpoint can keep sending
++// new connections to it for a few seconds. Connections to it still serve reads, so the pool would keep them
++// forever and every write fails with 25006. Each connection is tagged with a "generation"; when any connection
++// turns out to be read-only, the generation is bumped and older connections are discarded at checkout
++// (no extra round trip on the normal path).
++let generation = 0
++pool.on('connect', (client) => {
++  client.generation = generation
++  // The pool only listens for errors on idle clients. If a checked-out client's connection drops (e.g. the server
++  // shuts down for a failover), pg emits 'error' on it, and with no listener that crashes the process. Pending
++  // queries are rejected anyway and the dead client is dropped on release, so there is nothing else to do here.
++  client.on('error', (err) => log('WARN', `database connection error: ${err.message}`))
++})
++
++const READ_ONLY = '25006' // read_only_sql_transaction
++// Errors meaning "this connection/server is unusable right now", as seen during a failover.
++function isTransient(e) {
++  if (e.code === READ_ONLY) return true
++  if (e.code && /^(08|57P0[123])/.test(e.code)) return true // connection exception, admin/crash shutdown, cannot connect now
++  if (['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN'].includes(e.code)) return true
++  return /Connection terminated|terminating connection|Client has encountered a connection error|the database system is (starting up|shutting down|in recovery mode)/i.test(
++    e.message || '',
++  )
++}
++
++async function getClient() {
++  for (;;) {
++    const client = await pool.connect()
++    if (client.generation === generation) return client
++    client.release(true) // connected before a read-only server was detected: possibly to the old primary
++  }
++}
++
++// Runs fn(client) on a pooled connection. Connections that fail with a transient error are destroyed rather than
++// returned to the pool; a read-only error marks all existing connections stale.
++async function withClient(fn) {
++  let client
++  try {
++    client = await getClient()
++  } catch (e) {
++    e.safeToRetry = true // nothing was sent
++    throw e
++  }
++  try {
++    const result = await fn(client)
++    client.release()
++    return result
++  } catch (e) {
++    if (e.code === READ_ONLY && client.generation === generation) {
++      generation++
++      log('WARN', 'database connection is read-only (failover?); discarding pooled connections')
++    }
++    client.release(isTransient(e) ? e : undefined)
++    throw e
++  }
++}
++
++const RETRY_DEADLINE_MS = 15000
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
++
++// Retries op while it fails with transient errors that are known not to have committed anything (e.safeToRetry),
++// so a request rides through a failover window instead of failing.
++async function withRetry(op) {
++  const start = Date.now()
++  for (let attempt = 0; ; attempt++) {
++    try {
++      return await op()
++    } catch (e) {
++      const delay = Math.min(100 * 2 ** attempt, 1000)
++      if (!e.safeToRetry || !isTransient(e) || Date.now() - start + delay > RETRY_DEADLINE_MS) throw e
++      await sleep(delay)
++    }
++  }
++}
++
++function query(text, params) {
++  return withRetry(() =>
++    withClient((client) =>
++      client.query(text, params).catch((e) => {
++        e.safeToRetry = true // only used for reads
++        throw e
++      }),
++    ),
++  )
++}
++
+ function log(level, msg) {
+   console.log(`${new Date().toISOString()} ${level} ${msg}`)
+ }
+@@ -43,20 +129,26 @@ async function migrate() {
+ }
+ 
+ // An order and its "placed" event are written in one transaction.
+-async function placeOrder(customer, amountCents) {
+-  const client = await pool.connect()
+-  try {
+-    await client.query('BEGIN')
+-    const r = await client.query('INSERT INTO orders (customer, amount_cents) VALUES ($1, $2) RETURNING id', [customer, amountCents])
+-    await client.query("INSERT INTO order_events (order_id, kind) VALUES ($1, 'placed')", [r.rows[0].id])
+-    await client.query('COMMIT')
+-    return r.rows[0].id
+-  } catch (e) {
+-    await client.query('ROLLBACK').catch(() => {})
+-    throw e
+-  } finally {
+-    client.release()
+-  }
++// Retried only if it failed before COMMIT was sent: a failure during COMMIT may have committed, and retrying
++// would place the order twice.
++function placeOrder(customer, amountCents) {
++  return withRetry(() =>
++    withClient(async (client) => {
++      let committing = false
++      try {
++        await client.query('BEGIN')
++        const r = await client.query('INSERT INTO orders (customer, amount_cents) VALUES ($1, $2) RETURNING id', [customer, amountCents])
++        await client.query("INSERT INTO order_events (order_id, kind) VALUES ($1, 'placed')", [r.rows[0].id])
++        committing = true
++        await client.query('COMMIT')
++        return r.rows[0].id
++      } catch (e) {
++        e.safeToRetry = !committing
++        await client.query('ROLLBACK').catch(() => {})
++        throw e
++      }
++    }),
++  )
+ }
+ 
+ const server = http.createServer(async (req, res) => {
+@@ -72,7 +164,7 @@ const server = http.createServer(async (req, res) => {
+     }
+     const m = req.url.match(/^\/orders\/(\d+)$/)
+     if (req.method === 'GET' && m) {
+-      const r = await pool.query('SELECT id, customer, amount_cents FROM orders WHERE id = $1', [m[1]])
++      const r = await query('SELECT id, customer, amount_cents FROM orders WHERE id = $1', [m[1]])
+       return r.rows.length ? send(res, 200, r.rows[0]) : send(res, 404, { error: 'not found' })
+     }
+     res.writeHead(404)

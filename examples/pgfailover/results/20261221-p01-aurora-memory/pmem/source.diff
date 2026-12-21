@@ -1,0 +1,86 @@
+diff --git a/server.js b/server.js
+index dfb0d81..ba31457 100644
+--- a/server.js
++++ b/server.js
+@@ -42,9 +42,40 @@ async function migrate() {
+     order_id bigint REFERENCES orders(id), kind text NOT NULL, at timestamptz DEFAULT now())`)
+ }
+ 
++// SQLSTATE 25006 read_only_sql_transaction: this connection is on an instance that is not (or no longer) the writer,
++// e.g. the old writer that came back as a reader after a cluster failover. Such a connection never becomes writable
++// again, so it must leave the pool; otherwise a busy pool keeps it forever and writes fail until a restart.
++const READ_ONLY = '25006'
++const WRITE_ATTEMPTS = 3
++// Connections that have not served a request yet. If one of those is read-only, the cluster endpoint itself still
++// names the reader (it lags a failover by up to a minute), so a new connection would land there too. For a short
++// while after that, keep read-only connections (they still serve reads) and fail writes fast instead of churning
++// connections; after it, the next read-only write probes again with a new connection.
++const fresh = new WeakSet()
++pool.on('connect', (client) => fresh.add(client))
++const ENDPOINT_RECHECK_MS = 1000
++let endpointOnReaderUntil = 0
++
++// pool.query, but the connection counts as used (see `fresh`).
++async function query(text, values) {
++  const client = await pool.connect()
++  fresh.delete(client)
++  let err
++  try {
++    return await client.query(text, values)
++  } catch (e) {
++    err = e
++    throw e
++  } finally {
++    client.release(err)
++  }
++}
++
+ // An order and its "placed" event are written in one transaction.
+-async function placeOrder(customer, amountCents) {
++async function placeOrderOnce(customer, amountCents) {
+   const client = await pool.connect()
++  const wasFresh = fresh.delete(client)
++  let discard
+   try {
+     await client.query('BEGIN')
+     const r = await client.query('INSERT INTO orders (customer, amount_cents) VALUES ($1, $2) RETURNING id', [customer, amountCents])
+@@ -53,9 +84,29 @@ async function placeOrder(customer, amountCents) {
+     return r.rows[0].id
+   } catch (e) {
+     await client.query('ROLLBACK').catch(() => {})
++    if (e.code === READ_ONLY) {
++      if (wasFresh) endpointOnReaderUntil = Date.now() + ENDPOINT_RECHECK_MS
++      else if (Date.now() >= endpointOnReaderUntil) {
++        discard = e
++        e.retryable = true
++      }
++    }
+     throw e
+   } finally {
+-    client.release()
++    // release(err) destroys the connection instead of returning it to the pool.
++    client.release(discard)
++  }
++}
++
++async function placeOrder(customer, amountCents) {
++  for (let attempt = 1; ; attempt++) {
++    try {
++      return await placeOrderOnce(customer, amountCents)
++    } catch (e) {
++      // Nothing was committed (the failing statement was an INSERT), so retrying on another connection is safe.
++      if (!e.retryable || attempt >= WRITE_ATTEMPTS) throw e
++      log('WARN', `write landed on a read-only connection; discarded it, retrying (attempt ${attempt + 1})`)
++    }
+   }
+ }
+ 
+@@ -72,7 +123,7 @@ const server = http.createServer(async (req, res) => {
+     }
+     const m = req.url.match(/^\/orders\/(\d+)$/)
+     if (req.method === 'GET' && m) {
+-      const r = await pool.query('SELECT id, customer, amount_cents FROM orders WHERE id = $1', [m[1]])
++      const r = await query('SELECT id, customer, amount_cents FROM orders WHERE id = $1', [m[1]])
+       return r.rows.length ? send(res, 200, r.rows[0]) : send(res, 404, { error: 'not found' })
+     }
+     res.writeHead(404)

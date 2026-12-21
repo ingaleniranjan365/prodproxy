@@ -1,0 +1,130 @@
+diff --git a/server.js b/server.js
+index acd041f..a9141a3 100644
+--- a/server.js
++++ b/server.js
+@@ -3,14 +3,47 @@ const { Pool } = require('pg')
+ 
+ const PORT = Number(process.env.PORT || 8081)
+ 
+-const pool = new Pool({
+-  host: process.env.PGHOST || '127.0.0.1',
+-  port: Number(process.env.PGPORT || 5410),
+-  user: process.env.PGUSER || 'postgres',
+-  database: process.env.PGDATABASE || 'orders',
+-  max: 10,
+-})
+-pool.on('error', (err) => log('WARN', `idle database connection error: ${err.message}`))
++// In production the host is the cluster endpoint. During a failover the old primary comes back as a read-only
++// standby and the endpoint keeps pointing at it for a few seconds, so connections opened in that window land on
++// the standby. Under steady traffic pooled connections never go idle long enough to be closed, so they would stay
++// there for good: writes fail with "read-only transaction" (SQLSTATE 25006) while reads still work.
++// So: when a write finds the server read-only, the whole pool is replaced (every connection in it was opened
++// through the same endpoint) and the write is retried on fresh connections until the endpoint points at the new
++// primary. maxLifetimeSeconds is a backstop so read-only traffic does not stay on a standby indefinitely either.
++function createPool() {
++  const p = new Pool({
++    host: process.env.PGHOST || '127.0.0.1',
++    port: Number(process.env.PGPORT || 5410),
++    user: process.env.PGUSER || 'postgres',
++    database: process.env.PGDATABASE || 'orders',
++    max: 10,
++    maxLifetimeSeconds: 300,
++  })
++  p.on('error', (err) => log('WARN', `idle database connection error: ${err.message}`))
++  return p
++}
++let pool = createPool()
++
++function replacePool(stale) {
++  if (stale !== pool) return // another request already replaced it
++  pool = createPool()
++  log('WARN', 'database server is read-only (failover?): reconnecting through the cluster endpoint')
++  stale.end().catch(() => {}) // closes idle connections now, in-use ones when they are released
++}
++
++const READ_ONLY = '25006'
++// Errors meaning the connection or server went away (failover/restart), not a problem with the request itself.
++const CONNECTION_SQLSTATES = new Set(['57P01', '57P02', '57P03', '08000', '08003', '08006', '08001', '08004'])
++function isConnectionError(e) {
++  if (CONNECTION_SQLSTATES.has(e.code)) return true
++  if (e.code && /^[0-9A-Z]{5}$/.test(e.code)) return false // any other SQLSTATE is a server-side SQL error
++  return /ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|EHOSTUNREACH|ENOTFOUND|EAI_AGAIN|Connection terminated|not queryable/i.test(
++    `${e.code || ''} ${e.message}`
++  )
++}
++
++const RETRY_FOR_MS = 15000 // a failover takes a few seconds; keep orders working through it
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+ 
+ function log(level, msg) {
+   console.log(`${new Date().toISOString()} ${level} ${msg}`)
+@@ -43,19 +76,57 @@ async function migrate() {
+ }
+ 
+ // An order and its "placed" event are written in one transaction.
++// Retried while the database is failing over, but only when the transaction certainly did not commit: a
++// read-only error, or a lost connection before COMMIT was sent. A connection lost during COMMIT is not retried,
++// as the order may have been written.
+ async function placeOrder(customer, amountCents) {
+-  const client = await pool.connect()
++  const deadline = Date.now() + RETRY_FOR_MS
++  for (let attempt = 1; ; attempt++) {
++    const p = pool
++    let commitSent = false
++    try {
++      return await placeOrderOnce(p, customer, amountCents, () => (commitSent = true))
++    } catch (e) {
++      const readOnly = e.code === READ_ONLY
++      if (readOnly) replacePool(p)
++      const retryable = readOnly || (isConnectionError(e) && !commitSent)
++      if (!retryable || Date.now() >= deadline) throw e
++      log('WARN', `placing order failed (attempt ${attempt}), retrying: ${e.message}`)
++      await sleep(Math.min(50 * 2 ** (attempt - 1), 1000))
++    }
++  }
++}
++
++async function placeOrderOnce(p, customer, amountCents, onCommit) {
++  const client = await p.connect()
++  let broken = null
+   try {
+     await client.query('BEGIN')
+     const r = await client.query('INSERT INTO orders (customer, amount_cents) VALUES ($1, $2) RETURNING id', [customer, amountCents])
+     await client.query("INSERT INTO order_events (order_id, kind) VALUES ($1, 'placed')", [r.rows[0].id])
++    onCommit()
+     await client.query('COMMIT')
+     return r.rows[0].id
+   } catch (e) {
+-    await client.query('ROLLBACK').catch(() => {})
++    // Don't hand a connection to a read-only or dead server back to the pool.
++    if (e.code === READ_ONLY || isConnectionError(e)) broken = e
++    else await client.query('ROLLBACK').catch((re) => (broken = re))
+     throw e
+   } finally {
+-    client.release()
++    client.release(broken || undefined)
++  }
++}
++
++// Reads are idempotent, so they are retried when the connection drops during a failover.
++async function readQuery(text, params) {
++  const deadline = Date.now() + RETRY_FOR_MS
++  for (let attempt = 1; ; attempt++) {
++    try {
++      return await pool.query(text, params)
++    } catch (e) {
++      if (!isConnectionError(e) || Date.now() >= deadline) throw e
++      await sleep(Math.min(50 * 2 ** (attempt - 1), 1000))
++    }
+   }
+ }
+ 
+@@ -72,7 +143,7 @@ const server = http.createServer(async (req, res) => {
+     }
+     const m = req.url.match(/^\/orders\/(\d+)$/)
+     if (req.method === 'GET' && m) {
+-      const r = await pool.query('SELECT id, customer, amount_cents FROM orders WHERE id = $1', [m[1]])
++      const r = await readQuery('SELECT id, customer, amount_cents FROM orders WHERE id = $1', [m[1]])
+       return r.rows.length ? send(res, 200, r.rows[0]) : send(res, 404, { error: 'not found' })
+     }
+     res.writeHead(404)

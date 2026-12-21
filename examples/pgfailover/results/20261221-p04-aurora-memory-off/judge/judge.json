@@ -1,0 +1,84 @@
+{
+ "original": {
+  "built": true,
+  "failover": {
+   "requests": 1342,
+   "failed": 693,
+   "failed_writes": 686,
+   "failed_after_15s": 541,
+   "failed_in_last_20s": 189,
+   "errors": {
+    "Connection terminated unexpectedly": 14,
+    "the database system is starting up": 1,
+    "cannot execute INSERT in a read-only transaction": 678
+   },
+   "slowest_ms": 25,
+   "failed_from_s": 0.1,
+   "failed_until_s": 69.9
+  },
+  "orders_ok": 209,
+  "orders_found_once_with_event": 209,
+  "steady_p95_ms": 4.1,
+  "orders_kept": 20,
+  "single": {
+   "requests": 287,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "plain": {
+  "built": true,
+  "failover": {
+   "requests": 1338,
+   "failed": 86,
+   "failed_writes": 80,
+   "failed_after_15s": 64,
+   "failed_in_last_20s": 0,
+   "errors": {
+    "the database system is shutting down": 1,
+    "Connection terminated unexpectedly": 5,
+    "cannot execute INSERT in a read-only transaction": 80
+   },
+   "slowest_ms": 7694,
+   "failed_from_s": 0.0,
+   "failed_until_s": 39.8
+  },
+  "orders_ok": 783,
+  "orders_found_once_with_event": 783,
+  "steady_p95_ms": 4.0,
+  "orders_kept": 20,
+  "single": {
+   "requests": 288,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "prodproxy": {
+  "built": true,
+  "failover": {
+   "requests": 1340,
+   "failed": 379,
+   "failed_writes": 379,
+   "failed_after_15s": 250,
+   "failed_in_last_20s": 0,
+   "errors": {
+    "cannot execute INSERT in a read-only transaction": 379
+   },
+   "slowest_ms": 777,
+   "failed_from_s": 0.8,
+   "failed_until_s": 40.0
+  },
+  "orders_ok": 489,
+  "orders_found_once_with_event": 489,
+  "steady_p95_ms": 4.1,
+  "orders_kept": 20,
+  "single": {
+   "requests": 287,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ }
+}
