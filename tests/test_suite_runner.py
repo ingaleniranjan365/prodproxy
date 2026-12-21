@@ -179,4 +179,14 @@ g3,0,oss-x,lsmdb,merge-stale,plainmem pmem,,empty,works
 with contextlib.redirect_stdout(io.StringIO()):
     runner.work(1)
 assert runner.state()["w1"]["status"] == "done", runner.state()["w1"]
+
+# a held item stays in the queue untouched while the items after it run
+queue.write_text("""queue_id,stage,case_id,runner,scenario,arms,signals_from,memory,purpose
+h1,hold,x,lsmdb,merge-stale,plainmem pmem,,empty,held for later
+g4,0,oss-x,lsmdb,merge-stale,plainmem pmem,,empty,works
+""")
+with contextlib.redirect_stdout(io.StringIO()):
+    runner.work(99)
+st = runner.state()
+assert "h1" not in st and st["g4"]["status"] == "done", st
 print("ALL OK (suite runner)")

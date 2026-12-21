@@ -20,6 +20,7 @@ Memory for the plainmem and pmem arms (Claude Code's auto memory, and prodproxy'
   seed:<a>,record:<b>  start from seeds/<a> and freeze what each arm ends with as seeds/<b>: a chain of related
                     bugs, where the next bug starts from the memory left by this one. Repeats of this bug use
                     seed:<a> alone, so they start where this run started.
+stage hold          leave this item in the queue but don't run it (set the stage back to 0 to run it)
 stage if-disagree   run this item only if an earlier item of the same case, arms and memory gave some arm a different
                     verdict from another (the third run of a pair)
 SUITE_AUTO_PULL=1   before each item, git pull --ff-only, so cases pushed while the queue works are picked up; and
@@ -428,7 +429,7 @@ def work(n: int) -> None:
         adopt(st)
         # read the queue again every time, so items added while the runner works are picked up
         item = next((it for it in queue() if it["queue_id"] not in tried and it["queue_id"] not in waiting
-                     and st.get(it["queue_id"], {}).get("status") not in FINISHED), None)
+                     and it.get("stage") != "hold" and st.get(it["queue_id"], {}).get("status") not in FINISHED), None)
         if item is None:
             if not keep:
                 break
@@ -474,7 +475,8 @@ def status() -> None:
     for it in items:
         s = st.get(it["queue_id"], {})
         det = s.get("verdicts") or s.get("why") or s.get("run_dir") or it["purpose"]
-        print(f"{it['queue_id']:6} {it['case_id']:22} {it['arms']:18} {s.get('status', 'queued'):10} {det}")
+        shown = s.get("status") or ("held" if it.get("stage") == "hold" else "queued")
+        print(f"{it['queue_id']:6} {it['case_id']:22} {it['arms']:18} {shown:10} {det}")
     if LOCAL.exists():
         print()
         verdict.score_tracker(LOCAL)
