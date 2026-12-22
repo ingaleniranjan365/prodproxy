@@ -40,6 +40,11 @@ fi
 free_gb=$(df -Pk "$HOME" | awk 'NR==2 {print int($4 / 1048576)}')
 [ "$free_gb" -ge "${SWEREB_MIN_FREE_GB:-12}" ] || fail "only ${free_gb} GB free; each task's image needs a few GB"
 [[ "$SCENARIO" =~ ^t[0-9]+$ ]] || fail "SCENARIO must look like t01, not $SCENARIO"
+if ! podman run --rm docker.io/library/busybox:latest true >/dev/null 2>&1; then
+  log "Podman cannot start a container; restarting the Podman machine"
+  podman machine stop >/dev/null 2>&1; podman machine start >/dev/null 2>&1
+  podman run --rm docker.io/library/busybox:latest true >/dev/null 2>&1 || fail "Podman still cannot start a container after a restart"
+fi
 export CLAUDE_CODE_OAUTH_TOKEN CLAUDE_FORCE_OAUTH=1
 CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")"
 # fail fast on a token Claude won't accept, before any container is built
@@ -91,11 +96,23 @@ for arm in $ARMS; do
 EOF
     extra=(--mcp-config "$OUT/mcp.json")
   fi
-  log "$arm: running"
-  t0=$(date +%s)
-  harbor run --debug --agent-setup-timeout-multiplier 5 -p "$TASK" -a claude-code -m "$MODEL" -e podman -n 1 -y -o "$OUT/harbor" --job-name job ${extra[@]+"${extra[@]}"} \
-    > "$OUT/harbor.log" 2>&1 || log "$arm: harbor exited with an error (see $OUT/harbor.log)"
-  echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
+  for try in 1 2; do
+    log "$arm: running${try:+ (try $try)}"
+    rm -rf "$OUT/harbor"
+    t0=$(date +%s)
+    harbor run --debug --agent-setup-timeout-multiplier 5 -p "$TASK" -a claude-code -m "$MODEL" -e podman -n 1 -y -o "$OUT/harbor" --job-name job ${extra[@]+"${extra[@]}"} \
+      > "$OUT/harbor.log" 2>&1 || log "$arm: harbor exited with an error (see $OUT/harbor.log)"
+    echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
+    # the Podman machine sometimes starts failing every container with an input/output error on its overlay
+    # storage, and only a restart of the machine clears it; restart it and try this arm once more
+    if grep -rqs "input/output error" "$OUT/harbor" "$OUT/harbor.log" && [ "$try" = 1 ]; then
+      log "$arm: Podman storage input/output error; restarting the Podman machine"
+      podman machine stop >/dev/null 2>&1; podman machine start >/dev/null 2>&1 || fail "could not restart the Podman machine"
+      podman info >/dev/null 2>&1 || fail "Podman isn't answering after a restart"
+      continue
+    fi
+    break
+  done
 done
 
 after=$(podman images -q | sort -u)
