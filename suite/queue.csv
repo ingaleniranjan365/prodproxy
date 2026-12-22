@@ -46,3 +46,5 @@ p02,0,oss-pg-aurora-failover,pgfailover,aurora,plainmem pmem,reuse,empty,"run 2 
 p03,if-disagree,oss-pg-aurora-failover,pgfailover,aurora,plainmem pmem,reuse,empty,third run only if an arm's two verdicts disagree
 p04,0,oss-pg-aurora-failover,pgfailover,aurora,plain prodproxy,reuse,,"memory off: does p01 and p02's result hold without memory?"
 p05,0,oss-pg-aurora-failover,pgfailover,aurora,plain prodproxy,reuse,,"run 2 of 2 with memory off"
+p06,0,oss-pg-aurora-failover,pgfailover,aurora,plainmem pmem,reuse,empty,"after the 22 Dec harness changes (stricter status line, production stopped, open-loop judge): same case, starts empty; does the status line now match the verdict?"
+p07,0,oss-pg-aurora-failover,pgfailover,aurora,plainmem pmem,reuse,empty,"run 2 of 2, starts empty like p06"

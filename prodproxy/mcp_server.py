@@ -57,7 +57,9 @@ PLAYBOOK = """You are fixing a production problem with prodproxy, a production-l
 6. Find the root cause in the code and fix it with your own edit tools. Explain the cause in one or two sentences.
 7. start_replica again (it rebuilds from the edited code), then replay_load with label "after" under the same conditions.
 8. compare_with_production: show before vs after, latency and log lines. The fix is proven only when the symptom is gone
-   under the same load, in the numbers and in the logs.
+   under the same load, in the numbers and in the logs. If the "after" replay still shows the symptom anywhere, including
+   during a replayed incident, the ticket's ask is not met: say so, and don't call the fix confirmed, even if you judge
+   the rest to be outside this code.
 9. read_context: CONTEXT.md is the written record to hand to a reviewer.
 10. record_fix: what was wrong, how you reproduced it, the cause, the fix, what didn't work, and short lessons for the
    next task on this project. Record it even when the fix did not hold (outcome "not_fixed"): failures teach too.
@@ -473,13 +475,20 @@ async def compare_with_production(answers_path: str = "", out_dir: str = "") -> 
         replays = {k.split(":", 1)[1]: v for k, v in s.store.latest("replica").items() if k.startswith("replay:")}
         prod = {"requests": shape.get("events"), "error_rate": shape.get("error_rate"), "latency_ms": shape.get("latency_ms"),
                 "rate_rps": shape.get("mean_rps")}
-        return _j({"production": prod, **{f"replica:{k}": {"requests": v.get("requests"), "ok": v.get("ok"), "error_rate": v.get("error_rate"),
+        out = {"production": prod, **{f"replica:{k}": {"requests": v.get("requests"), "ok": v.get("ok"), "error_rate": v.get("error_rate"),
                                                          "latency_ms": v.get("latency_ms"), "rate_rps": v.get("target_rps"),
                                                          "errors": v.get("errors"),
                                                          "logs": v.get("logs") and {"by_level": v["logs"].get("by_level"),
                                                                                     "top_templates": [{"level": t["level"], "template": t["template"], "count": t["count"]}
                                                                                                       for t in v["logs"].get("templates", [])[:6]]}}
-                                  for k, v in replays.items()}})
+                                  for k, v in replays.items()}}
+        after = [(k, v) for k, v in replays.items() if "after" in k and v.get("requests")]
+        left = [(k, v["requests"] - (v.get("ok") or 0)) for k, v in after if (v.get("ok") or 0) < v["requests"]]
+        if left:
+            out["note"] = ("; ".join(f"replay '{k}' still has {n} failed requests" for k, n in left)
+                           + ". The fix is proven only when the symptom is gone: if these are the ticket's symptom, the fix is "
+                             "not confirmed, even if the rest is outside this code.")
+        return _j(out)
     return await anyio.to_thread.run_sync(run)
 
 

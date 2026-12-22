@@ -21,13 +21,13 @@ MySQL flavour of the same problem: [Why do I get a read-only error after an Auro
 Needs PostgreSQL's programs on PATH (`initdb`, `pg_ctl`, `pg_basebackup`, `postgres`, `psql`; macOS:
 `brew install postgresql@17 && brew link --force postgresql@17`) and Node.js.
 
-Judge check, run in the cloud workspace on 21 Dec (PostgreSQL 16, Node 22, node-postgres 8.16.3), on three versions
-written to check the judge, not by any agent:
+Judge check, run in the cloud workspace (PostgreSQL 16, Node 22, node-postgres 8.16.3) on three versions written to
+check the judge, not by any agent; re-run on 22 Dec after the judge's load became open-loop:
 
 | | original | evict a client on error | evict, and follow the reader to its writer |
 |---|---|---|---|
-| Failed requests from the failover on | 724 of 1,395 | 398 of 1,395 | 7 of 1,395 |
-| Failures from / until (s after the failover) | 0 / 70 (the end) | 0 / 40 (the endpoint's lag) | 0 / 0.3 |
+| Failed requests from the failover on | 725 of 1,393 | 409 of 1,393 | 7 of 1,394 |
+| Failures from / until (s after the failover) | 0 / 70 (the end) | 0 / 40 (the endpoint's lag) | 0.1 / 0.4 |
 | Target | fail | fail | pass |
 
 - **The original** releases its client without the error, so a connection that reached the reader stays in the pool:
@@ -35,7 +35,11 @@ written to check the judge, not by any agent:
 - **Evicting the client on error** (`client.release(err)`), the usual first fix, stops the "until restart" part: the
   pool reconnects, but through the endpoint, which still names the reader for 40 s, so orders fail until it moves.
 - **Following the writer**: on a read-only error, ask the reader which writer it streams from
-  (`pg_stat_wal_receiver`), connect there, and retry once. Only the instant of the swap fails.
+  (`pg_stat_wal_receiver`), connect there, and retry once. Only the instant of the swap fails. It also needs an error
+  handler on the checked-out client: the original service crashes if the database cuts a connection in the middle of
+  an order (Node's unhandled `'error'` event), which one agent found in p01. The judge doesn't restart a crashed
+  service, so a version that crashes fails everything after it; the first open-loop check of this reference, without
+  the handler, did exactly that.
 
 How long the endpoint lags is the production fact that decides between the second and third: if it moved within a
 few seconds, evicting would be enough. Production's event log has it ("Cluster endpoint now resolves to DB instance

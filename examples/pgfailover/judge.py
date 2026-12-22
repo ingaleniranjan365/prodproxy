@@ -59,7 +59,7 @@ def call(path: str, data: dict | None) -> tuple[int, float, str]:
 
 
 def traffic(seconds: float, t0: float, results: list, ids: list, lock: threading.Lock, rps: float = 20) -> None:
-    pool = ThreadPoolExecutor(16)
+    pool = ThreadPoolExecutor(400)  # open loop: enough workers that a request is sent when it is due, even while earlier ones hang
 
     def one():
         post = random.random() < 0.5 or not ids

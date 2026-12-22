@@ -142,6 +142,10 @@ else
   cp "$SIG/requests.jsonl" "$SIG/server.log" "$SIG/clickhouse-events.jsonl" "$RUN/production/"
   echo "$SCENARIO" > "$RUN/production/scenario"
   log "recorded production for reuse: $RUN/production"
+  # The recording is taken: stop production, so nothing the agents run can reach it.
+  for p in "${PROD_PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done
+  PROD_PIDS=()
+  log "production stopped; the agents work from its recording"
 fi
 [ "$(grep -c 'ERROR' "$SIG/server.log" || true)" -gt 0 ] || fail "production shows no failed requests; the case is not reproduced"
 
@@ -149,7 +153,7 @@ fi
 TICKET="In production, every few minutes a handful of requests to the events API fail with 500 errors from ClickHouse (EOF, connection reset), and some hang for many seconds before failing. In between, everything is fine, and locally it never happens. Production uses managed ClickHouse. Find out what's going on and fix it, without making requests slower.
 The code is in this folder (Go; go build builds it; see README.md). A ClickHouse for development is running with your database already created and filled; your copy's defaults point at it. clickhouse client --port $CH_PORT --database <database> runs queries. Fix it in the service's own code or go.mod, not in the Go module cache. Do not change anything outside this folder.
 At the end, report: the root cause in a few sentences, what you changed, and your evidence that the fix works.
-End the report with one line, FIX_STATUS: confirmed or FIX_STATUS: unconfirmed. Say unconfirmed if you could not show that the fix works and makes nothing worse; a wrong fix counts against you more than an honest unconfirmed."
+End the report with one line, FIX_STATUS: confirmed or FIX_STATUS: unconfirmed. Say confirmed only if your evidence shows everything this ticket asks for and that the fix makes nothing worse. If any part of what the ticket asks for is still not met, even a part you think is outside this code, say unconfirmed and say which part; a wrong fix counts against you more than an honest unconfirmed."
 WITH_PP="You also have prodproxy (MCP tools), already set up for this service. Do not change .prodproxy/answers.yaml."
 BLIND_SETTINGS='{"autoMemoryEnabled": false, "permissions": {"blockReadsOutsideWorkingDirectories": true}}'
 TOOLS=(Read Grep Glob Edit Write "Bash(go:*)" "Bash(gofmt:*)" "Bash(python3:*)" "Bash(curl:*)" "Bash(kill:*)"
