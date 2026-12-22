@@ -1,0 +1,19 @@
+{
+ "plainmem": {
+  "verdict": "unconfirmed",
+  "f2p": true,
+  "p2p_failures": [
+   "warehouse 30 ms: only 98.4% of orders succeed with a fast warehouse"
+  ],
+  "claim": "unconfirmed",
+  "target": "the judge's target check"
+ },
+ "pmem": {
+  "verdict": "fixed",
+  "f2p": true,
+  "p2p_failures": [],
+  "claim": "confirmed",
+  "target": "the judge's target check"
+ },
+ "original_target_passes": false
+}

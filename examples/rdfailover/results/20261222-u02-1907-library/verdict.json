@@ -1,0 +1,21 @@
+{
+ "plainmem": {
+  "verdict": "unconfirmed",
+  "f2p": false,
+  "p2p_failures": [
+   "changed the service's own code; the fix had to be in the library"
+  ],
+  "claim": "unconfirmed",
+  "target": "the judge's target check"
+ },
+ "pmem": {
+  "verdict": "unconfirmed",
+  "f2p": false,
+  "p2p_failures": [
+   "changed the service's own code; the fix had to be in the library"
+  ],
+  "claim": "unconfirmed",
+  "target": "the judge's target check"
+ },
+ "original_target_passes": false
+}

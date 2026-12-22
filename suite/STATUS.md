@@ -37,7 +37,7 @@ Candidate bugs are screened in [candidates.csv](candidates.csv) before they're b
 
 Since then: ioredis #1907, clickhouse-go #1464 and the Aurora-style PostgreSQL failover, with Claude Code's memory
 on and off (the README's table and EXPERIMENTS.md have every run). Score so far (K Prize formula, both memory settings
-together): plain −0.03 (16 fixed, 17 wrong, 4 unconfirmed), prodproxy 0.72 (33 fixed, 5 wrong, 1 unconfirmed), after the Aurora repeats p06 and p07 on 22 Dec.
+together): plain −0.03 (16 fixed, 17 wrong, 6 unconfirmed), prodproxy 0.71 (34 fixed, 5 wrong, 2 unconfirmed), after the node-postgres library runs u03 and u04 on 22 Dec.
 Memory on is the normal setup from now on ([suite README](README.md#memory)).
 Details: [EXPERIMENTS.md](../docs/EXPERIMENTS.md).
 

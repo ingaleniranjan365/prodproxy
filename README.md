@@ -91,8 +91,8 @@ and it counts a wrong fix against an agent as much as a right fix counts for it.
 
 | | Fixed | Wrong | Unconfirmed | Score |
 |---|---|---|---|---|
-| Claude Code alone | 16 | 17 | 4 | **−0.03** |
-| Claude Code with prodproxy | 33 | 5 | 1 | **0.72** |
+| Claude Code alone | 16 | 17 | 6 | **−0.03** |
+| Claude Code with prodproxy | 34 | 5 | 2 | **0.71** |
 
 The gap comes from one kind of bug. When the cause is visible in the code, both fix it. When the trigger shows only in
 observability or data (how big real writes get, how long a provider's endpoint takes to follow a failover, what a

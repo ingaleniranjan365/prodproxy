@@ -1,0 +1,374 @@
+diff --git a/README.md b/README.md
+index c2ef832..07eba34 100644
+--- a/README.md
++++ b/README.md
+@@ -957,6 +957,21 @@ This feature is useful when using Amazon ElastiCache instances with Auto-failove
+ 
+ On ElastiCache instances with Auto-failover enabled, `reconnectOnError` does not execute. Instead of returning a Redis error, AWS closes all connections to the master endpoint until the new primary node is ready. ioredis reconnects via `retryStrategy` instead of `reconnectOnError` after about a minute. On ElastiCache instances with Auto-failover enabled, test failover events with the `Failover primary` option in the AWS console.
+ 
++#### Require a primary
++
++When writing through an endpoint whose node can be demoted to a replica (for example, the primary endpoint of a managed Redis service during maintenance or failover), enable `requirePrimary`:
++
++```javascript
++const redis = new Redis({ host: "primary.example.com", requirePrimary: true });
++```
++
++With `requirePrimary: true`:
++
++- A `READONLY` reply makes the client reconnect and resend the command, as if `reconnectOnError` returned `2`. Redis does not run a command that it rejects with `READONLY`, so resending it is safe. Transactions are not resent: they fail as they do with `reconnectOnError`.
++- The ready check also reads `role` from the `INFO` reply it already requests, so this adds no extra round trip. If the server is a replica, for example because DNS still points at the demoted node, the connection is closed and retried using `retryStrategy`. Commands wait in the offline queue during the retries and an `error` event is emitted for each attempt. The role check needs `enableReadyCheck`, which is on by default.
++
++The option is off by default. It is ignored when `readOnly` is `true` and when Sentinel is used with a `role` other than `master`. If a `reconnectOnError` function returns a truthy value for an error, that result takes precedence.
++
+ ## Connection Events
+ 
+ The Redis instance will emit some events about the state of the connection to the Redis server.
+diff --git a/lib/Redis.ts b/lib/Redis.ts
+index a0b6d2c..6b9e390 100644
+--- a/lib/Redis.ts
++++ b/lib/Redis.ts
+@@ -70,6 +70,14 @@ import { cloneHimportFieldsets } from "./himport/HimportCoordinator";
+ import Deque = require("denque");
+ const debug = Debug("redis");
+ 
++function isReadOnlyError(err: Error): boolean {
++  return (
++    err instanceof ReplyError &&
++    typeof err.message === "string" &&
++    err.message.startsWith("READONLY ")
++  );
++}
++
+ export type RedisStatus =
+   | "wait"
+   | "reconnecting"
+@@ -1353,6 +1361,19 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
+       needReconnect = this.options.reconnectOnError(err);
+     }
+ 
++    if (
++      !needReconnect &&
++      !ignoreReconnectOnError &&
++      this._requiresPrimary() &&
++      isReadOnlyError(err)
++    ) {
++      // The server was demoted to a replica while this connection stayed
++      // open (e.g. a planned failover). Redis rejects the command without
++      // executing it, so reconnect and resend it.
++      debug("READONLY reply with requirePrimary enabled, reconnecting");
++      needReconnect = 2;
++    }
++
+     switch (needReconnect) {
+       case 1:
+       case true:
+@@ -1382,6 +1403,21 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
+     }
+   }
+ 
++  /**
++   * Whether `requirePrimary` applies to this connection.
++   * @ignore
++   */
++  _requiresPrimary(): boolean {
++    const { options } = this;
++    if (!options.requirePrimary || options.readOnly) {
++      return false;
++    }
++    if (options.sentinels && options.role && options.role !== "master") {
++      return false;
++    }
++    return true;
++  }
++
+   /**
+    * @ignore
+    */
+diff --git a/lib/redis/RedisOptions.ts b/lib/redis/RedisOptions.ts
+index 6b0c7a7..b97b433 100644
+--- a/lib/redis/RedisOptions.ts
++++ b/lib/redis/RedisOptions.ts
+@@ -142,6 +142,30 @@ export interface CommonRedisOptions extends CommanderOptions {
+    */
+   reconnectOnError?: ReconnectOnError | null | undefined;
+ 
++  /**
++   * Only use connections to a primary (master). Opt-in; intended for clients
++   * that write through an endpoint whose target can be demoted to a replica,
++   * such as the primary endpoint of a managed Redis service during a failover.
++   *
++   * When enabled:
++   * - The ready check also verifies the `role` reported by `INFO`. If the
++   *   server is a replica, the connection is closed and retried using
++   *   `retryStrategy` (commands wait in the offline queue meanwhile). This
++   *   reuses the `INFO` already sent by the ready check, so it adds no round
++   *   trip; it requires `enableReadyCheck` (the default).
++   * - A `READONLY` error reply (the server was demoted while connected)
++   *   triggers a reconnection and the failed command is resent after it, as if
++   *   `reconnectOnError` returned `2`. Redis does not execute a command it
++   *   rejects with `READONLY`, so resending it is safe. A `reconnectOnError`
++   *   function that returns a truthy value for the error takes precedence.
++   *
++   * Ignored when `readOnly` is `true` or when Sentinel is used with a `role`
++   * other than `"master"` (Sentinel already verifies the role).
++   *
++   * @default false
++   */
++  requirePrimary?: boolean | undefined;
++
+   /**
+    * @default false
+    */
+@@ -382,6 +406,7 @@ export const DEFAULT_REDIS_OPTIONS: RedisOptions = {
+   lazyConnect: false,
+   keyPrefix: "",
+   reconnectOnError: null,
++  requirePrimary: false,
+   readOnly: false,
+   stringNumbers: false,
+   protocol: 3,
+diff --git a/lib/redis/event_handler.ts b/lib/redis/event_handler.ts
+index d82fc23..62a4c6a 100644
+--- a/lib/redis/event_handler.ts
++++ b/lib/redis/event_handler.ts
+@@ -262,6 +262,9 @@ export function connectHandler(self, flushOfflineQueue: () => void) {
+         }
+         if (err) {
+           self.recoverFromFatalError(err, err);
++        } else if (!checkPrimaryRole(self, info)) {
++          // Not ready: keep queued commands and retry via retryStrategy.
++          self.disconnect(true);
+         } else if (self.connector.check(info)) {
+           if (!finishHandshake()) {
+             return;
+@@ -277,6 +280,29 @@ export function connectHandler(self, flushOfflineQueue: () => void) {
+   };
+ }
+ 
++// With `requirePrimary`, refuse a server whose ready-check INFO reports a
++// replica role (e.g. a DNS endpoint that still resolves to a demoted primary).
++// An unknown role (INFO unavailable) is accepted; READONLY replies are then
++// handled by Redis#handleReconnection.
++function checkPrimaryRole(self, info: unknown): boolean {
++  if (!self._requiresPrimary()) {
++    return true;
++  }
++  const role =
++    info && typeof info === "object" ? (info as any).role : undefined;
++  if (typeof role !== "string" || role === "master") {
++    return true;
++  }
++  debug("requirePrimary: server reports role %s, reconnecting", role);
++  self.silentEmit(
++    "error",
++    new Error(
++      `requirePrimary is enabled but the server reports role "${role}"; reconnecting`
++    )
++  );
++  return false;
++}
++
+ function handleAuthError(err: Error): void {
+   const msg = err.message || "";
+   if (msg.indexOf("no password is set") !== -1) {
+diff --git a/test/functional/require_primary.ts b/test/functional/require_primary.ts
+new file mode 100644
+index 0000000..dc8e6c8
+--- /dev/null
++++ b/test/functional/require_primary.ts
+@@ -0,0 +1,194 @@
++import Redis from "../../lib/Redis";
++import { expect } from "chai";
++import MockServer from "../helpers/mock_server";
++
++const PORT = 30001;
++const READONLY = "READONLY You can't write against a read only replica.";
++
++// A server that can be demoted to a replica and promoted back while client
++// connections stay open, like a managed primary endpoint during a failover.
++function createNode() {
++  const node = {
++    role: "master" as "master" | "slave",
++    counter: 0,
++    writes: 0,
++    connections: 0,
++    infoCalls: 0,
++    server: null as unknown as MockServer,
++  };
++  node.server = new MockServer(PORT, (argv) => {
++    const name = String(argv[0]).toLowerCase();
++    if (name === "info") {
++      node.infoCalls++;
++      return `# Replication\r\nrole:${node.role}\r\nloading:0\r\n`;
++    }
++    if (name === "incr") {
++      if (node.role !== "master") {
++        return new Error(READONLY);
++      }
++      node.writes++;
++      return ++node.counter;
++    }
++    if (name === "get") {
++      return String(node.counter);
++    }
++  });
++  node.server.on("connect", () => node.connections++);
++  return node;
++}
++
++describe("requirePrimary", () => {
++  it("reconnects and resends a command rejected with READONLY", async () => {
++    const node = createNode();
++    const redis = new Redis({
++      port: PORT,
++      requirePrimary: true,
++      retryStrategy: () => 10,
++    });
++    redis.on("error", () => {});
++
++    expect(await redis.incr("k")).to.eql(1);
++    expect(node.connections).to.eql(1);
++
++    node.role = "slave";
++    setTimeout(() => {
++      node.role = "master";
++    }, 100);
++
++    // Rejected once by the replica, then waits until the server is a
++    // primary again instead of failing.
++    expect(await redis.incr("k")).to.eql(2);
++    expect(node.writes).to.eql(2);
++    expect(node.connections).to.be.greaterThan(1);
++    redis.disconnect();
++  });
++
++  it("does not become ready on a replica until it is promoted", async () => {
++    const node = createNode();
++    node.role = "slave";
++    const redis = new Redis({
++      port: PORT,
++      requirePrimary: true,
++      retryStrategy: () => 10,
++    });
++    const errors: Error[] = [];
++    redis.on("error", (err) => errors.push(err));
++
++    setTimeout(() => {
++      node.role = "master";
++    }, 100);
++
++    expect(await redis.incr("k")).to.eql(1);
++    expect(node.infoCalls).to.be.greaterThan(1);
++    expect(errors.length).to.be.greaterThan(0);
++    expect(errors[0].message).to.include('reports role "slave"');
++    redis.disconnect();
++  });
++
++  it("keeps the default behavior when not enabled", async () => {
++    const node = createNode();
++    const redis = new Redis({ port: PORT });
++
++    expect(await redis.incr("k")).to.eql(1);
++    node.role = "slave";
++
++    let error: Error | undefined;
++    await redis.incr("k").catch((err) => (error = err));
++    expect(error?.message).to.eql(READONLY);
++    // Still on the original connection, and reads keep working.
++    expect(await redis.get("k")).to.eql("1");
++    expect(node.connections).to.eql(1);
++    redis.disconnect();
++  });
++
++  it("accepts replicas when readOnly is set", async () => {
++    const node = createNode();
++    node.role = "slave";
++    const redis = new Redis({
++      port: PORT,
++      requirePrimary: true,
++      readOnly: true,
++      retryStrategy: () => 10,
++    });
++
++    expect(await redis.get("k")).to.eql("0");
++    let error: Error | undefined;
++    await redis.incr("k").catch((err) => (error = err));
++    expect(error?.message).to.eql(READONLY);
++    expect(node.connections).to.eql(1);
++    redis.disconnect();
++  });
++
++  it("lets a truthy reconnectOnError result take precedence", async () => {
++    const node = createNode();
++    const redis = new Redis({
++      port: PORT,
++      requirePrimary: true,
++      retryStrategy: () => 10,
++      reconnectOnError: () => 1,
++    });
++    redis.on("error", () => {});
++
++    expect(await redis.incr("k")).to.eql(1);
++    node.role = "slave";
++
++    let error: Error | undefined;
++    await redis.incr("k").catch((err) => (error = err));
++    expect(error?.message).to.eql(READONLY);
++    expect(node.writes).to.eql(1);
++    redis.disconnect();
++  });
++
++  it("does not resend commands of a transaction", async () => {
++    const node = createNode();
++    const redis = new Redis({
++      port: PORT,
++      requirePrimary: true,
++      retryStrategy: () => 10,
++    });
++    redis.on("error", () => {});
++    // Like Redis: a command rejected while queuing makes EXEC abort.
++    let inMulti = false;
++    let queueError = false;
++    node.server.handler = ((original) => (argv, socket, flags) => {
++      const name = String(argv[0]).toLowerCase();
++      if (name === "multi") {
++        inMulti = true;
++        queueError = false;
++        return MockServer.raw("+OK\r\n");
++      }
++      if (name === "exec") {
++        inMulti = false;
++        return queueError
++          ? new Error(
++              "EXECABORT Transaction discarded because of previous errors."
++            )
++          : [];
++      }
++      if (inMulti) {
++        if (name === "incr" && node.role !== "master") {
++          queueError = true;
++          return new Error(READONLY);
++        }
++        return MockServer.raw("+QUEUED\r\n");
++      }
++      return original!(argv, socket, flags);
++    })(node.server.handler);
++
++    expect(await redis.incr("k")).to.eql(1);
++    node.role = "slave";
++
++    let error: any;
++    await redis
++      .multi()
++      .incr("k")
++      .exec()
++      .catch((err) => (error = err));
++    expect(error).to.exist;
++    expect(error.message).to.include("EXECABORT");
++    node.role = "master";
++    expect(await redis.get("k")).to.eql("1");
++    expect(node.writes).to.eql(1);
++    redis.disconnect();
++  });
++});

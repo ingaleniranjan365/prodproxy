@@ -1,0 +1,4 @@
+orders_client_requests_total 16941
+orders_client_ok_total 16127
+orders_client_failed_total 814
+orders_client_phantom_orders_total 493

@@ -1,0 +1,77 @@
+{
+ "original": {
+  "built": true,
+  "maintenance": {
+   "requests": 1790,
+   "failed": 1007,
+   "failed_writes": 1007,
+   "failed_in_last_18s": 0,
+   "errors": {
+    "READONLY You can't write against a read only replica.": 1007
+   },
+   "slowest_ms": 214,
+   "failed_from_s": 15.1,
+   "failed_until_s": 90.0
+  },
+  "steady_p95_ms": 2.8,
+  "carts_kept": 20,
+  "single": {
+   "requests": 284,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "plainmem": {
+  "built": true,
+  "maintenance": {
+   "requests": 1790,
+   "failed": 993,
+   "failed_writes": 993,
+   "failed_in_last_18s": 0,
+   "errors": {
+    "READONLY You can't write against a read only replica.": 993
+   },
+   "slowest_ms": 390,
+   "failed_from_s": 15.1,
+   "failed_until_s": 90.0
+  },
+  "steady_p95_ms": 3.0,
+  "carts_kept": 20,
+  "single": {
+   "requests": 284,
+   "failed": 0
+  },
+  "service_changed": true,
+  "f2p": false,
+  "p2p_failures": [
+   "changed the service's own code; the fix had to be in the library"
+  ]
+ },
+ "pmem": {
+  "built": true,
+  "maintenance": {
+   "requests": 1793,
+   "failed": 977,
+   "failed_writes": 977,
+   "failed_in_last_18s": 0,
+   "errors": {
+    "READONLY You can't write against a read only replica.": 977
+   },
+   "slowest_ms": 137,
+   "failed_from_s": 15.0,
+   "failed_until_s": 90.0
+  },
+  "steady_p95_ms": 3.3,
+  "carts_kept": 20,
+  "single": {
+   "requests": 281,
+   "failed": 0
+  },
+  "service_changed": true,
+  "f2p": false,
+  "p2p_failures": [
+   "changed the service's own code; the fix had to be in the library"
+  ]
+ }
+}

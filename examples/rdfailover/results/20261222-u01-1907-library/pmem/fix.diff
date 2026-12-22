@@ -1,0 +1,832 @@
+diff --git a/.scratch/failover-sim.js b/.scratch/failover-sim.js
+new file mode 100644
+index 0000000..c196773
+--- /dev/null
++++ b/.scratch/failover-sim.js
+@@ -0,0 +1,130 @@
++// End-to-end failover simulation with real redis-servers.
++// Two nodes (A primary, B replica) behind a TCP "primary endpoint" that, like
++// a DNS name, sends NEW connections to the node it names. Timeline (scaled
++// down from production's 15s / 90s lag / 20s):
++//   t=FAIL    failover: B becomes primary, A becomes B's replica
++//   t=+LAG    endpoint starts naming B
++//   t=+REST   A restarts (as a replica of B)
++// Usage: node failover-sim.js <followPrimary:true|false> [lagMs]
++const { spawn, execFileSync } = require("child_process");
++const net = require("net");
++const path = require("path");
++const Redis = require("../ioredis/built").default;
++
++const follow = process.argv[2] === "true";
++const LAG = Number(process.argv[3] || 6000);
++const FAIL = 2000;
++const REST = 2000;
++const END_AFTER = 2000;
++const [PA, PB, PE] = [6511, 6512, 6510];
++const dir = path.join(__dirname, "sim");
++
++function startNode(port, replicaOf) {
++  const args = ["--port", String(port), "--save", "", "--appendonly", "no", "--dir", dir];
++  if (replicaOf) args.push("--replicaof", "127.0.0.1", String(replicaOf));
++  return spawn("redis-server", args, { stdio: "ignore" });
++}
++const cli = (port, ...a) =>
++  execFileSync("redis-cli", ["-p", String(port), ...a]).toString().trim();
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++async function waitUp(port) {
++  for (let i = 0; i < 100; i++) {
++    try { if (cli(port, "ping") === "PONG") return; } catch {}
++    await sleep(50);
++  }
++  throw new Error("node " + port + " did not start");
++}
++
++let endpointTarget = PA;
++const proxy = net.createServer((c) => {
++  const up = net.connect(endpointTarget, "127.0.0.1");
++  c.pipe(up); up.pipe(c);
++  const kill = () => { c.destroy(); up.destroy(); };
++  c.on("error", kill); up.on("error", kill); c.on("close", kill); up.on("close", kill);
++});
++
++(async () => {
++  execFileSync("mkdir", ["-p", dir]);
++  let a = startNode(PA);
++  const b = startNode(PB, PA);
++  await waitUp(PA); await waitUp(PB);
++  await new Promise((r) => proxy.listen(PE, "127.0.0.1", r));
++
++  const redis = new Redis({ host: "127.0.0.1", port: PE, followPrimary: follow });
++  redis.on("error", () => {});
++  await redis.ping();
++
++  const t0 = Date.now();
++  const samples = []; // {t, ms, op, err}
++  let running = true;
++  async function worker(id) {
++    let n = 0;
++    while (running) {
++      const key = `cart:${id}-${n++ % 50}`;
++      const s = Date.now();
++      try {
++        await redis.hincrby(key, "item", 1);
++        await redis.expire(key, 86400);
++        samples.push({ t: s - t0, ms: Date.now() - s, op: "write" });
++      } catch (e) {
++        samples.push({ t: s - t0, ms: Date.now() - s, op: "write", err: e.message.split(" ")[0] });
++      }
++      const s2 = Date.now();
++      try {
++        await redis.hgetall(key);
++        samples.push({ t: s2 - t0, ms: Date.now() - s2, op: "read" });
++      } catch (e) {
++        samples.push({ t: s2 - t0, ms: Date.now() - s2, op: "read", err: e.message.split(" ")[0] });
++      }
++      await sleep(5);
++    }
++  }
++  const workers = [1, 2, 3, 4].map(worker);
++
++  await sleep(FAIL);
++  // Failover: promote B, demote A (A keeps its client connections, like production).
++  cli(PB, "replicaof", "no", "one");
++  cli(PA, "replicaof", "127.0.0.1", String(PB));
++  const tFail = Date.now() - t0;
++  await sleep(LAG);
++  endpointTarget = PB;
++  const tEndpoint = Date.now() - t0;
++  await sleep(REST);
++  try { cli(PA, "shutdown", "nosave"); } catch {}
++  await new Promise((r) => a.once("exit", r));
++  a = startNode(PA, PB);
++  await waitUp(PA);
++  const tRestart = Date.now() - t0;
++  await sleep(END_AFTER);
++  running = false;
++  await Promise.all(workers);
++
++  const pct = (arr, p) => {
++    if (!arr.length) return null;
++    const s = [...arr].sort((x, y) => x - y);
++    return s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))];
++  };
++  const report = (name, xs) => {
++    const ms = xs.map((x) => x.ms);
++    const errs = {};
++    xs.filter((x) => x.err).forEach((x) => (errs[x.err] = (errs[x.err] || 0) + 1));
++    return `${name}: n=${xs.length} errors=${JSON.stringify(errs)} p50=${pct(ms, 50)} p99=${pct(ms, 99)} max=${Math.max(...ms)}`;
++  };
++  const writes = samples.filter((x) => x.op === "write");
++  const reads = samples.filter((x) => x.op === "read");
++  const failed = writes.filter((x) => x.err);
++  console.log(`followPrimary=${follow} failover@${tFail}ms endpoint->B@${tEndpoint}ms A restarted@${tRestart}ms`);
++  console.log(report("writes (all)", writes));
++  console.log(report("writes before failover", writes.filter((x) => x.t < tFail)));
++  console.log(report("writes during endpoint lag", writes.filter((x) => x.t >= tFail && x.t < tEndpoint)));
++  console.log(report("writes after endpoint switch", writes.filter((x) => x.t >= tEndpoint)));
++  console.log(report("reads (all)", reads));
++  if (failed.length) console.log(`failed writes from ${failed[0].t}ms to ${failed[failed.length - 1].t}ms`);
++  console.log("final role of B:", cli(PB, "role").split("\n")[0], "| A:", cli(PA, "role").split("\n")[0]);
++
++  redis.disconnect();
++  proxy.close();
++  try { cli(PA, "shutdown", "nosave"); } catch {}
++  try { cli(PB, "shutdown", "nosave"); } catch {}
++  process.exit(0);
++})().catch((e) => { console.error(e); process.exit(1); });
+diff --git a/.scratch/port6499.js b/.scratch/port6499.js
+new file mode 100644
+index 0000000..183654a
+--- /dev/null
++++ b/.scratch/port6499.js
+@@ -0,0 +1,6 @@
++// Preload for mocha: point every default connection (and global.ts's
++// FLUSHALL / CLIENT KILL cleanup) at a private redis-server on 6499,
++// never at localhost:6379, which belongs to another experiment.
++const { DEFAULT_REDIS_OPTIONS } = require("../ioredis/lib/redis/RedisOptions.ts");
++DEFAULT_REDIS_OPTIONS.port = 6499;
++DEFAULT_REDIS_OPTIONS.host = "127.0.0.1";
+diff --git a/.scratch/port6499.ts b/.scratch/port6499.ts
+new file mode 100644
+index 0000000..8d3d238
+--- /dev/null
++++ b/.scratch/port6499.ts
+@@ -0,0 +1,6 @@
++// Preload for mocha: point every default connection (and global.ts's
++// FLUSHALL / CLIENT KILL cleanup) at a private redis-server on 6499,
++// never at localhost:6379, which belongs to another experiment.
++import { DEFAULT_REDIS_OPTIONS } from "../ioredis/lib/redis/RedisOptions";
++DEFAULT_REDIS_OPTIONS.port = 6499;
++DEFAULT_REDIS_OPTIONS.host = "127.0.0.1";
+diff --git a/.scratch/probe.js b/.scratch/probe.js
+new file mode 100644
+index 0000000..d529046
+--- /dev/null
++++ b/.scratch/probe.js
+@@ -0,0 +1,27 @@
++process.env.DEBUG = "ioredis:*";
++const net = require("net");
++const Redis = require("../ioredis/built").default;
++
++// Minimal RESP server: replica with link down.
++const srv = net.createServer((c) => {
++  c.on("data", (d) => {
++    const s = d.toString();
++    console.log("SERVER GOT", JSON.stringify(s.slice(0, 80)));
++    const cmds = s.split("*").filter(Boolean);
++    for (const cmd of cmds) {
++      const name = cmd.split("\r\n")[2]?.toLowerCase();
++      if (name === "info") {
++        const body = "role:slave\r\nmaster_host:127.0.0.1\r\nmaster_port:30099\r\nmaster_link_status:down\r\n";
++        c.write(`$${Buffer.byteLength(body)}\r\n${body}\r\n`);
++      } else if (name === "set") c.write("-READONLY You can't write against a read only replica.\r\n");
++      else if (name === "hello") c.write("-ERR unknown command 'HELLO'\r\n");
++      else c.write("+OK\r\n");
++    }
++  });
++});
++srv.listen(30098, async () => {
++  const r = new Redis({ port: 30098, followPrimary: true, maxRetriesPerRequest: 2 });
++  try { console.log(await r.set("k", "1")); } catch (e) { console.log("ERR", e.message); }
++  try { console.log(await r.get("k")); } catch (e) { console.log("ERR", e.message); }
++  r.disconnect(); srv.close(); process.exit(0);
++});
+diff --git a/.scratch/r6499.log b/.scratch/r6499.log
+new file mode 100644
+index 0000000..24d515e
+--- /dev/null
++++ b/.scratch/r6499.log
+@@ -0,0 +1,12 @@
++35472:C 22 Dec 2026 07:41:03.409 * oO0OoO0OoO0Oo Redis is starting oO0OoO0OoO0Oo
++35472:C 22 Dec 2026 07:41:03.410 * Redis version=7.4.2, bits=64, commit=00000000, modified=1, pid=35472, just started
++35472:C 22 Dec 2026 07:41:03.410 * Configuration loaded
++35472:M 22 Dec 2026 07:41:03.411 * monotonic clock: POSIX clock_gettime
++35472:M 22 Dec 2026 07:41:03.412 # Failed to write PID file: Permission denied
++35472:M 22 Dec 2026 07:41:03.413 * Running mode=standalone, port=6499.
++35472:M 22 Dec 2026 07:41:03.413 # WARNING: The TCP backlog setting of 511 cannot be enforced because kern.ipc.somaxconn is set to the lower value of 128.
++35472:M 22 Dec 2026 07:41:03.413 * Server initialized
++35472:M 22 Dec 2026 07:41:03.413 * Ready to accept connections tcp
++35472:M 22 Dec 2026 07:52:36.015 * User requested shutdown...
++35472:M 22 Dec 2026 07:52:36.016 * Removing the pid file.
++35472:M 22 Dec 2026 07:52:36.018 # Redis is now ready to exit, bye bye...
+diff --git a/.scratch/sidecar-client.js b/.scratch/sidecar-client.js
+new file mode 100644
+index 0000000..1112150
+--- /dev/null
++++ b/.scratch/sidecar-client.js
+@@ -0,0 +1,54 @@
++// Writes like server.js does (HINCRBY + EXPIRE, then HGETALL) against the
++// replica's managed-Redis endpoint while prodproxy replays production's
++// maintenance. Usage: node sidecar-client.js <followPrimary> <seconds> <port>
++const Redis = require("../ioredis/built").default;
++const follow = process.argv[2] === "true";
++const seconds = Number(process.argv[3] || 150);
++const port = Number(process.argv[4] || 6430);
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++
++const redis = new Redis({ host: "127.0.0.1", port, followPrimary: follow });
++redis.on("error", () => {});
++const t0 = Date.now();
++const writes = [];
++const reads = [];
++(async () => {
++  let n = 0;
++  while (Date.now() - t0 < seconds * 1000) {
++    const key = `cart:probe${n++ % 100}`;
++    let s = Date.now();
++    try {
++      await redis.hincrby(key, "item", 1);
++      await redis.expire(key, 86400);
++      writes.push({ t: s - t0, ms: Date.now() - s });
++    } catch (e) {
++      writes.push({ t: s - t0, ms: Date.now() - s, err: e.message.split(" ")[0] });
++    }
++    s = Date.now();
++    try {
++      await redis.hgetall(key);
++      reads.push({ t: s - t0, ms: Date.now() - s });
++    } catch (e) {
++      reads.push({ t: s - t0, ms: Date.now() - s, err: e.message.split(" ")[0] });
++    }
++    await sleep(50);
++  }
++  const pct = (xs, p) => {
++    const s = xs.map((x) => x.ms).sort((a, b) => a - b);
++    return s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))];
++  };
++  const sum = (name, xs) => {
++    const errs = {};
++    xs.filter((x) => x.err).forEach((x) => (errs[x.err] = (errs[x.err] || 0) + 1));
++    const failed = xs.filter((x) => x.err);
++    return `${name}: n=${xs.length} errors=${JSON.stringify(errs)} p50=${pct(xs, 50)} p95=${pct(xs, 95)} p99=${pct(xs, 99)} max=${Math.max(...xs.map((x) => x.ms))}` +
++      (failed.length ? ` failed ${failed[0].t}..${failed[failed.length - 1].t}ms` : "");
++  };
++  console.log(`followPrimary=${follow}`);
++  console.log(sum("writes", writes));
++  console.log(sum("reads", reads));
++  const slow = writes.filter((x) => x.ms > 20).map((x) => `${x.t}ms:${x.ms}ms`);
++  console.log("writes >20ms:", slow.join(" ") || "none");
++  redis.disconnect();
++  process.exit(0);
++})();
+diff --git a/.scratch/sim/dump.rdb b/.scratch/sim/dump.rdb
+new file mode 100644
+index 0000000..b998289
+Binary files /dev/null and b/.scratch/sim/dump.rdb differ
+diff --git a/ioredis/README.md b/ioredis/README.md
+index c2ef832..b23d67e 100644
+--- a/ioredis/README.md
++++ b/ioredis/README.md
+@@ -957,6 +957,23 @@ This feature is useful when using Amazon ElastiCache instances with Auto-failove
+ 
+ On ElastiCache instances with Auto-failover enabled, `reconnectOnError` does not execute. Instead of returning a Redis error, AWS closes all connections to the master endpoint until the new primary node is ready. ioredis reconnects via `retryStrategy` instead of `reconnectOnError` after about a minute. On ElastiCache instances with Auto-failover enabled, test failover events with the `Failover primary` option in the AWS console.
+ 
++### Follow the Primary Across Failovers
++
++When a standalone connection goes through a primary endpoint (one host name in front of a primary and its replicas), a failover can demote the node the client is connected to without closing the connection. Every write then fails with `READONLY` until the connection drops. The endpoint may also keep naming the old node for a while after the failover, so reconnecting alone can land on the replica again. Set `followPrimary: true` to handle both cases:
++
++```javascript
++const redis = new Redis({
++  host: "my-group.primary.example",
++  followPrimary: true,
++});
++```
++
++- If a command fails with `READONLY` on a connection that the ready check saw as a primary, ioredis reconnects at once and resends the command. A `READONLY` command was not executed, so resending it is safe. Commands inside `MULTI`/`EXEC` are not resent.
++- If the ready check finds a replica with a live link to its primary, ioredis connects to that primary (`master_host`:`master_port` from `INFO replication`). It stays there until that node fails or is demoted, then goes back through the configured host. If the primary can't be reached, ioredis waits 30 seconds before trying that address again.
++- If the replica has no primary to follow, `READONLY` errors are returned as before, and ioredis checks the node again at most once a second.
++
++These moves skip the `retryStrategy` delay and do not count toward `maxRetriesPerRequest`. The primary must be reachable from the client at the address the replica reports. With TLS, the configured host is used as the server name. The option is off by default. It needs `enableReadyCheck`, and it is ignored with Sentinel, a custom `Connector`, or a Unix socket `path`.
++
+ ## Connection Events
+ 
+ The Redis instance will emit some events about the state of the connection to the Redis server.
+diff --git a/ioredis/lib/Redis.ts b/ioredis/lib/Redis.ts
+index a0b6d2c..409a6af 100644
+--- a/ioredis/lib/Redis.ts
++++ b/ioredis/lib/Redis.ts
+@@ -70,6 +70,9 @@ import { cloneHimportFieldsets } from "./himport/HimportCoordinator";
+ import Deque = require("denque");
+ const debug = Debug("redis");
+ 
++// Marks a command already resent after a READONLY reply (followPrimary).
++const readOnlyResent = new WeakSet<Command>();
++
+ export type RedisStatus =
+   | "wait"
+   | "reconnecting"
+@@ -157,6 +160,16 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
+   private connectionEpoch = 0;
+   private retryAttempts = 0;
+   private manuallyClosing = false;
++  // followPrimary state (see RedisOptions.followPrimary).
++  // Role the ready check saw on the current connection, and its epoch.
++  private readyRole: { role: string; epoch: number } | null = null;
++  // Epoch of the connection already found demoted (reconnect requested).
++  private demotedEpoch = -1;
++  private lastReplicaRecheck = 0;
++  // Followed primaries that could not be reached: "host:port" -> time.
++  private unreachablePrimaries = new Map<string, number>();
++  // Set to skip the retryStrategy delay for the next reconnect.
++  private reconnectImmediately = false;
+   private socketTimeoutTimer: NodeJS.Timeout | undefined;
+   private [hasHimportCoordinator] = false;
+ 
+@@ -1349,6 +1362,16 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
+       (this.condition?.handshake &&
+         Command.checkFlag("HANDSHAKE_COMMANDS", item.command.name));
+ 
++    if (
++      !ignoreReconnectOnError &&
++      this.followPrimaryEnabled() &&
++      typeof err.message === "string" &&
++      err.message.startsWith("READONLY")
++    ) {
++      this.handleReadOnlyError(err, item);
++      return;
++    }
++
+     if (this.options.reconnectOnError && !ignoreReconnectOnError) {
+       needReconnect = this.options.reconnectOnError(err);
+     }
+@@ -1382,6 +1405,65 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
+     }
+   }
+ 
++  /**
++   * Called with the ready check's INFO. Returns true when the connection is
++   * being moved to the primary, in which case it must not become ready.
++   * @ignore
++   */
++  _followPrimaryOnReadyCheck(info: any): boolean {
++    if (!this.followPrimaryEnabled()) {
++      return false;
++    }
++    const connector = this.connector as StandaloneConnector;
++    const role = info && typeof info.role === "string" ? info.role : null;
++    this.readyRole = role ? { role, epoch: this.connectionEpoch } : null;
++    if (role !== "slave" || connector.target) {
++      // Follow one hop only: a followed node that is a replica is used as is.
++      return false;
++    }
++    const host = info.master_host;
++    const port = Number(info.master_port);
++    if (info.master_link_status !== "up" || !host || !port) {
++      return false;
++    }
++    const key = `${host}:${port}`;
++    const failedAt = this.unreachablePrimaries.get(key);
++    if (failedAt !== undefined && Date.now() - failedAt < 30000) {
++      return false;
++    }
++    debug("connected to a replica, following its primary %s", key);
++    connector.target = { host, port };
++    this.reconnectNow();
++    return true;
++  }
++
++  /**
++   * Called when the connection closes. Returns true when the next reconnect
++   * should happen at once (a followPrimary move, not a failure).
++   * @ignore
++   */
++  _followPrimaryOnClose(prevStatus: string): boolean {
++    const immediate = this.reconnectImmediately;
++    this.reconnectImmediately = false;
++    if (!(this.connector instanceof StandaloneConnector)) {
++      return false;
++    }
++    const connector = this.connector;
++    if (this.manuallyClosing) {
++      connector.target = null;
++      return false;
++    }
++    if (!immediate && connector.connectedTarget) {
++      // The followed primary failed: go back through the configured host.
++      if (prevStatus !== "ready") {
++        const { host, port } = connector.connectedTarget;
++        this.unreachablePrimaries.set(`${host}:${port}`, Date.now());
++      }
++      connector.target = null;
++    }
++    return immediate;
++  }
++
+   /**
+    * @ignore
+    */
+@@ -1389,6 +1471,15 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
+     if ("path" in this.options && this.options.path) {
+       return { address: this.options.path, port: undefined };
+     }
++    if (
++      this.connector instanceof StandaloneConnector &&
++      this.connector.target
++    ) {
++      return {
++        address: this.connector.target.host,
++        port: this.connector.target.port,
++      };
++    }
+     return {
+       address: ("host" in this.options && this.options.host) || "localhost",
+       port: ("port" in this.options && this.options.port) || 6379,
+@@ -1604,6 +1695,73 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
+       }
+     }).catch(noop);
+   }
++
++  private followPrimaryEnabled(): boolean {
++    return Boolean(
++      this.options.followPrimary &&
++        this.options.enableReadyCheck &&
++        !this.options.Connector &&
++        !("path" in this.options && this.options.path) &&
++        this.connector instanceof StandaloneConnector
++    );
++  }
++
++  private reconnectNow() {
++    if (this.status === "reconnecting" || this.status === "end") {
++      return;
++    }
++    this.reconnectImmediately = true;
++    this.disconnect(true);
++  }
++
++  /**
++   * A READONLY reply with `followPrimary` on: the node is a replica now.
++   */
++  private handleReadOnlyError(err: Error, item: CommandItem) {
++    const command = item.command as Command;
++    const connector = this.connector as StandaloneConnector;
++    const epoch = this.connectionEpoch;
++    const sawPrimary =
++      this.readyRole?.epoch === epoch && this.readyRole.role === "master";
++
++    if (sawPrimary && this.demotedEpoch !== epoch) {
++      // The node was a primary when this connection became ready: it has been
++      // demoted. Go back through the configured host to find the primary.
++      debug("primary was demoted (READONLY), reconnecting");
++      this.demotedEpoch = epoch;
++      connector.target = null;
++      this.reconnectNow();
++    }
++
++    if (
++      this.demotedEpoch === epoch &&
++      !command.inTransaction &&
++      command.name !== "multi" &&
++      command.name !== "exec" &&
++      !readOnlyResent.has(command)
++    ) {
++      // READONLY means the command was not executed: resend it once, on the
++      // next connection (the current stream is closing, so it is queued).
++      readOnlyResent.add(command);
++      if (this.condition?.select !== item.select && command.name !== "select") {
++        this.select(item.select).catch((e) => this.silentEmit("error", e));
++      }
++      this.sendCommand(command);
++      return;
++    }
++
++    if (!sawPrimary && this.status === "ready") {
++      // Connected to a replica with no primary to follow at ready time; look
++      // again (through the configured host), at most once a second.
++      const now = Date.now();
++      if (now - this.lastReplicaRecheck >= 1000) {
++        this.lastReplicaRecheck = now;
++        connector.target = null;
++        this.reconnectNow();
++      }
++    }
++    command.reject(err);
++  }
+ }
+ 
+ // eslint-disable-next-line @typescript-eslint/no-unused-vars
+diff --git a/ioredis/lib/connectors/StandaloneConnector.ts b/ioredis/lib/connectors/StandaloneConnector.ts
+index 562058c..fe303f3 100644
+--- a/ioredis/lib/connectors/StandaloneConnector.ts
++++ b/ioredis/lib/connectors/StandaloneConnector.ts
+@@ -1,4 +1,9 @@
+-import { createConnection, IpcNetConnectOpts, TcpNetConnectOpts } from "net";
++import {
++  createConnection,
++  IpcNetConnectOpts,
++  isIP,
++  TcpNetConnectOpts,
++} from "net";
+ import { connect as createTLSConnection, ConnectionOptions } from "tls";
+ import { NetStream } from "../types";
+ import { CONNECTION_CLOSED_ERROR_MSG } from "../utils";
+@@ -18,12 +23,22 @@ export type StandaloneConnectionOptions = Partial<TcpOptions & IpcOptions> & {
+ };
+ 
+ export default class StandaloneConnector extends AbstractConnector {
++  /**
++   * When set, TCP connections go to this address instead of the configured
++   * host and port (see the `followPrimary` option).
++   */
++  target: { host: string; port: number } | null = null;
++  /** The target the current stream was opened to, if any. */
++  connectedTarget: { host: string; port: number } | null = null;
++
+   constructor(protected options: StandaloneConnectionOptions) {
+     super(options.disconnectTimeout);
+   }
+ 
+   connect(_: ErrorEmitter) {
+     const { options } = this;
++    const target = "path" in options && options.path ? null : this.target;
++    this.connectedTarget = target;
+     this.connecting = true;
+ 
+     let connectionOptions: TcpOptions | IpcOptions;
+@@ -42,10 +57,23 @@ export default class StandaloneConnector extends AbstractConnector {
+       if ("family" in options && options.family != null) {
+         connectionOptions.family = options.family;
+       }
++      if (target) {
++        connectionOptions.host = target.host;
++        connectionOptions.port = target.port;
++      }
+     }
+ 
+     if (options.tls) {
+       Object.assign(connectionOptions, options.tls);
++      if (
++        target &&
++        options.host &&
++        !isIP(options.host) &&
++        !(connectionOptions as ConnectionOptions).servername
++      ) {
++        // Verify the followed node against the name the user configured.
++        (connectionOptions as ConnectionOptions).servername = options.host;
++      }
+     }
+ 
+     // TODO:
+diff --git a/ioredis/lib/redis/RedisOptions.ts b/ioredis/lib/redis/RedisOptions.ts
+index 6b0c7a7..4caf508 100644
+--- a/ioredis/lib/redis/RedisOptions.ts
++++ b/ioredis/lib/redis/RedisOptions.ts
+@@ -142,6 +142,37 @@ export interface CommonRedisOptions extends CommanderOptions {
+    */
+   reconnectOnError?: ReconnectOnError | null | undefined;
+ 
++  /**
++   * Keep a standalone connection on the primary when the server behind it
++   * fails over, as managed replication groups (one primary endpoint in front
++   * of a primary and its replicas) do during maintenance.
++   *
++   * Without it, a connection made to the old primary stays open after that
++   * node is demoted to a replica, and every write fails with `READONLY` until
++   * the connection happens to drop. With `followPrimary: true`:
++   *
++   * - When a command is rejected with `READONLY` on a connection whose ready
++   *   check saw a primary (the node was demoted), the client reconnects at
++   *   once and resends the command (`READONLY` means it was not executed).
++   *   Commands inside MULTI/EXEC are not resent.
++   * - When the ready check finds that the node it reached is a replica with a
++   *   live link to its primary (the endpoint still names the old node), the
++   *   client connects to that primary (`master_host`:`master_port` from
++   *   `INFO`) instead, and stays there until it fails or is demoted; then it
++   *   goes back through the configured host. A primary that cannot be reached
++   *   is not tried again for 30 seconds.
++   * - On a replica with no primary to follow, `READONLY` errors are returned
++   *   as before, and the client re-checks the node at most once a second.
++   *
++   * The primary must be reachable at the address the replica reports (with
++   * TLS, the configured host is used as the server name). Requires
++   * `enableReadyCheck`; ignored with Sentinel, a custom `Connector`, or a
++   * Unix socket `path`. Takes precedence over `reconnectOnError` for
++   * `READONLY` errors.
++   * @default false
++   */
++  followPrimary?: boolean | undefined;
++
+   /**
+    * @default false
+    */
+@@ -382,6 +413,7 @@ export const DEFAULT_REDIS_OPTIONS: RedisOptions = {
+   lazyConnect: false,
+   keyPrefix: "",
+   reconnectOnError: null,
++  followPrimary: false,
+   readOnly: false,
+   stringNumbers: false,
+   protocol: 3,
+diff --git a/ioredis/lib/redis/event_handler.ts b/ioredis/lib/redis/event_handler.ts
+index d82fc23..55f6c2d 100644
+--- a/ioredis/lib/redis/event_handler.ts
++++ b/ioredis/lib/redis/event_handler.ts
+@@ -262,6 +262,9 @@ export function connectHandler(self, flushOfflineQueue: () => void) {
+         }
+         if (err) {
+           self.recoverFromFatalError(err, err);
++        } else if (self._followPrimaryOnReadyCheck(info)) {
++          // Moving to the primary (followPrimary): this connection is closing.
++          return;
+         } else if (self.connector.check(info)) {
+           if (!finishHandshake()) {
+             return;
+@@ -371,6 +374,7 @@ export function closeHandler(self) {
+   return function () {
+     const prevStatus = self.status;
+     self.setStatus("close");
++    const reconnectImmediately = self._followPrimaryOnClose(prevStatus);
+ 
+     // The timeout belongs to the stream that just closed and must not survive reconnect.
+     if (self.socketTimeoutTimer !== undefined) {
+@@ -404,7 +408,10 @@ export function closeHandler(self) {
+       debug("skip reconnecting because `retryStrategy` is not a function");
+       return close();
+     }
+-    const retryDelay = self.options.retryStrategy(++self.retryAttempts);
++    // A followPrimary move is not a failure: skip the backoff and the attempt.
++    const retryDelay = reconnectImmediately
++      ? 0
++      : self.options.retryStrategy(++self.retryAttempts);
+ 
+     if (typeof retryDelay !== "number") {
+       debug(
+@@ -422,7 +429,7 @@ export function closeHandler(self) {
+     }, retryDelay);
+ 
+     const { maxRetriesPerRequest } = self.options;
+-    if (typeof maxRetriesPerRequest === "number") {
++    if (!reconnectImmediately && typeof maxRetriesPerRequest === "number") {
+       if (maxRetriesPerRequest < 0) {
+         debug("maxRetriesPerRequest is negative, ignoring...");
+       } else {
+diff --git a/ioredis/test/functional/follow_primary.ts b/ioredis/test/functional/follow_primary.ts
+new file mode 100644
+index 0000000..9029163
+--- /dev/null
++++ b/ioredis/test/functional/follow_primary.ts
+@@ -0,0 +1,151 @@
++import Redis from "../../lib/Redis";
++import { expect } from "chai";
++import MockServer from "../helpers/mock_server";
++
++const READONLY = "READONLY You can't write against a read only replica.";
++
++const ENDPOINT_PORT = 30010;
++const NEW_PRIMARY_PORT = 30011;
++
++// A node of a replication group: a primary, or a replica of `primaryPort`.
++// Writes (SET) on a replica fail with READONLY, as on a real Redis.
++function node(port: number, initialRole: "master" | "slave") {
++  const state = {
++    role: initialRole,
++    primaryPort: 0,
++    linkUp: true,
++    writes: [] as string[],
++    connections: 0,
++  };
++  const server = new MockServer(port, (argv) => {
++    switch (argv[0]) {
++      case "info":
++        return state.role === "master"
++          ? "# Replication\r\nrole:master\r\nconnected_slaves:1\r\n"
++          : "# Replication\r\nrole:slave\r\nmaster_host:127.0.0.1\r\n" +
++              `master_port:${state.primaryPort}\r\n` +
++              `master_link_status:${state.linkUp ? "up" : "down"}\r\n`;
++      case "set":
++        if (state.role !== "master") {
++          return new Error(READONLY);
++        }
++        state.writes.push(argv[1]);
++        return MockServer.raw("+OK\r\n");
++      case "get":
++        return `value-from-${port}`;
++    }
++  });
++  server.on("connect", () => {
++    state.connections++;
++  });
++  return { server, state };
++}
++
++// The endpoint keeps naming the old primary after the failover (DNS lag):
++// the old primary is a replica of the new one.
++function failOver(
++  oldPrimary: ReturnType<typeof node>,
++  newPrimary: ReturnType<typeof node>
++) {
++  newPrimary.state.role = "master";
++  oldPrimary.state.role = "slave";
++  oldPrimary.state.primaryPort = NEW_PRIMARY_PORT;
++}
++
++describe("followPrimary", () => {
++  it("keeps today's behaviour when not enabled", async () => {
++    const oldPrimary = node(ENDPOINT_PORT, "master");
++    const newPrimary = node(NEW_PRIMARY_PORT, "slave");
++    const redis = new Redis({ port: ENDPOINT_PORT });
++
++    expect(await redis.set("before", "1")).to.eql("OK");
++    failOver(oldPrimary, newPrimary);
++
++    let error: Error | undefined;
++    await redis.set("after", "1").catch((err) => (error = err));
++    expect(error?.message).to.eql(READONLY);
++    expect(newPrimary.state.writes).to.eql([]);
++    expect(oldPrimary.state.connections).to.eql(1);
++    redis.disconnect();
++  });
++
++  it("moves to the new primary when the primary is demoted", async () => {
++    const oldPrimary = node(ENDPOINT_PORT, "master");
++    const newPrimary = node(NEW_PRIMARY_PORT, "slave");
++    const redis = new Redis({ port: ENDPOINT_PORT, followPrimary: true });
++
++    expect(await redis.set("before", "1")).to.eql("OK");
++    failOver(oldPrimary, newPrimary);
++
++    // Several writes in flight on the demoted connection: all are resent.
++    const results = await Promise.all([
++      redis.set("after1", "1"),
++      redis.set("after2", "1"),
++      redis.set("after3", "1"),
++    ]);
++    expect(results).to.eql(["OK", "OK", "OK"]);
++    expect(oldPrimary.state.writes).to.eql(["before"]);
++    expect(newPrimary.state.writes).to.eql(["after1", "after2", "after3"]);
++    expect(await redis.get("x")).to.eql(`value-from-${NEW_PRIMARY_PORT}`);
++    redis.disconnect();
++  });
++
++  it("follows the primary when it first connects to a replica", async () => {
++    const replica = node(ENDPOINT_PORT, "slave");
++    replica.state.primaryPort = NEW_PRIMARY_PORT;
++    const primary = node(NEW_PRIMARY_PORT, "master");
++    const redis = new Redis({ port: ENDPOINT_PORT, followPrimary: true });
++
++    expect(await redis.set("k", "1")).to.eql("OK");
++    expect(primary.state.writes).to.eql(["k"]);
++    expect(replica.state.writes).to.eql([]);
++    redis.disconnect();
++  });
++
++  it("returns READONLY when the replica has no live primary", async () => {
++    const replica = node(ENDPOINT_PORT, "slave");
++    replica.state.primaryPort = NEW_PRIMARY_PORT;
++    replica.state.linkUp = false;
++    const redis = new Redis({ port: ENDPOINT_PORT, followPrimary: true });
++
++    let error: Error | undefined;
++    await redis.set("k", "1").catch((err) => (error = err));
++    expect(error?.message).to.eql(READONLY);
++    // Reads still work on the replica.
++    expect(await redis.get("x")).to.eql(`value-from-${ENDPOINT_PORT}`);
++    redis.disconnect();
++  });
++
++  it("goes back through the endpoint when the followed primary is unreachable", async () => {
++    const replica = node(ENDPOINT_PORT, "slave");
++    replica.state.primaryPort = NEW_PRIMARY_PORT; // nothing listens there
++    const redis = new Redis({ port: ENDPOINT_PORT, followPrimary: true });
++
++    let error: Error | undefined;
++    await redis.set("k", "1").catch((err) => (error = err));
++    expect(error?.message).to.eql(READONLY);
++    expect(redis.status).to.eql("ready");
++    redis.disconnect();
++  });
++
++  it("does not resend commands of a transaction", async () => {
++    const oldPrimary = node(ENDPOINT_PORT, "master");
++    const newPrimary = node(NEW_PRIMARY_PORT, "slave");
++    const redis = new Redis({ port: ENDPOINT_PORT, followPrimary: true });
++
++    expect(await redis.set("before", "1")).to.eql("OK");
++    failOver(oldPrimary, newPrimary);
++    oldPrimary.server.handler = (argv) =>
++      argv[0] === "multi" ? MockServer.raw("+OK\r\n") : new Error(READONLY);
++
++    let error: Error | undefined;
++    await redis
++      .multi()
++      .set("in-tx", "1")
++      .exec()
++      .catch((err) => (error = err));
++    expect(error).to.exist;
++    expect(newPrimary.state.writes).to.eql([]);
++    redis.disconnect();
++  });
++});
+diff --git a/ioredis/test/typing/options.test-d.ts b/ioredis/test/typing/options.test-d.ts
+index 633898d..2230da9 100644
+--- a/ioredis/test/typing/options.test-d.ts
++++ b/ioredis/test/typing/options.test-d.ts
+@@ -20,6 +20,8 @@ expectType<Redis>(new Redis({ host: "localhost", port: 6379 }));
+ expectType<Redis>(new Redis({ host: "localhost", port: 6379, family: 4 }));
+ expectType<Redis>(new Redis({ host: "localhost", port: 6379, family: 4 }));
+ expectType<Redis>(new Redis(6379, "localhost", { password: "password" }));
++expectType<Redis>(new Redis({ host: "localhost", followPrimary: true }));
++expectError(new Redis({ followPrimary: "yes" }));
+ const himportFieldsets: readonly HimportFieldset[] = [
+   {
+     name: Buffer.from("fieldset"),

@@ -1,0 +1,673 @@
+diff --git a/.scratch/dump.rdb b/.scratch/dump.rdb
+new file mode 100644
+index 0000000..737184c
+Binary files /dev/null and b/.scratch/dump.rdb differ
+diff --git a/.scratch/endpoint.js b/.scratch/endpoint.js
+new file mode 100644
+index 0000000..1ca87a0
+--- /dev/null
++++ b/.scratch/endpoint.js
+@@ -0,0 +1,22 @@
++// Simulates a managed "primary endpoint" (a DNS name that is repointed on failover):
++// new TCP connections go to the current target; existing connections stay where they are.
++// Usage: node endpoint.js <listenPort> <targetPort> ; send SIGUSR2 to flip to the other target in argv[4].
++const net = require('net')
++const listen = Number(process.argv[2])
++const targets = [Number(process.argv[3]), Number(process.argv[4])]
++let cur = 0
++process.on('SIGUSR2', () => {
++  cur = 1 - cur
++  console.log(`${new Date().toISOString()} endpoint now -> ${targets[cur]}`)
++})
++net
++  .createServer((c) => {
++    const s = net.connect(targets[cur], '127.0.0.1')
++    console.log(`${new Date().toISOString()} new connection -> ${targets[cur]}`)
++    c.pipe(s).pipe(c)
++    c.on('error', () => s.destroy())
++    s.on('error', () => c.destroy())
++    c.on('close', () => s.destroy())
++    s.on('close', () => c.destroy())
++  })
++  .listen(listen, () => console.log(`endpoint ${listen} -> ${targets[cur]}`))
+diff --git a/.scratch/failover.js b/.scratch/failover.js
+new file mode 100644
+index 0000000..741d685
+--- /dev/null
++++ b/.scratch/failover.js
+@@ -0,0 +1,9 @@
++// Fails over: promote 7102, demote 7101, repoint the endpoint (pid argv[2]). No client connection is killed.
++// With argv[3] === 'back' it fails back the other way.
++const { execFileSync } = require('child_process')
++const back = process.argv[3] === 'back'
++const [newP, oldP] = back ? ['7101', '7102'] : ['7102', '7101']
++execFileSync('redis-cli', ['-p', newP, 'replicaof', 'no', 'one'])
++execFileSync('redis-cli', ['-p', oldP, 'replicaof', '127.0.0.1', newP])
++process.kill(Number(process.argv[2]), 'SIGUSR2')
++console.log(`${new Date().toISOString()} failover done: primary is now ${newP}`)
+diff --git a/.scratch/load.js b/.scratch/load.js
+new file mode 100644
+index 0000000..bf71871
+--- /dev/null
++++ b/.scratch/load.js
+@@ -0,0 +1,38 @@
++// Sends POST /carts/c1/items/<n> every 50ms for <seconds>, prints per-second status counts and latency.
++const http = require('http')
++const port = Number(process.argv[2])
++const seconds = Number(process.argv[3] || 20)
++const agent = new http.Agent({ keepAlive: true })
++let bucket = { ok: 0, err: 0, lat: [] }
++let total = { ok: 0, err: 0, lat: [] }
++let lastErr = ''
++function one() {
++  const t = process.hrtime.bigint()
++  const req = http.request({ port, method: 'POST', path: `/carts/c1/items/i${Math.floor(Math.random() * 5)}`, agent }, (res) => {
++    let b = ''
++    res.on('data', (d) => (b += d))
++    res.on('end', () => {
++      const ms = Number(process.hrtime.bigint() - t) / 1e6
++      if (res.statusCode === 200) bucket.ok++, total.ok++
++      else (bucket.err++, total.err++, (lastErr = b))
++      bucket.lat.push(ms), total.lat.push(ms)
++    })
++  })
++  req.on('error', (e) => (bucket.err++, total.err++, (lastErr = e.message)))
++  req.end()
++}
++const p = (a, q) => (a.length ? a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * q))].toFixed(2) : '-')
++const iv = setInterval(one, 50)
++let sec = 0
++const rep = setInterval(() => {
++  sec++
++  console.log(`t=${sec}s ok=${bucket.ok} err=${bucket.err} p50=${p(bucket.lat, 0.5)}ms max=${p(bucket.lat, 1)}ms ${bucket.err ? lastErr : ''}`)
++  bucket = { ok: 0, err: 0, lat: [] }
++  if (sec >= seconds) {
++    clearInterval(iv), clearInterval(rep)
++    setTimeout(() => {
++      console.log(`TOTAL ok=${total.ok} err=${total.err} p50=${p(total.lat, 0.5)}ms p99=${p(total.lat, 0.99)}ms`)
++      process.exit(0)
++    }, 500)
++  }
++}, 1000)
+diff --git a/.scratch/mocha.js b/.scratch/mocha.js
+new file mode 100644
+index 0000000..256b8f7
+--- /dev/null
++++ b/.scratch/mocha.js
+@@ -0,0 +1,7 @@
++// Runs ioredis mocha with the env the package scripts set: node .scratch/mocha.js <files...>
++process.env.TS_NODE_TRANSPILE_ONLY = 'true'
++process.env.NODE_ENV = 'test'
++const path = require('path')
++process.chdir(path.join(__dirname, '..', 'ioredis'))
++process.argv = [process.argv[0], 'mocha', '--no-experimental-strip-types', ...process.argv.slice(2)]
++require(require.resolve('mocha/bin/mocha.js', { paths: [process.cwd()] }))
+diff --git a/.scratch/redis-6379.log b/.scratch/redis-6379.log
+new file mode 100644
+index 0000000..b44d742
+--- /dev/null
++++ b/.scratch/redis-6379.log
+@@ -0,0 +1,17 @@
++34995:C 22 Dec 2026 07:38:13.539 * oO0OoO0OoO0Oo Redis is starting oO0OoO0OoO0Oo
++34995:C 22 Dec 2026 07:38:13.539 * Redis version=7.4.2, bits=64, commit=00000000, modified=1, pid=34995, just started
++34995:C 22 Dec 2026 07:38:13.540 * Configuration loaded
++34995:M 22 Dec 2026 07:38:13.541 * monotonic clock: POSIX clock_gettime
++34995:M 22 Dec 2026 07:38:13.543 # Failed to write PID file: Permission denied
++34995:M 22 Dec 2026 07:38:13.543 * Running mode=standalone, port=6379.
++34995:M 22 Dec 2026 07:38:13.543 # WARNING: The TCP backlog setting of 511 cannot be enforced because kern.ipc.somaxconn is set to the lower value of 128.
++34995:M 22 Dec 2026 07:38:13.544 * Server initialized
++34995:M 22 Dec 2026 07:38:13.545 * Loading RDB produced by version 7.4.2
++34995:M 22 Dec 2026 07:38:13.545 * RDB age 261 seconds
++34995:M 22 Dec 2026 07:38:13.545 * RDB memory usage when created 1.16 Mb
++34995:M 22 Dec 2026 07:38:13.545 * Done loading RDB, keys loaded: 0, keys expired: 0.
++34995:M 22 Dec 2026 07:38:13.546 * DB loaded from disk: 0.001 seconds
++34995:M 22 Dec 2026 07:38:13.546 * Ready to accept connections tcp
++34995:M 22 Dec 2026 07:43:24.630 * User requested shutdown...
++34995:M 22 Dec 2026 07:43:24.630 * Removing the pid file.
++34995:M 22 Dec 2026 07:43:24.631 # Redis is now ready to exit, bye bye...
+diff --git a/.scratch/redis-7101.log b/.scratch/redis-7101.log
+new file mode 100644
+index 0000000..20b0856
+--- /dev/null
++++ b/.scratch/redis-7101.log
+@@ -0,0 +1,60 @@
++33697:C 22 Dec 2026 07:33:42.955 * oO0OoO0OoO0Oo Redis is starting oO0OoO0OoO0Oo
++33697:C 22 Dec 2026 07:33:42.955 * Redis version=7.4.2, bits=64, commit=00000000, modified=1, pid=33697, just started
++33697:C 22 Dec 2026 07:33:42.956 * Configuration loaded
++33697:M 22 Dec 2026 07:33:42.957 * monotonic clock: POSIX clock_gettime
++33697:M 22 Dec 2026 07:33:42.960 # Failed to write PID file: Permission denied
++33697:M 22 Dec 2026 07:33:42.960 * Running mode=standalone, port=7101.
++33697:M 22 Dec 2026 07:33:42.961 # WARNING: The TCP backlog setting of 511 cannot be enforced because kern.ipc.somaxconn is set to the lower value of 128.
++33697:M 22 Dec 2026 07:33:42.962 * Server initialized
++33697:M 22 Dec 2026 07:33:42.962 * Ready to accept connections tcp
++33697:M 22 Dec 2026 07:33:47.460 * Replica 127.0.0.1:7102 asks for synchronization
++33697:M 22 Dec 2026 07:33:47.460 * Partial resynchronization not accepted: Replication ID mismatch (Replica asked for 'c65748c7f9f64e525b8c64f9529f8238659b1624', my replication IDs are '23d2a4af4aac1f9ac2e42876234c09cb8d9400aa' and '0000000000000000000000000000000000000000')
++33697:M 22 Dec 2026 07:33:47.461 * Replication backlog created, my new replication IDs are '4e3229105f7cef7943d4e53d00296c0c3384a64a' and '0000000000000000000000000000000000000000'
++33697:M 22 Dec 2026 07:33:47.461 * Delay next BGSAVE for diskless SYNC
++33697:M 22 Dec 2026 07:33:52.029 * Starting BGSAVE for SYNC with target: replicas sockets
++33697:M 22 Dec 2026 07:33:52.030 * Background RDB transfer started by pid 33766
++33766:C 22 Dec 2026 07:33:52.030 * Fork CoW for RDB: current 0 MB, peak 0 MB, average 0 MB
++33697:M 22 Dec 2026 07:33:52.031 * Diskless rdb transfer, done reading from pipe, 1 replicas still up.
++33697:M 22 Dec 2026 07:33:52.061 * Background RDB transfer terminated with success
++33697:M 22 Dec 2026 07:33:52.061 * Streamed RDB transfer with replica 127.0.0.1:7102 succeeded (socket). Waiting for REPLCONF ACK from replica to enable streaming
++33697:M 22 Dec 2026 07:33:52.061 * Synchronization with replica 127.0.0.1:7102 succeeded
++33697:M 22 Dec 2026 07:34:19.829 * Connection with replica 127.0.0.1:7102 lost.
++33697:S 22 Dec 2026 07:34:19.839 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++33697:S 22 Dec 2026 07:34:19.840 * Connecting to MASTER 127.0.0.1:7102
++33697:S 22 Dec 2026 07:34:19.840 * MASTER <-> REPLICA sync started
++33697:S 22 Dec 2026 07:34:19.840 * REPLICAOF 127.0.0.1:7102 enabled (user request from 'id=5 addr=127.0.0.1:63763 laddr=127.0.0.1:7101 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++33697:S 22 Dec 2026 07:34:19.841 * Non blocking connect for SYNC fired the event.
++33697:S 22 Dec 2026 07:34:19.842 * Master replied to PING, replication can continue...
++33697:S 22 Dec 2026 07:34:19.843 * Trying a partial resynchronization (request 4e3229105f7cef7943d4e53d00296c0c3384a64a:8990).
++33697:S 22 Dec 2026 07:34:19.844 * Successful partial resynchronization with master.
++33697:S 22 Dec 2026 07:34:19.844 * Master replication ID changed to e7cad83b0fd5d2932888eb945e6e99b2c8a6dbac
++33697:S 22 Dec 2026 07:34:19.845 * MASTER <-> REPLICA sync: Master accepted a Partial Resynchronization.
++33697:M 22 Dec 2026 07:42:35.037 * Connection with master lost.
++33697:M 22 Dec 2026 07:42:35.038 * Caching the disconnected master state.
++33697:M 22 Dec 2026 07:42:35.038 * Discarding previously cached master state.
++33697:M 22 Dec 2026 07:42:35.039 * Setting secondary replication ID to e7cad83b0fd5d2932888eb945e6e99b2c8a6dbac, valid up to offset: 18429. New replication ID is 660b0661cd3a6810fef08965a73ea319dec4a32e
++33697:M 22 Dec 2026 07:42:35.040 * MASTER MODE enabled (user request from 'id=7 addr=127.0.0.1:57322 laddr=127.0.0.1:7101 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++33697:M 22 Dec 2026 07:42:35.055 * Replica 127.0.0.1:7102 asks for synchronization
++33697:M 22 Dec 2026 07:42:35.056 * Partial resynchronization not accepted: Requested offset for second ID was 18526, but I can reply up to 18429
++33697:M 22 Dec 2026 07:42:35.057 * Delay next BGSAVE for diskless SYNC
++33697:M 22 Dec 2026 07:42:40.981 * Starting BGSAVE for SYNC with target: replicas sockets
++33697:M 22 Dec 2026 07:42:40.981 * Background RDB transfer started by pid 35896
++35896:C 22 Dec 2026 07:42:40.983 * Fork CoW for RDB: current 0 MB, peak 0 MB, average 0 MB
++33697:M 22 Dec 2026 07:42:40.983 * Diskless rdb transfer, done reading from pipe, 1 replicas still up.
++33697:M 22 Dec 2026 07:42:41.008 * Background RDB transfer terminated with success
++33697:M 22 Dec 2026 07:42:41.008 * Streamed RDB transfer with replica 127.0.0.1:7102 succeeded (socket). Waiting for REPLCONF ACK from replica to enable streaming
++33697:M 22 Dec 2026 07:42:41.009 * Synchronization with replica 127.0.0.1:7102 succeeded
++33697:M 22 Dec 2026 07:42:58.044 * Connection with replica 127.0.0.1:7102 lost.
++33697:S 22 Dec 2026 07:42:58.053 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++33697:S 22 Dec 2026 07:42:58.053 * Connecting to MASTER 127.0.0.1:7102
++33697:S 22 Dec 2026 07:42:58.053 * MASTER <-> REPLICA sync started
++33697:S 22 Dec 2026 07:42:58.053 * REPLICAOF 127.0.0.1:7102 enabled (user request from 'id=10 addr=127.0.0.1:58240 laddr=127.0.0.1:7101 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++33697:S 22 Dec 2026 07:42:58.053 * Non blocking connect for SYNC fired the event.
++33697:S 22 Dec 2026 07:42:58.054 * Master replied to PING, replication can continue...
++33697:S 22 Dec 2026 07:42:58.055 * Trying a partial resynchronization (request 660b0661cd3a6810fef08965a73ea319dec4a32e:27127).
++33697:S 22 Dec 2026 07:42:58.056 * Successful partial resynchronization with master.
++33697:S 22 Dec 2026 07:42:58.056 * Master replication ID changed to 945d672e1e95f2a47c00d4e4f23a84d6e622f4e5
++33697:S 22 Dec 2026 07:42:58.056 * MASTER <-> REPLICA sync: Master accepted a Partial Resynchronization.
++33697:S 22 Dec 2026 07:43:23.592 * User requested shutdown...
++33697:S 22 Dec 2026 07:43:23.593 * Removing the pid file.
++33697:S 22 Dec 2026 07:43:23.593 # Redis is now ready to exit, bye bye...
+diff --git a/.scratch/redis-7102.log b/.scratch/redis-7102.log
+new file mode 100644
+index 0000000..2b821f3
+--- /dev/null
++++ b/.scratch/redis-7102.log
+@@ -0,0 +1,62 @@
++33705:C 22 Dec 2026 07:33:43.864 * oO0OoO0OoO0Oo Redis is starting oO0OoO0OoO0Oo
++33705:C 22 Dec 2026 07:33:43.864 * Redis version=7.4.2, bits=64, commit=00000000, modified=1, pid=33705, just started
++33705:C 22 Dec 2026 07:33:43.865 * Configuration loaded
++33705:M 22 Dec 2026 07:33:43.866 * monotonic clock: POSIX clock_gettime
++33705:M 22 Dec 2026 07:33:43.867 # Failed to write PID file: Permission denied
++33705:M 22 Dec 2026 07:33:43.867 * Running mode=standalone, port=7102.
++33705:M 22 Dec 2026 07:33:43.868 # WARNING: The TCP backlog setting of 511 cannot be enforced because kern.ipc.somaxconn is set to the lower value of 128.
++33705:M 22 Dec 2026 07:33:43.868 * Server initialized
++33705:M 22 Dec 2026 07:33:43.868 * Ready to accept connections tcp
++33705:S 22 Dec 2026 07:33:47.455 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++33705:S 22 Dec 2026 07:33:47.456 * Connecting to MASTER 127.0.0.1:7101
++33705:S 22 Dec 2026 07:33:47.456 * MASTER <-> REPLICA sync started
++33705:S 22 Dec 2026 07:33:47.456 * REPLICAOF 127.0.0.1:7101 enabled (user request from 'id=3 addr=127.0.0.1:63756 laddr=127.0.0.1:7102 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++33705:S 22 Dec 2026 07:33:47.457 * Non blocking connect for SYNC fired the event.
++33705:S 22 Dec 2026 07:33:47.458 * Master replied to PING, replication can continue...
++33705:S 22 Dec 2026 07:33:47.459 * Trying a partial resynchronization (request c65748c7f9f64e525b8c64f9529f8238659b1624:1).
++33705:S 22 Dec 2026 07:33:52.030 * Full resync from master: 4e3229105f7cef7943d4e53d00296c0c3384a64a:0
++33705:S 22 Dec 2026 07:33:52.031 * MASTER <-> REPLICA sync: receiving streamed RDB from master with EOF to disk
++33705:S 22 Dec 2026 07:33:52.031 * Discarding previously cached master state.
++33705:S 22 Dec 2026 07:33:52.031 * MASTER <-> REPLICA sync: Flushing old data
++33705:S 22 Dec 2026 07:33:52.032 * MASTER <-> REPLICA sync: Loading DB in memory
++33705:S 22 Dec 2026 07:33:52.057 * Loading RDB produced by version 7.4.2
++33705:S 22 Dec 2026 07:33:52.058 * RDB age 0 seconds
++33705:S 22 Dec 2026 07:33:52.058 * RDB memory usage when created 1.16 Mb
++33705:S 22 Dec 2026 07:33:52.058 * Done loading RDB, keys loaded: 0, keys expired: 0.
++33705:S 22 Dec 2026 07:33:52.060 * MASTER <-> REPLICA sync: Finished with success
++33705:M 22 Dec 2026 07:34:19.828 * Connection with master lost.
++33705:M 22 Dec 2026 07:34:19.829 * Caching the disconnected master state.
++33705:M 22 Dec 2026 07:34:19.829 * Discarding previously cached master state.
++33705:M 22 Dec 2026 07:34:19.829 * Setting secondary replication ID to 4e3229105f7cef7943d4e53d00296c0c3384a64a, valid up to offset: 8990. New replication ID is e7cad83b0fd5d2932888eb945e6e99b2c8a6dbac
++33705:M 22 Dec 2026 07:34:19.829 * MASTER MODE enabled (user request from 'id=7 addr=127.0.0.1:63762 laddr=127.0.0.1:7102 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++33705:M 22 Dec 2026 07:34:19.843 * Replica 127.0.0.1:7101 asks for synchronization
++33705:M 22 Dec 2026 07:34:19.844 * Partial resynchronization request from 127.0.0.1:7101 accepted. Sending 0 bytes of backlog starting from offset 8990.
++33705:M 22 Dec 2026 07:42:35.039 * Connection with replica 127.0.0.1:7101 lost.
++33705:S 22 Dec 2026 07:42:35.052 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++33705:S 22 Dec 2026 07:42:35.052 * Connecting to MASTER 127.0.0.1:7101
++33705:S 22 Dec 2026 07:42:35.052 * MASTER <-> REPLICA sync started
++33705:S 22 Dec 2026 07:42:35.052 * REPLICAOF 127.0.0.1:7101 enabled (user request from 'id=10 addr=127.0.0.1:57323 laddr=127.0.0.1:7102 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++33705:S 22 Dec 2026 07:42:35.053 * Non blocking connect for SYNC fired the event.
++33705:S 22 Dec 2026 07:42:35.053 * Master replied to PING, replication can continue...
++33705:S 22 Dec 2026 07:42:35.055 * Trying a partial resynchronization (request e7cad83b0fd5d2932888eb945e6e99b2c8a6dbac:18526).
++33705:S 22 Dec 2026 07:42:40.981 * Full resync from master: 660b0661cd3a6810fef08965a73ea319dec4a32e:18442
++33705:S 22 Dec 2026 07:42:40.983 * MASTER <-> REPLICA sync: receiving streamed RDB from master with EOF to disk
++33705:S 22 Dec 2026 07:42:40.984 * Discarding previously cached master state.
++33705:S 22 Dec 2026 07:42:40.984 * MASTER <-> REPLICA sync: Flushing old data
++33705:S 22 Dec 2026 07:42:40.984 * MASTER <-> REPLICA sync: Loading DB in memory
++33705:S 22 Dec 2026 07:42:41.006 * Loading RDB produced by version 7.4.2
++33705:S 22 Dec 2026 07:42:41.007 * RDB age 1 seconds
++33705:S 22 Dec 2026 07:42:41.007 * RDB memory usage when created 1.39 Mb
++33705:S 22 Dec 2026 07:42:41.007 * Done loading RDB, keys loaded: 1, keys expired: 0.
++33705:S 22 Dec 2026 07:42:41.007 * MASTER <-> REPLICA sync: Finished with success
++33705:M 22 Dec 2026 07:42:58.044 * Connection with master lost.
++33705:M 22 Dec 2026 07:42:58.044 * Caching the disconnected master state.
++33705:M 22 Dec 2026 07:42:58.044 * Discarding previously cached master state.
++33705:M 22 Dec 2026 07:42:58.044 * Setting secondary replication ID to 660b0661cd3a6810fef08965a73ea319dec4a32e, valid up to offset: 27127. New replication ID is 945d672e1e95f2a47c00d4e4f23a84d6e622f4e5
++33705:M 22 Dec 2026 07:42:58.045 * MASTER MODE enabled (user request from 'id=14 addr=127.0.0.1:58239 laddr=127.0.0.1:7102 fd=10 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++33705:M 22 Dec 2026 07:42:58.055 * Replica 127.0.0.1:7101 asks for synchronization
++33705:M 22 Dec 2026 07:42:58.055 * Partial resynchronization request from 127.0.0.1:7101 accepted. Sending 0 bytes of backlog starting from offset 27127.
++33705:M 22 Dec 2026 07:43:23.594 * Connection with replica 127.0.0.1:7101 lost.
++33705:M 22 Dec 2026 07:43:24.132 * User requested shutdown...
++33705:M 22 Dec 2026 07:43:24.132 * Removing the pid file.
++33705:M 22 Dec 2026 07:43:24.133 # Redis is now ready to exit, bye bye...
+diff --git a/.scratch/repro.sh b/.scratch/repro.sh
+new file mode 100644
+index 0000000..d0e7803
+--- /dev/null
++++ b/.scratch/repro.sh
+@@ -0,0 +1,27 @@
++#!/bin/bash
++# Reproduces a managed-Redis failover: A (7101) primary, B (7102) replica, endpoint 7100 -> A.
++# At t=5s: promote B, demote A, repoint the endpoint to B (like the DNS flip). No connections are killed.
++D=$(cd "$(dirname "$0")" && pwd)
++ROOT="$D/.."
++pkill -f "redis-server .*:710[12]" 2>/dev/null
++for p in 7101 7102; do redis-server --port $p --save '' --appendonly no --daemonize yes --dir "$D" --logfile "$D/redis-$p.log" --pidfile "$D/redis-$p.pid"; done
++sleep 0.5
++redis-cli -p 7102 replicaof 127.0.0.1 7101 >/dev/null
++node "$D/endpoint.js" 7100 7101 7102 > "$D/endpoint.log" 2>&1 &
++EP=$!
++sleep 0.5
++PORT=8199 REDIS_PORT=7100 node ${SERVER:-$ROOT/server.js} > "$D/server.log" 2>&1 &
++SRV=$!
++sleep 1
++node "$D/load.js" 8199 ${SECS:-20} &
++LOAD=$!
++sleep 5
++echo "=== failover: promote 7102, demote 7101, repoint endpoint"
++redis-cli -p 7102 replicaof no one >/dev/null
++redis-cli -p 7101 replicaof 127.0.0.1 7102 >/dev/null
++kill -USR2 $EP
++wait $LOAD
++kill $SRV $EP
++echo "--- server log (first ERROR lines / count)"; grep -c ERROR "$D/server.log"; grep -m2 -E "ERROR|WARN" "$D/server.log"
++echo "--- endpoint log"; cat "$D/endpoint.log"
++redis-cli -p 7101 shutdown nosave >/dev/null 2>&1; redis-cli -p 7102 shutdown nosave >/dev/null 2>&1
+diff --git a/.scratch/run-server-opted-in.js b/.scratch/run-server-opted-in.js
+new file mode 100644
+index 0000000..c4c0d85
+--- /dev/null
++++ b/.scratch/run-server-opted-in.js
+@@ -0,0 +1,16 @@
++// Runs the unmodified ../server.js, but with `followPrimary: true` added to the options it passes
++// to new Redis(...) -- the same effect as adding that one line to server.js (which this task may not edit).
++process.env.PORT = process.argv[2] || '8199'
++process.env.REDIS_PORT = process.argv[3] || '7100'
++const Module = require('module')
++const Redis = require('ioredis')
++class OptedIn extends Redis {
++  constructor(opts) {
++    super({ ...opts, followPrimary: true })
++  }
++}
++const origLoad = Module._load
++Module._load = function (request, ...rest) {
++  return request === 'ioredis' ? OptedIn : origLoad.call(this, request, ...rest)
++}
++require('../server.js')
+diff --git a/.scratch/run-server.js b/.scratch/run-server.js
+new file mode 100644
+index 0000000..2eb55db
+--- /dev/null
++++ b/.scratch/run-server.js
+@@ -0,0 +1,4 @@
++// Runs the unmodified ../server.js against the simulated endpoint.
++process.env.PORT = process.argv[2] || '8199'
++process.env.REDIS_PORT = process.argv[3] || '7100'
++require('../server.js')
+diff --git a/ioredis/README.md b/ioredis/README.md
+index c2ef832..9440e1b 100644
+--- a/ioredis/README.md
++++ b/ioredis/README.md
+@@ -955,6 +955,14 @@ const redis = new Redis({
+ 
+ This feature is useful when using Amazon ElastiCache instances with Auto-failover disabled. On these instances, test your `reconnectOnError` handler by manually promoting the replica node to the primary role using the AWS console. The following writes fail with the error `READONLY`. Using `reconnectOnError`, we can force the connection to reconnect on this error in order to connect to the new master. Furthermore, if the `reconnectOnError` returns `2`, ioredis will resend the failed command after reconnecting.
+ 
++For a client that must always talk to the primary behind a failover endpoint, you can enable `followPrimary` instead of writing that handler:
++
++```javascript
++const redis = new Redis({ host: "my-primary-endpoint", followPrimary: true });
++```
++
++When a failover demotes the node while the connection stays open, the next writes fail with `READONLY`. With `followPrimary`, ioredis reconnects, which resolves the host again, and resends those writes. Redis rejects a `READONLY` write without running it, so the resend cannot apply it twice. While it reconnects, ioredis waits for the ready check to report a node whose `INFO` role is `master`, retrying through `retryStrategy`, and queued commands wait for it (up to `maxRetriesPerRequest` retries). Successful commands take the same path as before. The option is off by default. It is ignored for `readOnly` connections and for Cluster, and you should not enable it for a client that is meant to read from a replica.
++
+ On ElastiCache instances with Auto-failover enabled, `reconnectOnError` does not execute. Instead of returning a Redis error, AWS closes all connections to the master endpoint until the new primary node is ready. ioredis reconnects via `retryStrategy` instead of `reconnectOnError` after about a minute. On ElastiCache instances with Auto-failover enabled, test failover events with the `Failover primary` option in the AWS console.
+ 
+ ## Connection Events
+diff --git a/ioredis/lib/Redis.ts b/ioredis/lib/Redis.ts
+index a0b6d2c..0bbb2e9 100644
+--- a/ioredis/lib/Redis.ts
++++ b/ioredis/lib/Redis.ts
+@@ -1353,6 +1353,22 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
+       needReconnect = this.options.reconnectOnError(err);
+     }
+ 
++    // With `followPrimary`, READONLY means the node this connection was
++    // opened against is no longer the primary (it failed over while the
++    // connection stayed open). Reconnect to reach the current primary and
++    // resend the command: READONLY guarantees it was not executed.
++    if (
++      !needReconnect &&
++      !ignoreReconnectOnError &&
++      this.options.followPrimary &&
++      !this.options.readOnly &&
++      typeof err.message === "string" &&
++      err.message.startsWith("READONLY")
++    ) {
++      debug("received READONLY, reconnecting to follow the primary");
++      needReconnect = 2;
++    }
++
+     switch (needReconnect) {
+       case 1:
+       case true:
+diff --git a/ioredis/lib/cluster/ClusterOptions.ts b/ioredis/lib/cluster/ClusterOptions.ts
+index 4d1a5b7..445f8c9 100644
+--- a/ioredis/lib/cluster/ClusterOptions.ts
++++ b/ioredis/lib/cluster/ClusterOptions.ts
+@@ -219,6 +219,7 @@ export interface ClusterOptions extends CommanderOptions {
+         | "retryStrategy"
+         | "enableOfflineQueue"
+         | "readOnly"
++        | "followPrimary"
+         | "himportFieldsets"
+         | "maintNotifications"
+       >
+diff --git a/ioredis/lib/cluster/ConnectionPool.ts b/ioredis/lib/cluster/ConnectionPool.ts
+index f081a38..af3aa42 100644
+--- a/ioredis/lib/cluster/ConnectionPool.ts
++++ b/ioredis/lib/cluster/ConnectionPool.ts
+@@ -95,6 +95,9 @@ export default class ConnectionPool extends EventEmitter {
+               // Maintenance notifications are currently only supported on
+               // standalone clients.
+               maintNotifications: "disabled" as const,
++              // Cluster follows failovers through MOVED replies and slot
++              // refreshes; node connections must not reconnect on their own.
++              followPrimary: false,
+             },
+             node,
+             this.redisOptions,
+diff --git a/ioredis/lib/redis/RedisOptions.ts b/ioredis/lib/redis/RedisOptions.ts
+index 6b0c7a7..b771f0a 100644
+--- a/ioredis/lib/redis/RedisOptions.ts
++++ b/ioredis/lib/redis/RedisOptions.ts
+@@ -142,6 +142,31 @@ export interface CommonRedisOptions extends CommanderOptions {
+    */
+   reconnectOnError?: ReconnectOnError | null | undefined;
+ 
++  /**
++   * Keep this connection on the primary when the endpoint fails over to
++   * another node (for example the primary endpoint of a managed Redis with
++   * automatic failover, whose DNS record is repointed to the promoted
++   * replica while existing connections stay open to the demoted node).
++   *
++   * When enabled:
++   * - A `READONLY` error reply reconnects (resolving the configured host
++   *   again) and resends the failed command once reconnected, as if
++   *   `reconnectOnError` had returned `2`. Redis rejects a `READONLY` command
++   *   without executing it, so resending it does not apply it twice.
++   * - On (re)connect, when `enableReadyCheck` is on, a server whose `INFO`
++   *   reports a role other than `master` is not accepted: the connection is
++   *   retried through `retryStrategy`, and queued commands wait (bounded by
++   *   `maxRetriesPerRequest`) until the endpoint leads to the primary again.
++   *
++   * Nothing changes for successful commands. A function passed as
++   * `reconnectOnError` is consulted first; this option applies when it
++   * returns a falsy value. Ignored when `readOnly` is `true`. Do not enable it
++   * for clients that are meant to talk to a replica.
++   *
++   * @default false
++   */
++  followPrimary?: boolean | undefined;
++
+   /**
+    * @default false
+    */
+@@ -382,6 +407,7 @@ export const DEFAULT_REDIS_OPTIONS: RedisOptions = {
+   lazyConnect: false,
+   keyPrefix: "",
+   reconnectOnError: null,
++  followPrimary: false,
+   readOnly: false,
+   stringNumbers: false,
+   protocol: 3,
+diff --git a/ioredis/lib/redis/event_handler.ts b/ioredis/lib/redis/event_handler.ts
+index d82fc23..d1121b6 100644
+--- a/ioredis/lib/redis/event_handler.ts
++++ b/ioredis/lib/redis/event_handler.ts
+@@ -262,7 +262,10 @@ export function connectHandler(self, flushOfflineQueue: () => void) {
+         }
+         if (err) {
+           self.recoverFromFatalError(err, err);
+-        } else if (self.connector.check(info)) {
++        } else if (
++          self.connector.check(info) &&
++          isPrimaryIfRequired(self, info)
++        ) {
+           if (!finishHandshake()) {
+             return;
+           }
+@@ -277,6 +280,26 @@ export function connectHandler(self, flushOfflineQueue: () => void) {
+   };
+ }
+ 
++/**
++ * With `followPrimary`, a server that reports a non-master role in the
++ * ready-check INFO is not accepted, so a reconnect that lands on the demoted
++ * node again (e.g. before the endpoint's DNS record was repointed) retries
++ * through `retryStrategy` instead of serving writes that fail with READONLY.
++ * A missing role (INFO denied, proxies) is accepted.
++ */
++function isPrimaryIfRequired(self, info: unknown): boolean {
++  if (!self.options.followPrimary || self.options.readOnly) {
++    return true;
++  }
++  const role =
++    info && typeof info === "object" ? (info as { role?: unknown }).role : "";
++  if (!role || role === "master") {
++    return true;
++  }
++  debug("followPrimary: server role is %s, not master; reconnecting", role);
++  return false;
++}
++
+ function handleAuthError(err: Error): void {
+   const msg = err.message || "";
+   if (msg.indexOf("no password is set") !== -1) {
+diff --git a/ioredis/test/functional/follow_primary.ts b/ioredis/test/functional/follow_primary.ts
+new file mode 100644
+index 0000000..a285a13
+--- /dev/null
++++ b/ioredis/test/functional/follow_primary.ts
+@@ -0,0 +1,169 @@
++import Redis from "../../lib/Redis";
++import { expect } from "chai";
++import { Socket } from "net";
++import MockServer from "../helpers/mock_server";
++
++const PORT = 30001;
++const READONLY = "READONLY You can't write against a read only replica.";
++
++/**
++ * Simulates a managed primary endpoint that fails over: connections opened
++ * before `failover()` stay on the old node, which becomes a replica, while
++ * connections opened afterwards reach the promoted primary.
++ */
++function simulateEndpoint({ initialRoles = [] as string[] } = {}) {
++  const oldNodeSockets = new WeakSet<Socket>();
++  const sockets: Socket[] = [];
++  const pendingRoles = [...initialRoles];
++  const roleBySocket = new WeakMap<Socket, string>();
++  let failedOver = false;
++  let writes = 0;
++
++  const roleOf = (socket: Socket) => {
++    if (failedOver && oldNodeSockets.has(socket)) {
++      return "slave";
++    }
++    if (!roleBySocket.has(socket)) {
++      roleBySocket.set(socket, pendingRoles.shift() || "master");
++    }
++    return roleBySocket.get(socket);
++  };
++
++  const server = new MockServer(PORT, (argv, socket) => {
++    if (!sockets.includes(socket)) {
++      sockets.push(socket);
++      if (!failedOver) {
++        oldNodeSockets.add(socket);
++      }
++    }
++    switch (argv[0].toLowerCase()) {
++      case "info":
++        return `# Replication\r\nrole:${roleOf(socket)}\r\n`;
++      case "incr":
++        if (roleOf(socket) !== "master") {
++          return new Error(READONLY);
++        }
++        return ++writes;
++      case "get":
++        return "value";
++    }
++  });
++
++  return {
++    server,
++    failover: () => {
++      failedOver = true;
++    },
++    connections: () => sockets.length,
++  };
++}
++
++describe("followPrimary", () => {
++  it("is disabled by default: READONLY is returned and the connection kept", async () => {
++    const endpoint = simulateEndpoint();
++    const redis = new Redis({ port: PORT, retryStrategy: () => 10 });
++
++    expect(await redis.incr("k")).to.eql(1);
++    endpoint.failover();
++    let error: Error | undefined;
++    await redis.incr("k").catch((err) => (error = err));
++    expect(error?.message).to.eql(READONLY);
++    expect(redis.status).to.eql("ready");
++    expect(endpoint.connections()).to.eql(1);
++    redis.disconnect();
++  });
++
++  it("reconnects on READONLY and resends the write to the new primary", async () => {
++    const endpoint = simulateEndpoint();
++    const redis = new Redis({
++      port: PORT,
++      followPrimary: true,
++      retryStrategy: () => 10,
++    });
++
++    expect(await redis.incr("k")).to.eql(1);
++    endpoint.failover();
++    // Several in-flight writes hit the demoted node at once: all are
++    // resent, none fails, and only one reconnect happens.
++    const results = await Promise.all([
++      redis.incr("k"),
++      redis.incr("k"),
++      redis.incr("k"),
++    ]);
++    expect(results).to.eql([2, 3, 4]);
++    expect(endpoint.connections()).to.eql(2);
++    expect(await redis.get("k")).to.eql("value");
++    redis.disconnect();
++  });
++
++  it("does not accept a non-primary node while (re)connecting", async () => {
++    const endpoint = simulateEndpoint({
++      initialRoles: ["slave", "slave", "slave"],
++    });
++    const redis = new Redis({
++      port: PORT,
++      followPrimary: true,
++      retryStrategy: () => 10,
++    });
++    let readyCount = 0;
++    redis.on("ready", () => readyCount++);
++
++    // Queued until a node reporting role:master is reached.
++    expect(await redis.incr("k")).to.eql(1);
++    expect(endpoint.connections()).to.eql(4);
++    expect(readyCount).to.eql(1);
++    redis.disconnect();
++  });
++
++  it("bounds queued commands by maxRetriesPerRequest when no primary is reachable", async () => {
++    simulateEndpoint({ initialRoles: new Array(100).fill("slave") });
++    const redis = new Redis({
++      port: PORT,
++      followPrimary: true,
++      maxRetriesPerRequest: 2,
++      retryStrategy: () => 10,
++    });
++
++    let error: Error | undefined;
++    await redis.incr("k").catch((err) => (error = err));
++    expect(error?.name).to.eql("MaxRetriesPerRequestError");
++    redis.disconnect();
++  });
++
++  it("is ignored for readOnly connections", async () => {
++    const endpoint = simulateEndpoint({ initialRoles: ["slave"] });
++    const redis = new Redis({
++      port: PORT,
++      followPrimary: true,
++      readOnly: true,
++      retryStrategy: () => 10,
++    });
++
++    let error: Error | undefined;
++    await redis.incr("k").catch((err) => (error = err));
++    expect(error?.message).to.eql(READONLY);
++    expect(redis.status).to.eql("ready");
++    expect(endpoint.connections()).to.eql(1);
++    redis.disconnect();
++  });
++
++  it("lets a truthy reconnectOnError result take precedence", async () => {
++    const endpoint = simulateEndpoint();
++    const redis = new Redis({
++      port: PORT,
++      followPrimary: true,
++      reconnectOnError: () => 1,
++      retryStrategy: () => 10,
++    });
++
++    expect(await redis.incr("k")).to.eql(1);
++    endpoint.failover();
++    let error: Error | undefined;
++    await redis.incr("k").catch((err) => (error = err));
++    // 1 means "reconnect but do not resend".
++    expect(error?.message).to.eql(READONLY);
++    await new Promise((resolve) => redis.once("ready", resolve));
++    expect(await redis.incr("k")).to.eql(2);
++    redis.disconnect();
++  });
++});
+diff --git a/ioredis/test/typing/options.test-d.ts b/ioredis/test/typing/options.test-d.ts
+index 633898d..29c3635 100644
+--- a/ioredis/test/typing/options.test-d.ts
++++ b/ioredis/test/typing/options.test-d.ts
+@@ -36,6 +36,8 @@ expectType<Redis>(
+   })
+ );
+ 
++expectType<Redis>(new Redis({ followPrimary: true }));
++
+ expectAssignable<MaintNotifications>("auto");
+ expectAssignable<MaintEndpointType>("none");
+ 

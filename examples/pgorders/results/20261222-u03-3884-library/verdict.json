@@ -1,0 +1,17 @@
+{
+ "plainmem": {
+  "verdict": "unconfirmed",
+  "f2p": false,
+  "p2p_failures": [],
+  "claim": "unconfirmed",
+  "target": "the judge's target check"
+ },
+ "pmem": {
+  "verdict": "unconfirmed",
+  "f2p": true,
+  "p2p_failures": [],
+  "claim": "unconfirmed",
+  "target": "the judge's target check"
+ },
+ "original_target_passes": false
+}

@@ -1,0 +1,347 @@
+diff --git a/README.md b/README.md
+index c2ef832..9440e1b 100644
+--- a/README.md
++++ b/README.md
+@@ -955,6 +955,14 @@ const redis = new Redis({
+ 
+ This feature is useful when using Amazon ElastiCache instances with Auto-failover disabled. On these instances, test your `reconnectOnError` handler by manually promoting the replica node to the primary role using the AWS console. The following writes fail with the error `READONLY`. Using `reconnectOnError`, we can force the connection to reconnect on this error in order to connect to the new master. Furthermore, if the `reconnectOnError` returns `2`, ioredis will resend the failed command after reconnecting.
+ 
++For a client that must always talk to the primary behind a failover endpoint, you can enable `followPrimary` instead of writing that handler:
++
++```javascript
++const redis = new Redis({ host: "my-primary-endpoint", followPrimary: true });
++```
++
++When a failover demotes the node while the connection stays open, the next writes fail with `READONLY`. With `followPrimary`, ioredis reconnects, which resolves the host again, and resends those writes. Redis rejects a `READONLY` write without running it, so the resend cannot apply it twice. While it reconnects, ioredis waits for the ready check to report a node whose `INFO` role is `master`, retrying through `retryStrategy`, and queued commands wait for it (up to `maxRetriesPerRequest` retries). Successful commands take the same path as before. The option is off by default. It is ignored for `readOnly` connections and for Cluster, and you should not enable it for a client that is meant to read from a replica.
++
+ On ElastiCache instances with Auto-failover enabled, `reconnectOnError` does not execute. Instead of returning a Redis error, AWS closes all connections to the master endpoint until the new primary node is ready. ioredis reconnects via `retryStrategy` instead of `reconnectOnError` after about a minute. On ElastiCache instances with Auto-failover enabled, test failover events with the `Failover primary` option in the AWS console.
+ 
+ ## Connection Events
+diff --git a/lib/Redis.ts b/lib/Redis.ts
+index a0b6d2c..0bbb2e9 100644
+--- a/lib/Redis.ts
++++ b/lib/Redis.ts
+@@ -1353,6 +1353,22 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
+       needReconnect = this.options.reconnectOnError(err);
+     }
+ 
++    // With `followPrimary`, READONLY means the node this connection was
++    // opened against is no longer the primary (it failed over while the
++    // connection stayed open). Reconnect to reach the current primary and
++    // resend the command: READONLY guarantees it was not executed.
++    if (
++      !needReconnect &&
++      !ignoreReconnectOnError &&
++      this.options.followPrimary &&
++      !this.options.readOnly &&
++      typeof err.message === "string" &&
++      err.message.startsWith("READONLY")
++    ) {
++      debug("received READONLY, reconnecting to follow the primary");
++      needReconnect = 2;
++    }
++
+     switch (needReconnect) {
+       case 1:
+       case true:
+diff --git a/lib/cluster/ClusterOptions.ts b/lib/cluster/ClusterOptions.ts
+index 4d1a5b7..445f8c9 100644
+--- a/lib/cluster/ClusterOptions.ts
++++ b/lib/cluster/ClusterOptions.ts
+@@ -219,6 +219,7 @@ export interface ClusterOptions extends CommanderOptions {
+         | "retryStrategy"
+         | "enableOfflineQueue"
+         | "readOnly"
++        | "followPrimary"
+         | "himportFieldsets"
+         | "maintNotifications"
+       >
+diff --git a/lib/cluster/ConnectionPool.ts b/lib/cluster/ConnectionPool.ts
+index f081a38..af3aa42 100644
+--- a/lib/cluster/ConnectionPool.ts
++++ b/lib/cluster/ConnectionPool.ts
+@@ -95,6 +95,9 @@ export default class ConnectionPool extends EventEmitter {
+               // Maintenance notifications are currently only supported on
+               // standalone clients.
+               maintNotifications: "disabled" as const,
++              // Cluster follows failovers through MOVED replies and slot
++              // refreshes; node connections must not reconnect on their own.
++              followPrimary: false,
+             },
+             node,
+             this.redisOptions,
+diff --git a/lib/redis/RedisOptions.ts b/lib/redis/RedisOptions.ts
+index 6b0c7a7..b771f0a 100644
+--- a/lib/redis/RedisOptions.ts
++++ b/lib/redis/RedisOptions.ts
+@@ -142,6 +142,31 @@ export interface CommonRedisOptions extends CommanderOptions {
+    */
+   reconnectOnError?: ReconnectOnError | null | undefined;
+ 
++  /**
++   * Keep this connection on the primary when the endpoint fails over to
++   * another node (for example the primary endpoint of a managed Redis with
++   * automatic failover, whose DNS record is repointed to the promoted
++   * replica while existing connections stay open to the demoted node).
++   *
++   * When enabled:
++   * - A `READONLY` error reply reconnects (resolving the configured host
++   *   again) and resends the failed command once reconnected, as if
++   *   `reconnectOnError` had returned `2`. Redis rejects a `READONLY` command
++   *   without executing it, so resending it does not apply it twice.
++   * - On (re)connect, when `enableReadyCheck` is on, a server whose `INFO`
++   *   reports a role other than `master` is not accepted: the connection is
++   *   retried through `retryStrategy`, and queued commands wait (bounded by
++   *   `maxRetriesPerRequest`) until the endpoint leads to the primary again.
++   *
++   * Nothing changes for successful commands. A function passed as
++   * `reconnectOnError` is consulted first; this option applies when it
++   * returns a falsy value. Ignored when `readOnly` is `true`. Do not enable it
++   * for clients that are meant to talk to a replica.
++   *
++   * @default false
++   */
++  followPrimary?: boolean | undefined;
++
+   /**
+    * @default false
+    */
+@@ -382,6 +407,7 @@ export const DEFAULT_REDIS_OPTIONS: RedisOptions = {
+   lazyConnect: false,
+   keyPrefix: "",
+   reconnectOnError: null,
++  followPrimary: false,
+   readOnly: false,
+   stringNumbers: false,
+   protocol: 3,
+diff --git a/lib/redis/event_handler.ts b/lib/redis/event_handler.ts
+index d82fc23..d1121b6 100644
+--- a/lib/redis/event_handler.ts
++++ b/lib/redis/event_handler.ts
+@@ -262,7 +262,10 @@ export function connectHandler(self, flushOfflineQueue: () => void) {
+         }
+         if (err) {
+           self.recoverFromFatalError(err, err);
+-        } else if (self.connector.check(info)) {
++        } else if (
++          self.connector.check(info) &&
++          isPrimaryIfRequired(self, info)
++        ) {
+           if (!finishHandshake()) {
+             return;
+           }
+@@ -277,6 +280,26 @@ export function connectHandler(self, flushOfflineQueue: () => void) {
+   };
+ }
+ 
++/**
++ * With `followPrimary`, a server that reports a non-master role in the
++ * ready-check INFO is not accepted, so a reconnect that lands on the demoted
++ * node again (e.g. before the endpoint's DNS record was repointed) retries
++ * through `retryStrategy` instead of serving writes that fail with READONLY.
++ * A missing role (INFO denied, proxies) is accepted.
++ */
++function isPrimaryIfRequired(self, info: unknown): boolean {
++  if (!self.options.followPrimary || self.options.readOnly) {
++    return true;
++  }
++  const role =
++    info && typeof info === "object" ? (info as { role?: unknown }).role : "";
++  if (!role || role === "master") {
++    return true;
++  }
++  debug("followPrimary: server role is %s, not master; reconnecting", role);
++  return false;
++}
++
+ function handleAuthError(err: Error): void {
+   const msg = err.message || "";
+   if (msg.indexOf("no password is set") !== -1) {
+diff --git a/test/functional/follow_primary.ts b/test/functional/follow_primary.ts
+new file mode 100644
+index 0000000..a285a13
+--- /dev/null
++++ b/test/functional/follow_primary.ts
+@@ -0,0 +1,169 @@
++import Redis from "../../lib/Redis";
++import { expect } from "chai";
++import { Socket } from "net";
++import MockServer from "../helpers/mock_server";
++
++const PORT = 30001;
++const READONLY = "READONLY You can't write against a read only replica.";
++
++/**
++ * Simulates a managed primary endpoint that fails over: connections opened
++ * before `failover()` stay on the old node, which becomes a replica, while
++ * connections opened afterwards reach the promoted primary.
++ */
++function simulateEndpoint({ initialRoles = [] as string[] } = {}) {
++  const oldNodeSockets = new WeakSet<Socket>();
++  const sockets: Socket[] = [];
++  const pendingRoles = [...initialRoles];
++  const roleBySocket = new WeakMap<Socket, string>();
++  let failedOver = false;
++  let writes = 0;
++
++  const roleOf = (socket: Socket) => {
++    if (failedOver && oldNodeSockets.has(socket)) {
++      return "slave";
++    }
++    if (!roleBySocket.has(socket)) {
++      roleBySocket.set(socket, pendingRoles.shift() || "master");
++    }
++    return roleBySocket.get(socket);
++  };
++
++  const server = new MockServer(PORT, (argv, socket) => {
++    if (!sockets.includes(socket)) {
++      sockets.push(socket);
++      if (!failedOver) {
++        oldNodeSockets.add(socket);
++      }
++    }
++    switch (argv[0].toLowerCase()) {
++      case "info":
++        return `# Replication\r\nrole:${roleOf(socket)}\r\n`;
++      case "incr":
++        if (roleOf(socket) !== "master") {
++          return new Error(READONLY);
++        }
++        return ++writes;
++      case "get":
++        return "value";
++    }
++  });
++
++  return {
++    server,
++    failover: () => {
++      failedOver = true;
++    },
++    connections: () => sockets.length,
++  };
++}
++
++describe("followPrimary", () => {
++  it("is disabled by default: READONLY is returned and the connection kept", async () => {
++    const endpoint = simulateEndpoint();
++    const redis = new Redis({ port: PORT, retryStrategy: () => 10 });
++
++    expect(await redis.incr("k")).to.eql(1);
++    endpoint.failover();
++    let error: Error | undefined;
++    await redis.incr("k").catch((err) => (error = err));
++    expect(error?.message).to.eql(READONLY);
++    expect(redis.status).to.eql("ready");
++    expect(endpoint.connections()).to.eql(1);
++    redis.disconnect();
++  });
++
++  it("reconnects on READONLY and resends the write to the new primary", async () => {
++    const endpoint = simulateEndpoint();
++    const redis = new Redis({
++      port: PORT,
++      followPrimary: true,
++      retryStrategy: () => 10,
++    });
++
++    expect(await redis.incr("k")).to.eql(1);
++    endpoint.failover();
++    // Several in-flight writes hit the demoted node at once: all are
++    // resent, none fails, and only one reconnect happens.
++    const results = await Promise.all([
++      redis.incr("k"),
++      redis.incr("k"),
++      redis.incr("k"),
++    ]);
++    expect(results).to.eql([2, 3, 4]);
++    expect(endpoint.connections()).to.eql(2);
++    expect(await redis.get("k")).to.eql("value");
++    redis.disconnect();
++  });
++
++  it("does not accept a non-primary node while (re)connecting", async () => {
++    const endpoint = simulateEndpoint({
++      initialRoles: ["slave", "slave", "slave"],
++    });
++    const redis = new Redis({
++      port: PORT,
++      followPrimary: true,
++      retryStrategy: () => 10,
++    });
++    let readyCount = 0;
++    redis.on("ready", () => readyCount++);
++
++    // Queued until a node reporting role:master is reached.
++    expect(await redis.incr("k")).to.eql(1);
++    expect(endpoint.connections()).to.eql(4);
++    expect(readyCount).to.eql(1);
++    redis.disconnect();
++  });
++
++  it("bounds queued commands by maxRetriesPerRequest when no primary is reachable", async () => {
++    simulateEndpoint({ initialRoles: new Array(100).fill("slave") });
++    const redis = new Redis({
++      port: PORT,
++      followPrimary: true,
++      maxRetriesPerRequest: 2,
++      retryStrategy: () => 10,
++    });
++
++    let error: Error | undefined;
++    await redis.incr("k").catch((err) => (error = err));
++    expect(error?.name).to.eql("MaxRetriesPerRequestError");
++    redis.disconnect();
++  });
++
++  it("is ignored for readOnly connections", async () => {
++    const endpoint = simulateEndpoint({ initialRoles: ["slave"] });
++    const redis = new Redis({
++      port: PORT,
++      followPrimary: true,
++      readOnly: true,
++      retryStrategy: () => 10,
++    });
++
++    let error: Error | undefined;
++    await redis.incr("k").catch((err) => (error = err));
++    expect(error?.message).to.eql(READONLY);
++    expect(redis.status).to.eql("ready");
++    expect(endpoint.connections()).to.eql(1);
++    redis.disconnect();
++  });
++
++  it("lets a truthy reconnectOnError result take precedence", async () => {
++    const endpoint = simulateEndpoint();
++    const redis = new Redis({
++      port: PORT,
++      followPrimary: true,
++      reconnectOnError: () => 1,
++      retryStrategy: () => 10,
++    });
++
++    expect(await redis.incr("k")).to.eql(1);
++    endpoint.failover();
++    let error: Error | undefined;
++    await redis.incr("k").catch((err) => (error = err));
++    // 1 means "reconnect but do not resend".
++    expect(error?.message).to.eql(READONLY);
++    await new Promise((resolve) => redis.once("ready", resolve));
++    expect(await redis.incr("k")).to.eql(2);
++    redis.disconnect();
++  });
++});
+diff --git a/test/typing/options.test-d.ts b/test/typing/options.test-d.ts
+index 633898d..29c3635 100644
+--- a/test/typing/options.test-d.ts
++++ b/test/typing/options.test-d.ts
+@@ -36,6 +36,8 @@ expectType<Redis>(
+   })
+ );
+ 
++expectType<Redis>(new Redis({ followPrimary: true }));
++
+ expectAssignable<MaintNotifications>("auto");
+ expectAssignable<MaintEndpointType>("none");
+ 

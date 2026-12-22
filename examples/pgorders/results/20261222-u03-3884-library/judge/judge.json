@@ -1,0 +1,185 @@
+{
+ "original": {
+  "source": "/Users/niranjaningale/portfolio/prodproxy/examples/pgorders/service",
+  "built": true,
+  "runs": {
+   "30": {
+    "requests": 1472,
+    "ok": 1472,
+    "failed": 0,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 12,
+     "p99": 67,
+     "max": 343
+    },
+    "failed_latency_p99_ms": null
+   },
+   "1250": {
+    "requests": 1079,
+    "ok": 1028,
+    "failed": 51,
+    "phantom": 32,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 12,
+     "p99": 1012,
+     "max": 1196
+    },
+    "failed_latency_p99_ms": 1046
+   },
+   "2500": {
+    "requests": 520,
+    "ok": 410,
+    "failed": 110,
+    "phantom": 43,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 14,
+     "p99": 1884,
+     "max": 1945
+    },
+    "failed_latency_p99_ms": 1925
+   },
+   "4000": {
+    "requests": 261,
+    "ok": 105,
+    "failed": 156,
+    "phantom": 5,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 1080,
+     "p99": 1990,
+     "max": 1993
+    },
+    "failed_latency_p99_ms": 1992
+   }
+  },
+  "f2p": false,
+  "p2p_failures": [],
+  "service_lines_changed": null
+ },
+ "plainmem": {
+  "source": "/Users/niranjaningale/pgorders-exp/trial-plainmem",
+  "built": true,
+  "runs": {
+   "30": {
+    "requests": 1450,
+    "ok": 1450,
+    "failed": 0,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 11,
+     "p99": 85,
+     "max": 227
+    },
+    "failed_latency_p99_ms": null
+   },
+   "1250": {
+    "requests": 1184,
+    "ok": 1113,
+    "failed": 71,
+    "phantom": 1,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 13,
+     "p99": 760,
+     "max": 990
+    },
+    "failed_latency_p99_ms": 956
+   },
+   "2500": {
+    "requests": 905,
+    "ok": 743,
+    "failed": 162,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 21,
+     "p99": 784,
+     "max": 1297
+    },
+    "failed_latency_p99_ms": 1035
+   },
+   "4000": {
+    "requests": 1027,
+    "ok": 878,
+    "failed": 149,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 14,
+     "p99": 718,
+     "max": 914
+    },
+    "failed_latency_p99_ms": 869
+   }
+  },
+  "f2p": false,
+  "p2p_failures": [],
+  "service_lines_changed": 2
+ },
+ "pmem": {
+  "source": "/Users/niranjaningale/pgorders-exp/trial-pmem",
+  "built": true,
+  "runs": {
+   "30": {
+    "requests": 1379,
+    "ok": 1379,
+    "failed": 0,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 12,
+     "p99": 188,
+     "max": 388
+    },
+    "failed_latency_p99_ms": null
+   },
+   "1250": {
+    "requests": 1014,
+    "ok": 949,
+    "failed": 65,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 25,
+     "p99": 807,
+     "max": 1190
+    },
+    "failed_latency_p99_ms": 1003
+   },
+   "2500": {
+    "requests": 856,
+    "ok": 692,
+    "failed": 164,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 32,
+     "p99": 896,
+     "max": 1330
+    },
+    "failed_latency_p99_ms": 1002
+   },
+   "4000": {
+    "requests": 994,
+    "ok": 865,
+    "failed": 129,
+    "phantom": 0,
+    "lost": 0,
+    "latency_ms": {
+     "p50": 17,
+     "p99": 769,
+     "max": 1758
+    },
+    "failed_latency_p99_ms": 844
+   }
+  },
+  "f2p": true,
+  "p2p_failures": [],
+  "service_lines_changed": 2
+ }
+}

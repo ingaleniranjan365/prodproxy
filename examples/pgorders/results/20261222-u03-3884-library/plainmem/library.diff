@@ -1,0 +1,224 @@
+diff --git a/docs/pages/apis/client.mdx b/docs/pages/apis/client.mdx
+index 973b1a8..f142fbe 100644
+--- a/docs/pages/apis/client.mdx
++++ b/docs/pages/apis/client.mdx
+@@ -20,6 +20,7 @@ type Config = {
+   types?: any, // custom type parsers
+   statement_timeout?: number, // number of milliseconds before a statement in query will time out, default is no timeout
+   query_timeout?: number, // number of milliseconds before a query call will timeout, default is no timeout
++  destroyOnQueryTimeout?: boolean, // close the connection when a query hits query_timeout (see below), default is false
+   lock_timeout?: number, // number of milliseconds a query is allowed to be en lock state before it's cancelled due to lock timeout
+   application_name?: string, // The name of the application that created this Client instance
+   connectionTimeoutMillis?: number, // number of milliseconds to wait for connection, default is no timeout
+@@ -48,6 +49,14 @@ const client = new Client({
+ })
+ ```
+ 
++### query_timeout and destroyOnQueryTimeout
++
++`query_timeout` runs on the client only. When it fires, the query's promise rejects, but the server keeps running the query. By default the connection stays open and the client keeps using it, so anything queued behind the timed-out query runs once that query finishes. That includes a `ROLLBACK` from your error handler, or the queries of whoever gets this client from a pool next. If the timeout happened inside a transaction, that transaction can stay open on the connection, and a later `COMMIT` sent by someone else can commit work you were told had failed.
++
++Set `destroyOnQueryTimeout: true` to close the connection as soon as a query on it times out. The server then rolls back any open transaction. Every other pending query on the client fails straight away, and so does every query you send later. The client emits no `'error'` event, and `pg.Pool` discards the client when it is released, so the timeout fails just as fast as before. A pool passes the option to its clients: `new Pool({ query_timeout: 500, destroyOnQueryTimeout: true })`.
++
++The option only covers a query whose result never arrived. If the query that times out is the `COMMIT` itself, the server may already have committed, and no client-side timeout can tell you the result. Use server-side `statement_timeout` or `lock_timeout` as well if you want the server itself to stop slow statements. The option is not supported by the native (`pg-native`) client.
++
+ ## client.connect
+ 
+ ```js
+diff --git a/packages/pg/lib/client.js b/packages/pg/lib/client.js
+index 2b13c1d..26b96eb 100644
+--- a/packages/pg/lib/client.js
++++ b/packages/pg/lib/client.js
+@@ -114,6 +114,8 @@ class Client extends EventEmitter {
+     }
+ 
+     this._connectionTimeoutMillis = c.connectionTimeoutMillis || 0
++    // When a query hits query_timeout, close the connection instead of keeping it in use. See query().
++    this._destroyOnQueryTimeout = Boolean(c.destroyOnQueryTimeout)
+   }
+ 
+   get activeQuery() {
+@@ -716,6 +718,19 @@ class Client extends EventEmitter {
+         // just do nothing if query completes
+         query.callback = () => {}
+ 
++        // (Before the connection is ready nothing has been sent; the plain removal below is enough.)
++        if (this._destroyOnQueryTimeout && this._connected && !this._ended) {
++          // The timeout is client-side only: a sent query keeps running on the server, and the
++          // statements queued after it (e.g. a ROLLBACK) would run whenever it finishes, possibly
++          // for whoever uses this client next (a pooled client goes back to the pool). A timed-out
++          // query therefore leaves the session in an unknown state: if it was inside a transaction,
++          // a later COMMIT on this connection could commit work the caller was told had failed.
++          // Close the connection so that cannot happen: the server aborts any open transaction,
++          // every other pending query fails now, and the client (and pool) will not reuse it.
++          this._destroyAfterQueryTimeout()
++          return
++        }
++
+         // Remove from queue (only safe if not yet sent)
+         const index = this._queryQueue.indexOf(query)
+         if (index > -1) {
+@@ -792,6 +807,14 @@ class Client extends EventEmitter {
+     this.connection.unref()
+   }
+ 
++  _destroyAfterQueryTimeout() {
++    // An intentional close, as with end(): no 'error' event, later queries fail at once with
++    // 'Client was closed and is not queryable', and pg-pool discards the client on release.
++    this._ending = true
++    this.connection._ending = true
++    this.connection.stream.destroy()
++  }
++
+   getTransactionStatus() {
+     return this._txStatus
+   }
+diff --git a/packages/pg/test/integration/client/query-timeout-destroy-tests.js b/packages/pg/test/integration/client/query-timeout-destroy-tests.js
+new file mode 100644
+index 0000000..f3c71d8
+--- /dev/null
++++ b/packages/pg/test/integration/client/query-timeout-destroy-tests.js
+@@ -0,0 +1,143 @@
++'use strict'
++const helper = require('./test-helper')
++const assert = require('assert')
++const suite = new helper.Suite()
++const { Pool } = helper.pg
++
++const TABLE = 'query_timeout_destroy_test'
++
++// Runs fn(unlock) while another session holds a row lock; resolves to the ids inserted meanwhile.
++async function withLockedRow(fn) {
++  const setup = new helper.Client()
++  await setup.connect()
++  await setup.query(`DROP TABLE IF EXISTS ${TABLE}`)
++  await setup.query(`CREATE TABLE ${TABLE} (id text PRIMARY KEY, n int)`)
++  await setup.query(`INSERT INTO ${TABLE} VALUES ('locked', 0)`)
++  // hold a row lock so that an UPDATE of it blocks well past query_timeout
++  const locker = new helper.Client()
++  await locker.connect()
++  await locker.query('BEGIN')
++  await locker.query(`SELECT * FROM ${TABLE} WHERE id = 'locked' FOR UPDATE`)
++  try {
++    await fn(() => locker.query('COMMIT'))
++    const { rows } = await setup.query(`SELECT id FROM ${TABLE} WHERE id <> 'locked' ORDER BY id`)
++    return rows.map((r) => r.id)
++  } finally {
++    await locker.end()
++    await setup.query(`DROP TABLE ${TABLE}`)
++    await setup.end()
++  }
++}
++
++// Runs the documented transaction pattern on a pool of one client: the UPDATE blocks and times out,
++// the caller rolls back and releases. Then another caller runs a transaction on the same pool.
++// Returns the ids found in the table afterwards.
++async function timedOutTransactionThenReuse(poolOptions) {
++  const pool = new Pool(Object.assign({ max: 1, query_timeout: 200 }, poolOptions))
++  pool.on('error', () => {})
++  const body = async (unlock) => {
++    const client = await pool.connect()
++    let failed
++    const started = Date.now()
++    try {
++      await client.query('BEGIN')
++      await client.query(`INSERT INTO ${TABLE} VALUES ('first', 1)`)
++      await client.query(`UPDATE ${TABLE} SET n = n + 1 WHERE id = 'locked'`)
++      await client.query('COMMIT')
++    } catch (e) {
++      failed = e
++      await client.query('ROLLBACK').catch(() => {})
++    } finally {
++      client.release()
++    }
++    const elapsed = Date.now() - started
++    assert.ok(failed, 'the first transaction should have failed')
++    assert.ok(/timeout/.test(failed.message), failed.message)
++    assert.ok(elapsed < 1000, `failing took ${elapsed} ms`)
++
++    // a second, unrelated transaction on the pool; the lock goes away while it runs
++    const client2 = await pool.connect()
++    setTimeout(unlock, 50)
++    try {
++      await client2.query('BEGIN')
++      await client2.query(`INSERT INTO ${TABLE} VALUES ('second', 2)`)
++      await client2.query('COMMIT')
++    } catch (e) {
++      await client2.query('ROLLBACK').catch(() => {})
++    } finally {
++      client2.release()
++    }
++    await new Promise((resolve) => setTimeout(resolve, 300))
++    await pool.end()
++  }
++  return withLockedRow(body)
++}
++
++suite.test(
++  'without destroyOnQueryTimeout, a timed-out transaction can be committed by the next pool user',
++  !helper.args.native &&
++    async function () {
++      // documents the hazard the option exists for; this is the existing default behaviour
++      const rows = await timedOutTransactionThenReuse({})
++      assert.ok(rows.includes('first'), `expected the failed insert to leak into a commit, got ${rows}`)
++    }
++)
++
++suite.test(
++  'with destroyOnQueryTimeout, a timed-out transaction is never committed',
++  !helper.args.native &&
++    async function () {
++      const rows = await timedOutTransactionThenReuse({ destroyOnQueryTimeout: true })
++      assert.deepStrictEqual(rows, ['second'])
++    }
++)
++
++suite.test(
++  'destroyOnQueryTimeout: the timeout still fails fast, later queries fail at once, no error event',
++  !helper.args.native &&
++    async function () {
++      const client = new helper.Client({ query_timeout: 100, destroyOnQueryTimeout: true })
++      let errorEvents = 0
++      client.on('error', () => errorEvents++)
++      await client.connect()
++      const t0 = Date.now()
++      const queued = client.query('SELECT 1')
++      await assert.rejects(client.query('SELECT pg_sleep(30)').then(() => {}), /Query read timeout/)
++      assert.ok(Date.now() - t0 < 1000)
++      await queued // was ahead of the slow query
++      const behind = client.query({ text: 'SELECT 2', query_timeout: 0 })
++      const t1 = Date.now()
++      await assert.rejects(behind, /not queryable|terminated/)
++      assert.ok(Date.now() - t1 < 1000)
++      await client.end()
++      assert.strictEqual(errorEvents, 0)
++    }
++)
++
++suite.test(
++  'destroyOnQueryTimeout: a pooled client whose query timed out is removed from the pool',
++  !helper.args.native &&
++    async function () {
++      const pool = new Pool({ max: 1, query_timeout: 100, destroyOnQueryTimeout: true })
++      const client = await pool.connect()
++      await assert.rejects(client.query('SELECT pg_sleep(30)'), /Query read timeout/)
++      client.release()
++      assert.strictEqual(pool.totalCount, 0)
++      const r = await pool.query('SELECT 1 AS one')
++      assert.strictEqual(r.rows[0].one, 1)
++      await pool.end()
++    }
++)
++
++suite.test(
++  'destroyOnQueryTimeout: queries that finish in time are unaffected',
++  async function () {
++    const pool = new Pool({ max: 1, query_timeout: 1000, destroyOnQueryTimeout: true })
++    for (let i = 0; i < 5; i++) {
++      const r = await pool.query('SELECT $1::int AS i', [i])
++      assert.strictEqual(r.rows[0].i, i)
++    }
++    assert.strictEqual(pool.totalCount, 1)
++    await pool.end()
++  }
++)

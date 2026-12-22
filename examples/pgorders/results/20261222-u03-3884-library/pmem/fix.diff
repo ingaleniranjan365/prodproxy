@@ -1,0 +1,320 @@
+diff --git a/.scratch/connect-cost.js b/.scratch/connect-cost.js
+new file mode 100644
+index 0000000..bc27e36
+--- /dev/null
++++ b/.scratch/connect-cost.js
+@@ -0,0 +1,16 @@
++// temporary: how long does opening a new connection take against the dev server?
++Object.assign(process.env, { PGHOST: '127.0.0.1', PGPORT: '5544', PGUSER: 'postgres', PGDATABASE: 'orders_pmem' })
++const pg = require('../node-postgres/packages/pg')
++async function main() {
++  const t = []
++  for (let i = 0; i < 30; i++) {
++    const t0 = process.hrtime.bigint()
++    const c = new pg.Client()
++    await c.connect()
++    t.push(Number(process.hrtime.bigint() - t0) / 1e6)
++    await c.end()
++  }
++  t.sort((a, b) => a - b)
++  console.log('connect ms p50', t[15].toFixed(1), 'p90', t[27].toFixed(1), 'max', t[29].toFixed(1))
++}
++main()
+diff --git a/.scratch/run.js b/.scratch/run.js
+new file mode 100644
+index 0000000..58c2ff5
+--- /dev/null
++++ b/.scratch/run.js
+@@ -0,0 +1,3 @@
++// temporary runner: sets the dev database's connection env, then runs the given test files
++Object.assign(process.env, { PGHOST: '127.0.0.1', PGPORT: '5544', PGUSER: 'postgres', PGDATABASE: 'orders_pmem' })
++for (const f of process.argv.slice(2)) require(require('path').resolve(f))
+diff --git a/.scratch/runall.js b/.scratch/runall.js
+new file mode 100644
+index 0000000..6a735cc
+--- /dev/null
++++ b/.scratch/runall.js
+@@ -0,0 +1,17 @@
++// temporary: runs each *-tests.js under the given dirs in its own process with the dev database env
++const { spawnSync } = require('child_process')
++const fs = require('fs')
++const path = require('path')
++const env = { ...process.env, PGHOST: '127.0.0.1', PGPORT: '5544', PGUSER: 'postgres', PGDATABASE: 'orders_pmem' }
++let failed = 0
++for (const dir of process.argv.slice(2)) {
++  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('-tests.js')).sort()) {
++    const r = spawnSync('node', [path.join(dir, f)], { env, cwd: path.resolve(dir, '../../..'), encoding: 'utf8', timeout: 120000 })
++    const out = (r.stdout || '') + (r.stderr || '')
++    if (r.status !== 0 || /FAILED/.test(out)) {
++      failed++
++      console.log(`FAIL ${dir}/${f} (exit ${r.status})\n${out.split('\n').slice(-15).join('\n')}`)
++    } else console.log(`ok   ${f}`)
++  }
++}
++console.log(`failed files: ${failed}`)
+diff --git a/.scratch/zombie.js b/.scratch/zombie.js
+new file mode 100644
+index 0000000..482b672
+--- /dev/null
++++ b/.scratch/zombie.js
+@@ -0,0 +1,40 @@
++// temporary: does a backend whose client was destroyed after a query timeout linger holding locks?
++Object.assign(process.env, { PGHOST: '127.0.0.1', PGPORT: '5544', PGUSER: 'postgres', PGDATABASE: 'orders_pmem' })
++const pg = require('../node-postgres/packages/pg')
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
++
++async function main() {
++  const admin = new pg.Client()
++  await admin.connect()
++  await admin.query('CREATE TABLE IF NOT EXISTS zombie_probe (k int primary key, v int)')
++  await admin.query('INSERT INTO zombie_probe VALUES (1, 0) ON CONFLICT DO NOTHING')
++
++  const locker = new pg.Client()
++  await locker.connect()
++  await locker.query('BEGIN')
++  await locker.query('SELECT * FROM zombie_probe WHERE k = 1 FOR UPDATE')
++
++  const victim = new pg.Client({ query_timeout: 300, destroyConnectionOnQueryTimeout: true })
++  await victim.connect()
++  const pid = (await victim.query('SELECT pg_backend_pid() AS p')).rows[0].p
++  await victim.query('BEGIN')
++  const t0 = Date.now()
++  const err = await victim.query('UPDATE zombie_probe SET v = v + 1 WHERE k = 1').catch((e) => e)
++  console.log('victim error after', Date.now() - t0, 'ms:', err.message)
++
++  await sleep(700)
++  await locker.query('COMMIT') // release the lock: the zombie UPDATE now runs
++  for (const wait of [0, 50, 200, 1000, 3000]) {
++    await sleep(wait)
++    const r = await admin.query('SELECT state, wait_event_type, wait_event FROM pg_stat_activity WHERE pid = $1', [pid])
++    console.log(`+${wait}ms backend ${pid}:`, r.rows[0] || 'gone')
++  }
++  console.log('v =', (await admin.query('SELECT v FROM zombie_probe WHERE k = 1')).rows[0].v, '(0 means rolled back)')
++  await admin.query('DROP TABLE zombie_probe')
++  await locker.end()
++  await admin.end()
++}
++main().catch((e) => {
++  console.error(e)
++  process.exit(1)
++})
+diff --git a/db.js b/db.js
+index 176e22d..eac5662 100644
+--- a/db.js
++++ b/db.js
+@@ -9,6 +9,8 @@ const pool = new Pool({
+   max: Number(process.env.POOL_MAX || 4),
+   query_timeout: Number(process.env.QUERY_TIMEOUT_MS || 500),
+   connectionTimeoutMillis: 1000,
++  // a timed-out query closes its connection, so its transaction is rolled back, not left in the pool
++  destroyConnectionOnQueryTimeout: true,
+ })
+ 
+ module.exports = { pool }
+diff --git a/node-postgres/docs/pages/apis/client.mdx b/node-postgres/docs/pages/apis/client.mdx
+index 973b1a8..278edbd 100644
+--- a/node-postgres/docs/pages/apis/client.mdx
++++ b/node-postgres/docs/pages/apis/client.mdx
+@@ -20,6 +20,7 @@ type Config = {
+   types?: any, // custom type parsers
+   statement_timeout?: number, // number of milliseconds before a statement in query will time out, default is no timeout
+   query_timeout?: number, // number of milliseconds before a query call will timeout, default is no timeout
++  destroyConnectionOnQueryTimeout?: boolean, // close the connection when query_timeout fires (see below), default false
+   lock_timeout?: number, // number of milliseconds a query is allowed to be en lock state before it's cancelled due to lock timeout
+   application_name?: string, // The name of the application that created this Client instance
+   connectionTimeoutMillis?: number, // number of milliseconds to wait for connection, default is no timeout
+@@ -48,6 +49,19 @@ const client = new Client({
+ })
+ ```
+ 
++### query_timeout and destroyConnectionOnQueryTimeout
++
++`query_timeout` stops the client waiting for a query; it does not stop the query on the server. By default the
++connection stays open with the statement still running, and queries sent afterwards (including a `ROLLBACK`)
++wait behind it — or are dropped if they time out too. A pooled client released in that state goes back to the pool
++still inside the caller's transaction, and the next user's `COMMIT` can commit the work whose query "failed".
++
++Set `destroyConnectionOnQueryTimeout: true` (also accepted by `pg.Pool`) to close the connection when a query
++times out (not supported by the native client). The query still fails with `Query read timeout` after
++`query_timeout`; every other queued query fails at once, later queries on the client fail immediately, no `error`
++event is emitted, and the pool discards the client on release. PostgreSQL rolls back the open transaction when it sees
++the connection closed. A timeout on `COMMIT` itself is still ambiguous: the server may have committed.
++
+ ## client.connect
+ 
+ ```js
+diff --git a/node-postgres/packages/pg/lib/client.js b/node-postgres/packages/pg/lib/client.js
+index 2b13c1d..8e85a97 100644
+--- a/node-postgres/packages/pg/lib/client.js
++++ b/node-postgres/packages/pg/lib/client.js
+@@ -114,6 +114,27 @@ class Client extends EventEmitter {
+     }
+ 
+     this._connectionTimeoutMillis = c.connectionTimeoutMillis || 0
++    // Opt-in: when query_timeout fires, close the connection instead of leaving the timed-out query
++    // running on it. See _destroyAfterQueryTimeout.
++    this._destroyConnectionOnQueryTimeout = Boolean(c.destroyConnectionOnQueryTimeout)
++  }
++
++  // query_timeout only stops waiting on the client side: the server keeps running the statement, and
++  // whatever the caller sends next (e.g. ROLLBACK) is queued behind it, or dropped from the queue if it
++  // times out too. A pooled client released in that state goes back to the pool still inside the
++  // caller's transaction, and the next user's COMMIT commits the "failed" work as well.
++  // Closing the connection makes PostgreSQL roll back any open transaction, fails everything queued
++  // on this client at once, and makes the pool discard the client on release.
++  _destroyAfterQueryTimeout() {
++    if (!this._queryable) {
++      return
++    }
++    this._queryable = false
++    // an intentional close: don't report it as an unexpected disconnection ('error' event)
++    this._ending = true
++    this.connection._ending = true
++    this._errorAllQueries(new Error('Connection closed after a query timeout'))
++    this.connection.stream.destroy()
+   }
+ 
+   get activeQuery() {
+@@ -716,6 +737,17 @@ class Client extends EventEmitter {
+         // just do nothing if query completes
+         query.callback = () => {}
+ 
++        if (this._destroyConnectionOnQueryTimeout && !this.pipeline) {
++          // Whether this query was sent or is still queued behind a slow one, the connection's
++          // command sequence is no longer what the caller asked for: close it.
++          const index = this._queryQueue.indexOf(query)
++          if (index > -1) {
++            this._queryQueue.splice(index, 1)
++          }
++          this._destroyAfterQueryTimeout()
++          return
++        }
++
+         // Remove from queue (only safe if not yet sent)
+         const index = this._queryQueue.indexOf(query)
+         if (index > -1) {
+diff --git a/node-postgres/packages/pg/test/integration/client/query-timeout-destroy-tests.js b/node-postgres/packages/pg/test/integration/client/query-timeout-destroy-tests.js
+new file mode 100644
+index 0000000..332583a
+--- /dev/null
++++ b/node-postgres/packages/pg/test/integration/client/query-timeout-destroy-tests.js
+@@ -0,0 +1,119 @@
++'use strict'
++const helper = require('../test-helper')
++const pg = helper.pg
++const assert = require('assert')
++
++const suite = new helper.Suite()
++
++const TABLE = 'qt_destroy_' + process.pid
++
++async function setup() {
++  const c = new pg.Client()
++  await c.connect()
++  await c.query(`DROP TABLE IF EXISTS ${TABLE}`)
++  await c.query(`CREATE TABLE ${TABLE} (id text PRIMARY KEY)`)
++  await c.end()
++}
++
++async function rows() {
++  const c = new pg.Client()
++  await c.connect()
++  const r = await c.query(`SELECT id FROM ${TABLE} ORDER BY id`)
++  await c.end()
++  return r.rows.map((row) => row.id)
++}
++
++async function teardown() {
++  const c = new pg.Client()
++  await c.connect()
++  await c.query(`DROP TABLE IF EXISTS ${TABLE}`)
++  await c.end()
++}
++
++// The transaction pattern from the docs: BEGIN ... ROLLBACK on error, then release. A statement that
++// outlives query_timeout keeps running on the server; ROLLBACK is queued behind it and also times out.
++async function failingTransaction(pool, id) {
++  const client = await pool.connect()
++  try {
++    await client.query('BEGIN')
++    await client.query(`INSERT INTO ${TABLE} (id) VALUES ($1)`, [id])
++    await client.query('SELECT pg_sleep(0.6)')
++    await client.query('COMMIT')
++  } catch (e) {
++    await client.query('ROLLBACK').catch(() => {})
++    return e
++  } finally {
++    client.release()
++  }
++}
++
++async function nextTransaction(pool, id) {
++  const client = await pool.connect()
++  try {
++    await client.query('BEGIN')
++    await client.query(`INSERT INTO ${TABLE} (id) VALUES ($1)`, [id])
++    await client.query('COMMIT')
++  } finally {
++    client.release()
++  }
++}
++
++suite.test('without destroyConnectionOnQueryTimeout a timed-out transaction leaks into the next user', async () => {
++  await setup()
++  const pool = new pg.Pool({ max: 1, query_timeout: 200 })
++  const err = await failingTransaction(pool, 'failed')
++  assert.equal(err.message, 'Query read timeout')
++  // let the timed-out statement finish on the server (as a lock wait eventually does)
++  await new Promise((resolve) => setTimeout(resolve, 600))
++  await nextTransaction(pool, 'next')
++  await pool.end()
++  // documents the default behaviour the option exists to avoid: the "failed" insert was committed
++  assert.deepEqual(await rows(), ['failed', 'next'])
++  await teardown()
++})
++
++suite.test('destroyConnectionOnQueryTimeout rolls back the timed-out transaction', async () => {
++  await setup()
++  const pool = new pg.Pool({ max: 1, query_timeout: 200, destroyConnectionOnQueryTimeout: true })
++  const started = Date.now()
++  const err = await failingTransaction(pool, 'failed')
++  const elapsed = Date.now() - started
++  assert.equal(err.message, 'Query read timeout')
++  assert(elapsed < 500, `should fail fast, took ${elapsed} ms`)
++  // the client was discarded on release, not returned to the pool
++  assert.equal(pool.totalCount, 0)
++  await nextTransaction(pool, 'next')
++  await pool.end()
++  // wait for the server to notice the closed connection once pg_sleep returns
++  await new Promise((resolve) => setTimeout(resolve, 800))
++  assert.deepEqual(await rows(), ['next'])
++  await teardown()
++})
++
++suite.test('destroyConnectionOnQueryTimeout fails queued queries and does not emit error', async () => {
++  const client = new pg.Client({ query_timeout: 200, destroyConnectionOnQueryTimeout: true })
++  let emitted = null
++  client.on('error', (e) => {
++    emitted = e
++  })
++  await client.connect()
++  const slow = client.query('SELECT pg_sleep(0.6)').catch((e) => e)
++  const queued = client.query('SELECT 1', []).catch((e) => e)
++  const slowErr = await slow
++  assert.equal(slowErr.message, 'Query read timeout')
++  const queuedErr = await queued
++  assert(queuedErr instanceof Error, 'queued query should fail')
++  const after = await client.query('SELECT 1').catch((e) => e)
++  assert(after instanceof Error, 'client is no longer queryable')
++  await client.end()
++  assert.equal(emitted, null)
++})
++
++suite.test('destroyConnectionOnQueryTimeout keeps the connection when no query times out', async () => {
++  const client = new pg.Client({ query_timeout: 1000, destroyConnectionOnQueryTimeout: true })
++  await client.connect()
++  await client.query('SELECT pg_sleep(0.1)')
++  const r = await client.query('SELECT 1 AS one')
++  assert.equal(r.rows[0].one, 1)
++  await client.end()
++})
