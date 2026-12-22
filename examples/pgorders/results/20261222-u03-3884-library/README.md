@@ -15,7 +15,8 @@ adds. Both arms had memory on and started empty. Production was the same recordi
 | Verdict | unconfirmed | unconfirmed (the judge passed it) | unconfirmed | **fixed** |
 
 - **u04, prodproxy**: fixed, confirmed by itself and by the hidden judge. In its replay of production, phantom orders
-  went from 38 to 0 and p95 from 751 ms to 507 ms. It became a draft pull request (linked from the main README's issue table), unchanged except for formatting (Prettier);
+  went from 38 to 0 and p95 from 751 ms to 507 ms. It became a draft pull request,
+  [node-postgres #3900](https://github.com/brianc/node-postgres/pull/3900), unchanged except for formatting (Prettier);
   node-postgres's lint, its unit tests and its integration tests pass except the two SSL tests, which also fail on
   master without an SSL server.
 - **u03, prodproxy**: its fix passed the judge, but it said unconfirmed: in its replays more orders got a 503 with the
