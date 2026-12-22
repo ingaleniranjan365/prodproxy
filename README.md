@@ -83,7 +83,8 @@ anyone can check them. [GOAL.md](docs/GOAL.md) has the checklist every run is re
 
 Each case gives two copies of Claude Code the same bug report, one with prodproxy and one without. A hidden judge then
 tests both fixes under production-like traffic. Scored the way the [K Prize](https://www.kaggle.com/competitions/konwinski-prize)
-scores agents (a wrong fix costs as much as a right one earns), across every run so far:
+scores coding agents: the K Prize is Andy Konwinski's $1M competition on Kaggle for AI that fixes real GitHub issues,
+and it counts a wrong fix against an agent as much as a right fix counts for it. Across every run so far:
 
 | | Fixed | Wrong | Unconfirmed | Score |
 |---|---|---|---|---|
