@@ -59,6 +59,12 @@ log "task $SCENARIO: $(basename "$TASK")"
 echo "$TASK" > "$RUN/task.txt"
 
 before=$(podman images -q | sort -u)
+# preflight: what the agent install inside the task's container will meet (package manager, network, user)
+img=$(awk 'toupper($1)=="FROM" {print $2; exit}' "$TASK/environment/Dockerfile" 2>/dev/null || true)
+if [ -n "$img" ]; then
+  podman run --rm "$img" sh -c 'id; head -2 /etc/os-release; command -v apt-get apk yum curl node npm; (apt-get update >/tmp/u.log 2>&1 && echo apt-update-ok || { echo apt-update-FAIL; tail -5 /tmp/u.log; }); (curl -fsSI https://downloads.claude.ai >/dev/null 2>&1 && echo net-ok || echo net-FAIL-or-no-curl)' > "$RUN/preflight.txt" 2>&1 || true
+  log "preflight: $(tr '\n' ' ' < "$RUN/preflight.txt" | cut -c1-300)"
+fi
 export CLAUDE_CODE_OAUTH_TOKEN CLAUDE_FORCE_OAUTH=1
 CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")"
 
@@ -77,7 +83,7 @@ EOF
   fi
   log "$arm: running"
   t0=$(date +%s)
-  harbor run -p "$TASK" -a claude-code -m "$MODEL" -e podman -n 1 -y -o "$OUT/harbor" --job-name job ${extra[@]+"${extra[@]}"} \
+  harbor run --debug -p "$TASK" -a claude-code -m "$MODEL" -e podman -n 1 -y -o "$OUT/harbor" --job-name job ${extra[@]+"${extra[@]}"} \
     > "$OUT/harbor.log" 2>&1 || log "$arm: harbor exited with an error (see $OUT/harbor.log)"
   echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
 done
