@@ -23,7 +23,11 @@ from .sources import traces as tsrc
 from .store import Store
 
 
-def collect(a: dict, store: Store, gate: Gate) -> None:
+def collect(a: dict, store: Store, gate: Gate, priv=None) -> None:
+    """Read every production signal the answers file names. With a privacy layer (priv), each source's findings pass
+    through it before they are stored: personal and secret values become synthetic stand-ins (see privacy.py)."""
+    from .privacy import is_synthetic, sink
+    raw = store
     for section, values in a.items():
         if isinstance(values, dict):
             for k, v in values.items():
@@ -32,6 +36,7 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
 
     # --- logs (most important) ---
     L = a.get("logs", {})
+    store = sink(raw, priv, L)
     if L.get("links"):
         tpl = logsrc.learn_openobserve(L["links"])
         end = datetime.now(timezone.utc)
@@ -54,6 +59,7 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
         store.source("logs", "openobserve-api", {"base_url": L["base_url"], "token_env": L["token_env"]}, f"{len(hits)} hits")
 
     AL = a.get("app_logs", {})
+    store = raw  # the developer's own words, not production data
     if AL.get("mode") == "stated":  # what the developer has seen in the logs, in their words
         store.finding("logs", "app_logs", {"source": "stated by the developer, not measured", "stated": True,
                                            "notes": AL.get("notes") or []})
@@ -61,6 +67,7 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
 
     # --- production traces (when there are no request logs: the traffic shape comes from Jaeger) ---
     P = a.get("production_traces", {})
+    store = sink(raw, priv, P)
     if P.get("mode") == "jaeger" and gate.ok("traces", f"query Jaeger for {P['service']} {P.get('operation') or ''}", P["base_url"]):
         traces = jsrc.fetch(resolve(P["base_url"]), P["service"], P.get("operation"), P.get("lookback", "1h"), int(P.get("limit", 200)))
         shape = jsrc.traffic_shape(traces, P["service"], P.get("operation"))
@@ -89,6 +96,7 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
                          f"{len(all_traces)} traces, {sum(len(v['incidents']) for v in prof.values())} dependency incidents")
 
     # --- application logs (OpenSearch, through a read-only role proven before any read) ---
+    store = sink(raw, priv, L)
     if L.get("mode") == "opensearch":
         cfg = {**L, "base_url": resolve(L["base_url"])}
         what = f"search {cfg.get('index', 'otel-logs-*')} for {cfg['service']}'s logs, read-only role (proven before reading)"
@@ -112,6 +120,7 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
 
     # --- application logs from a text file (services that log to stdout), with process restarts as incidents ---
     A = a.get("app_logs", {})
+    store = sink(raw, priv, A)
     if A.get("mode") == "file" and gate.ok("logs", "read the application log file", A["path"]):
         from .sources import textlogs
         try:
@@ -130,15 +139,19 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
         if D.get("mode", "file") == "file" and gate.ok("logs", f"read {D.get('dependency', 'a dependency')}'s event log", D["path"]):
             from .sources import depevents
             try:
-                found.append(depevents.summary(D))
+                summ = depevents.summary(D)
+                found.append(summ if priv is None or priv.mode == "off" or is_synthetic(D)
+                             else priv.walk(summ, f"dependency_events.{D.get('dependency', 'dependency')}"))
             except OSError as e:
                 found.append({"dependency": D.get("dependency"), "refused": f"could not read {D['path']}: {e}"})
+    store = raw
     if found:
         store.finding("logs", "dependency_events", found)
         store.source("logs", "dependency events", {"paths": [D["path"] for D in a.get("dependency_events") or []]},
                      ", ".join(f"{f.get('dependency')}: {f.get('total', 0)} events" for f in found))
 
     M = a.get("metrics", {})
+    store = sink(raw, priv, M)
     if M.get("mode") == "scrape" and gate.ok("metrics", "scrape /metrics", M["url"]):
         samples = msrc.scrape(M["url"], M.get("prefix"))
         hl = {k: v for k, v in samples.items() if "_bucket" not in k and "_created" not in k}
@@ -156,6 +169,7 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
 
     # --- db (non-prod, read-only, verified) ---
     D = a.get("db", {})
+    store = sink(raw, priv, D)
     if D.get("mode") == "sqlite" and gate.ok("db", "open read-only and profile shape", D["path"]):
         store.finding("db", "profile", dbsrc.sqlite_profile(D["path"]))
         store.source("db", "sqlite", {"path": D["path"]}, "read-only verified")
@@ -164,11 +178,14 @@ def collect(a: dict, store: Store, gate: Gate) -> None:
         store.source("db", "postgres", {"dsn_env": D["dsn_env"]}, "read-only verified")
 
     # --- traces ---
+    store = raw  # a scan of the repository and local ports, not production data
     if gate.ok("traces", "scan repo + local ports for tracing", a["service"]["repo"]):
         t = tsrc.detect(Path(a["service"]["repo"]))
         for k, v in t.items():
             store.finding("traces", k, v)
         store.source("traces", "detect", {}, "found" if t["tracing_found"] else "none found")
+    if priv is not None:
+        raw.finding("privacy", "ledger", priv.report())
 
 
 def incidents(profile: dict) -> list[dict]:
@@ -260,9 +277,12 @@ def load_defaults(answers: dict | None, target: str | None) -> dict:
             "corpus": L.get("corpus", ""), "corpus_field": L.get("corpus_field", "text"), "concurrency": L.get("concurrency", 2)}
 
 
-def replay(rep: Replica, answers: dict, store: Store, out: Path, duration_s: int, scale: float | None = None) -> dict:
-    """Production-shaped load against a running replica; records the result and the replica's trace summary."""
-    rspec, load = answers["replica"], answers["load"]
+def replay(rep: Replica, answers: dict, store: Store, out: Path, duration_s: int, scale: float | None = None,
+           priv=None) -> dict:
+    """Production-shaped load against a running replica; records the result and the replica's trace summary.
+    With a privacy layer, production files the load reads (load.env paths, load.corpus) are synthesized copies."""
+    from .privacy import sanitize_load
+    rspec, load = answers["replica"], sanitize_load(answers["load"], answers, priv, out)
     shape = store.latest("logs").get("traffic_shape", {})
     scale = float(load.get("scale", 1.0)) if scale is None else scale
     import time
@@ -287,7 +307,8 @@ def replay(rep: Replica, answers: dict, store: Store, out: Path, duration_s: int
 
 def main() -> None:
     ap = argparse.ArgumentParser(prog="prodproxy")
-    ap.add_argument("command", choices=["run", "collect", "context", "traces", "load", "discover", "knowledge"])
+    ap.add_argument("command", choices=["run", "collect", "context", "traces", "load", "discover", "knowledge", "review",
+                                        "secure"])
     ap.add_argument("args", nargs="*", help="knowledge: where | index | show NODE | recall TEXT | export PATH | import PATH")
     ap.add_argument("--project", default=".", help="discover: the repository to read")
     ap.add_argument("--service", default="", help="discover: the compose service to replicate")
@@ -313,6 +334,31 @@ def main() -> None:
         r = write_draft(Path(a.project), a.service)
         print(f"wrote {r['answers_file']}\n\nOpen questions:")
         print("\n".join(f"- {q}" for q in r["questions"]))
+        return
+
+    if a.command == "review":  # the developer approves or drops each production source before the agent sees it
+        from . import privacy as privmod, review as rev
+        answers = load_answers(a.answers or str(Path(a.project) / ".prodproxy" / "answers.yaml"))
+        pending = out / "pending" / "context.db"
+        if not pending.exists():
+            print(f"nothing waiting for review in {out} (the agent's collect call creates it)")
+            return
+        priv = privmod.for_project(answers, out)
+        decisions = rev.ask_terminal(rev.disclosure(Store(pending), answers))
+        rev.write_decision(out, priv.key, pending, decisions)
+        print("recorded: " + ", ".join(f"{g} {'approved' if ok else 'dropped'}" for g, ok in decisions.items())
+              + "\ntell the agent to continue; it gets only what you approved")
+        return
+
+    if a.command == "secure":  # Claude Code settings that keep the agent away from raw production data
+        from . import secure
+        project = Path(a.project).resolve()
+        answers = load_answers(a.answers or str(project / ".prodproxy" / "answers.yaml"))
+        path, settings = secure.write(answers, project, project / ".prodproxy")
+        print(f"wrote {path}: {len(settings['permissions']['deny'])} deny rules, Bash sandbox on (no unsandboxed retries), "
+              f"{len(settings['sandbox']['credentials']['envVars'])} credential variables hidden; network unchanged.\n"
+              "The Bash sandbox is not a security boundary by itself: for untrusted code, run Claude Code in a container or VM too "
+              "(docs/SECURITY.md).")
         return
 
     if a.command == "knowledge":  # prodproxy's memory of this project: on this machine, outside the repo
@@ -354,8 +400,15 @@ def main() -> None:
     answers = load_answers(a.answers)
     store = Store(out / "context.db")
     gate = Gate(store, answers.get("approval", {}).get("policy", "ask"))
+    from . import privacy as privmod, review as rev
+    priv = privmod.for_project(answers, out)
     if a.command in ("run", "collect"):
-        collect(answers, store, gate)
+        if rev.needs_review(priv, answers):  # the developer sees what the agent would get, here, before it's stored
+            pending = rev.fresh_pending(out)
+            collect(answers, pending, gate, priv)
+            rev.commit(pending, store, rev.ask_terminal(rev.disclosure(pending, answers)), "the developer, in a terminal")
+        else:
+            collect(answers, store, gate, priv)
     if a.command == "run":
         rspec = answers["replica"]
         server = None
@@ -369,7 +422,7 @@ def main() -> None:
         try:
             if rep.up():
                 try:
-                    replay(rep, answers, store, out, a.duration)
+                    replay(rep, answers, store, out, a.duration, priv=priv)
                 finally:
                     rep.stop()
             store.finding("replica", "leads", leads(store))

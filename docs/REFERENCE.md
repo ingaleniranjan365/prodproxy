@@ -9,7 +9,13 @@
 | **Metrics** | `/metrics` scrape, or Prometheus/Promxy PromQL | prodproxy lists the PromQL it needs; you approve, run and paste the results |
 | **Database** | a non-production read-only login, **proven** read-only (a write must fail); profiles the data shape with stats only, never row values | n/a |
 
+| **Staging** | a non-production database (Postgres or SQLite) or a data pipeline's tables, read on demand with `staging_data`: one SELECT, read-only, capped rows, allowed tables, through the privacy layer | n/a |
+
 Every read goes through the approval gate and is recorded. Config holds environment variable names, never secrets.
+Every finding passes through the privacy layer before it is kept: personal values become consistent synthetic
+stand-ins, secrets are removed, and with `privacy.review: true` the developer approves each source first. Replays read
+synthesized copies of production's files. `prodproxy secure` writes Claude Code settings that keep the agent away from
+the raw files and credentials. See [Security and privacy](SECURITY.md).
 
 ## The answers file
 

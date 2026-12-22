@@ -16,10 +16,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import anyio
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import context, faultproxy
+from . import context, faultproxy, privacy, review
 from .approve import Gate
 from .cli import collect, leads, load_defaults, replay, serve_traces
 from .resolve import resolve
@@ -44,7 +44,11 @@ PLAYBOOK = """You are fixing a production problem with prodproxy, a production-l
    reproduced, what the cause was, what didn't work. knowledge_map walks prodproxy's memory of the project (fixes,
    lessons, files, log lines); recall searches it. A past fix marked changed_since may no longer match the code.
 2. collect_production_signals: read production's traffic shape, per-dependency latency and application logs (read-only,
-   approved, logged). Logs come back as templates with counts: which lines spiked during a recorded incident, and which
+   approved, logged). Personal and secret values come back as synthetic stand-ins, consistent across signals; work with
+   them as they are and never try to recover real values. If the developer reviews signals first (privacy.review), tell
+   them what collect_production_signals asks you to, and wait. If the bug turns on what the data looks like (business
+   rules, a pipeline's output), call staging_data: it lists staging databases and pipelines, or tells you what to ask
+   the developer for when there are none. Staging rows next to production's signals often explain business logic. Logs come back as templates with counts: which lines spiked during a recorded incident, and which
    stayed elevated after the dependency recovered. production_logs answers follow-up questions about them.
 3. start_replica: build the service from the working copy and run it next to its real dependencies, with tracing.
 4. replay_load (label "before"): send production-shaped traffic; compare with production. Dependency incidents recorded
@@ -64,7 +68,8 @@ PLAYBOOK = """You are fixing a production problem with prodproxy, a production-l
 10. record_fix: what was wrong, how you reproduced it, the cause, the fix, what didn't work, and short lessons for the
    next task on this project. Record it even when the fix did not hold (outcome "not_fixed"): failures teach too.
    It stays on this machine, outside the repository.
-Never change production. prodproxy only reads production signals, and every read is recorded."""
+Never change production. prodproxy only reads production signals, and every read is recorded. Never read production's
+raw files, prodproxy's privacy key or a review decision yourself: use the tools."""
 
 # The laddered playbook (PRODPROXY_LADDER=1): climb only as far as the problem needs, so a bug the code and the
 # production evidence already explain costs seconds, not a replica build and replays.
@@ -125,6 +130,7 @@ class Session:
     trace_server: object | None = None
     replays: dict = field(default_factory=dict)
     go_ahead: bool = False
+    privacy: privacy.Privacy | None = None
 
 
 _sessions: dict[str, Session] = {}
@@ -146,6 +152,7 @@ def _session(answers_path: str, out_dir: str) -> Session:
         _sessions[key] = s
     else:
         s.answers = load_answers(str(ap))  # pick up edits to the answers file
+    s.privacy = privacy.for_project(s.answers, s.out)
     return s
 
 
@@ -242,26 +249,106 @@ async def start_task(task: str, go_ahead: bool = False, answers_path: str = "", 
 
 
 @mcp.tool()
-async def collect_production_signals(answers_path: str = "", out_dir: str = "") -> str:
+async def collect_production_signals(answers_path: str = "", out_dir: str = "", ctx: Context | None = None) -> str:
     """Read production's signals named in the answers file: traffic shape and latency (from logs or Jaeger traces),
     per-dependency latency, application logs, metrics, data shape. Read-only; every read is recorded in CONTEXT.md under Approvals.
+    Personal and secret values (user ids, emails, IPs, tokens...) are replaced with consistent synthetic stand-ins before
+    you see them (the answers file's privacy section). With privacy.review, the developer first sees what you would get and
+    approves or drops each source; you only get what they approved.
     Returns the traffic shape, per-dependency latency, what the service logged (templates: errors first, and the lines that
     spiked around each recorded incident) and where to look first."""
+    s = await anyio.to_thread.run_sync(lambda: _session(answers_path, out_dir))
+    _require_plain(s)
+    if review.needs_review(s.privacy, s.answers):
+        pending_path = s.out / "pending" / "context.db"
+        decisions = await anyio.to_thread.run_sync(lambda: review.read_decision(s.out, s.privacy.key, pending_path))
+        how = "the developer, in a terminal (prodproxy review)"
+        if decisions is None:
+            def gather():
+                pending = review.fresh_pending(s.out)
+                collect(s.answers, pending, s.gate, s.privacy)
+                d = review.disclosure(pending, s.answers)
+                (s.out / "REVIEW.md").write_text(review.render(d))
+                return d
+            d = await anyio.to_thread.run_sync(gather)
+            decisions = await _ask_developer(ctx, d)
+            how = "the developer, in the MCP client's form"
+            if decisions is None:
+                return _j({"status": "waiting for the developer's review",
+                           "what_to_tell_the_developer": "prodproxy collected production's signals and replaced personal and "
+                           "secret values with synthetic stand-ins. Before I can use them, please look at what I'd see and "
+                           f"approve or drop each source: run `prodproxy review --out {s.out}` in your own terminal "
+                           f"(the summary is in {s.out / 'REVIEW.md'}). Then tell me to continue.",
+                           "then": "call collect_production_signals again"})
+
+        def apply():
+            pending = Store(pending_path)
+            approved = review.commit(pending, s.store, decisions, how)
+            s.store.finding("replica", "leads", leads(s.store))
+            _write(s)
+            return approved
+        approved = await anyio.to_thread.run_sync(apply)
+        return _signals_summary(s, approved=approved, dropped=[g for g, ok in decisions.items() if not ok])
+
     def run():
-        s = _session(answers_path, out_dir)
-        _require_plain(s)
-        collect(s.answers, s.store, s.gate)
+        collect(s.answers, s.store, s.gate, s.privacy)
         s.store.finding("replica", "leads", leads(s.store))
         _write(s)
-        shape = s.store.latest("logs").get("traffic_shape", {})
-        app = s.store.latest("logs").get("app_logs")
-        return _j({"traffic_shape": {k: v for k, v in shape.items() if k != "downstream_ms"},
-                   "downstream_ms": shape.get("downstream_ms"), "metrics": s.store.latest("metrics").get("highlights"),
-                   "application_logs": app and ({"refused": app["refused"]} if app.get("refused") else
-                                                {k: app.get(k) for k in ("total_lines", "by_level", "errors_and_warnings", "around_incidents", "templates")}),
-                   "dependency_events": s.store.latest("logs").get("dependency_events"),
-                   "where_to_look_first": s.store.latest("replica").get("leads")})
+        return _signals_summary(s)
     return await anyio.to_thread.run_sync(run)
+
+
+async def _ask_developer(ctx: Context | None, d: dict) -> dict[str, bool] | None:
+    """The MCP client's own form, if it has one: one checkbox per source. None when it can't ask (no form support)."""
+    ask = {g: x for g, x in d["groups"].items() if not x["synthetic_source"]}
+    decisions = {g: True for g, x in d["groups"].items() if x["synthetic_source"]}
+    if not ask:
+        return decisions
+    if ctx is None:
+        return None
+    try:
+        caps = ctx.request_context.session.client_capabilities
+        if not (caps and getattr(caps, "elicitation", None) is not None):
+            return None
+    except Exception:
+        return None
+    from pydantic import Field, create_model
+    model = create_model("ProductionSignalsReview", **{
+        g: (bool, Field(default=False, title=x["title"],
+                        description=f"{', '.join(x['items'])}; replaced: " + (", ".join(
+                            f"{f.split(': ')[-1]} ({'/'.join(c)})" for f, c in list(x["replaced"].items())[:5]) or "nothing")))
+        for g, x in ask.items()})
+    try:
+        res = await ctx.elicit(review.render(d)[:3500] + "\nTick each source the agent may use. Unticked sources are dropped.",
+                               model)
+    except Exception:
+        return None
+    if getattr(res, "action", "") == "accept" and getattr(res, "data", None) is not None:
+        return {**decisions, **{g: bool(getattr(res.data, g)) for g in ask}}
+    return {**decisions, **{g: False for g in ask}}  # declined or cancelled: nothing from production
+
+
+def _signals_summary(s: Session, approved: list[str] | None = None, dropped: list[str] | None = None) -> str:
+    shape = s.store.latest("logs").get("traffic_shape", {})
+    app = s.store.latest("logs").get("app_logs")
+    led = s.store.latest("privacy").get("ledger") or {}
+    return _j({"traffic_shape": {k: v for k, v in shape.items() if k != "downstream_ms"},
+               "downstream_ms": shape.get("downstream_ms"), "metrics": s.store.latest("metrics").get("highlights"),
+               "application_logs": app and ({"refused": app["refused"]} if app.get("refused") else
+                                            {k: app.get(k) for k in ("total_lines", "by_level", "errors_and_warnings", "around_incidents", "templates")}),
+               "dependency_events": s.store.latest("logs").get("dependency_events"),
+               "privacy": {"mode": led.get("mode"), "replaced_with_synthetic": led.get("replaced"),
+                           "note": "personal and secret values above are synthetic stand-ins, consistent across signals "
+                                   "(the same stand-in means the same real value); secrets are removed"},
+               **({"developer_review": {"approved": approved, "dropped": dropped}} if approved is not None else {}),
+               "where_to_look_first": s.store.latest("replica").get("leads")})
+
+
+def _scrub(s: Session, source: dict, value, where: str):
+    """A production tool's answer through the privacy layer (unless the source is synthetic)."""
+    if s.privacy is None or s.privacy.mode == "off" or privacy.is_synthetic(source):
+        return value
+    return s.privacy.walk(value, where)
 
 
 @mcp.tool()
@@ -280,7 +367,7 @@ async def production_logs(text: str = "", level: str = "", start: str = "", end:
             if not s.gate.ok("logs", f"search the application log file for text={text!r} level={level!r} {start}..{end}", A["path"]):
                 return "not approved"
             from .sources import textlogs
-            return _j(textlogs.search(A, text, level, start, end, limit))
+            return _j(_scrub(s, A, textlogs.search(A, text, level, start, end, limit), "production_logs"))
         L = s.answers.get("logs", {})
         if L.get("mode") != "opensearch":
             return "no application log source in the answers file (logs.mode: opensearch, or app_logs.mode: file)"
@@ -289,7 +376,7 @@ async def production_logs(text: str = "", level: str = "", start: str = "", end:
                          cfg["base_url"]):
             return "not approved"
         try:
-            return _j(ossrc.drill(cfg, text, level, start, end, limit))
+            return _j(_scrub(s, L, ossrc.drill(cfg, text, level, start, end, limit), "production_logs"))
         except (ossrc.NotReadOnly, ossrc.Unsecured) as e:
             return f"refused: {e}"
         except KeyError as e:
@@ -336,6 +423,76 @@ async def replica_logs(trace_id: str = "", text: str = "", level: str = "", labe
         summ = lt.summarise([{"ts": l["ts_ns"] / 1e9, "level": l["level"], "body": l["body"], "trace_id": l["trace_id"]} for l in lines])
         return _j({**summ, "newest": lines[:limit]})
     return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def staging_data(database: str = "", sql: str = "", table: str = "", limit: int = 50, answers_path: str = "",
+                       out_dir: str = "", ctx: Context | None = None) -> str:
+    """Rows from a staging (non-production) database the answers file names under staging.databases, to see what the
+    data behind the business logic looks like. Production signals say what happened; staging rows show the shapes and
+    edge cases (a null customer, a currency a pipeline hasn't seen) that explain it.
+
+    database: its name in the answers file (call with no arguments to list databases and pipelines). table: a table's
+    rows, or sql: one SELECT. Read-only (the login is proven read-only first), one statement, capped at the database's
+    row_limit. Unless the database is marked synthetic, values pass through the privacy layer like production's. With
+    privacy.review, the developer approves each read first.
+    If staging isn't in the answers file and the bug depends on what the data looks like, ask the developer for one:
+    a staging database of this service, or of the pipeline that feeds it."""
+    s = await anyio.to_thread.run_sync(lambda: _session(answers_path, out_dir))
+    _require_plain(s)
+    from . import staging as st
+    if not database:
+        d = st.describe(s.answers)
+        return _j(d if d["databases"] or d["pipelines"] else {
+            "staging": "none in the answers file",
+            "ask_the_developer": "Is there a staging (non-production) database for this service, or for the data pipeline "
+                                 "that feeds it? Its rows, next to production's signals, often explain business-logic bugs. "
+                                 "prodproxy reads it read-only, through the privacy layer: add it under staging.databases "
+                                 "in .prodproxy/answers.yaml (the DSN goes in an environment variable)."})
+    try:
+        cfg = st._db(s.answers, database)
+    except KeyError as e:
+        raise ToolError(str(e))
+    what = f"read staging database {database}: {sql or table!r} (at most {limit} rows)"
+    if s.privacy.review and not cfg.get("synthetic"):
+        ok = await _ask_yes_no(ctx, f"The agent wants to {what}. Values pass through the privacy layer. Allow this read?")
+        if not ok:
+            s.store.approval("staging", what, database, "denied", "the developer (review)" if ok is False else "no way to ask the developer")
+            return _j({"status": "not read", "why": "the developer did not approve this read" if ok is False else
+                       "privacy.review is on and this client can't show the developer a form; ask them to approve staging "
+                       "reads by marking the database synthetic or turning review off"})
+        s.store.approval("staging", what, database, "approved", "the developer (review)")
+    elif not s.gate.ok("staging", what, database):
+        return "not approved"
+
+    def run():
+        try:
+            res = st.read(s.answers, database, sql, table, limit)
+        except (ValueError, st.NotReadOnly) as e:
+            return _j({"refused": str(e)})
+        except KeyError as e:
+            return _j({"refused": f"environment variable {e} is not set (the staging login's DSN)"})
+        if not cfg.get("synthetic"):
+            res["rows"] = s.privacy.walk(res["rows"], f"staging.{database}")
+            res["privacy"] = "personal and secret values are synthetic stand-ins (consistent with production's)"
+        s.store.finding("staging", f"read:{database}", {"sql": res["sql"], "returned": res["returned"]})
+        return _j(res)
+    return await anyio.to_thread.run_sync(run)
+
+
+async def _ask_yes_no(ctx: Context | None, message: str) -> bool | None:
+    """True or False from the developer through the MCP client's form; None when the client can't ask."""
+    if ctx is None:
+        return None
+    try:
+        caps = ctx.request_context.session.client_capabilities
+        if not (caps and getattr(caps, "elicitation", None) is not None):
+            return None
+        from pydantic import Field, create_model
+        res = await ctx.elicit(message, create_model("Approve", allow=(bool, Field(default=False, title="Allow"))))
+    except Exception:
+        return None
+    return bool(getattr(res, "action", "") == "accept" and getattr(res, "data", None) is not None and res.data.allow)
 
 
 @mcp.tool()
@@ -400,7 +557,7 @@ async def replay_load(label: str = "before", duration_s: int = 60, scale: float 
         if not s.replica:
             raise ToolError("no replica running: call start_replica first")
         t0 = time.time_ns()
-        res = replay(s.replica, s.answers, s.store, s.out, int(duration_s), float(scale) if scale else None)
+        res = replay(s.replica, s.answers, s.store, s.out, int(duration_s), float(scale) if scale else None, s.privacy)
         res = {**res, "window_ns": [t0, time.time_ns()], "code": getattr(s.replica, "code", None)}
         s.replays[label] = res
         s.store.finding("replica", f"replay:{label}", res)

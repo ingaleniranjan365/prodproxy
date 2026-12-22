@@ -26,6 +26,22 @@ def _tpl(t: dict) -> str:
     return f"[{t['level']}] `{t['template']}`" + (f" ({nums})" if nums else "")
 
 
+def privacy_lines(led: dict | None) -> list[str]:
+    """CONTEXT.md section: what the privacy layer changed before anything from production was kept."""
+    if not led:
+        return []
+    if led.get("mode") == "off":
+        return ["## Privacy", "- **Off**: production values were kept as they are (privacy.mode: off in the answers file).", ""]
+    rep = led.get("replaced") or {}
+    out = ["## Privacy",
+           f"- Mode {led.get('mode')}: personal and secret values from production were replaced before they were kept. "
+           "Ids, emails, names, IPs and card numbers here are synthetic stand-ins, consistent across signals (the same "
+           "stand-in means the same real value); secrets were removed.",
+           "- Replaced: " + (", ".join(f"{k} {v}" for k, v in rep.items()) or "nothing found")]
+    out += [f"- `{f}`: " + ", ".join(f"{k} x{v}" for k, v in c.items()) for f, c in list((led.get("fields") or {}).items())[:10]]
+    return out + [""]
+
+
 def app_logs_lines(app: dict) -> list[str]:
     """CONTEXT.md section for production application logs."""
     if not app:
@@ -148,6 +164,7 @@ def write(store: Store, answers: dict, out: Path) -> Path:
         "## Harness log",
         *[f"- {ts} attempt {a}: {o} {d}" for ts, a, o, d in runs],
         "",
+        *privacy_lines(store.latest("privacy").get("ledger")),
         "## Approvals",
         *[f"- {ts} {k}: {act} -> **{dec}** ({how})" for ts, k, act, dec, how in approvals],
         "",

@@ -31,12 +31,12 @@ new code doesn't conflict with runs in progress. Publishing is `python3 suite/me
 
 ## Memory
 
-From 22 Dec, runs are memory on by default, as people use Claude Code: plain Claude Code with its auto memory, against
-Claude Code with prodproxy, its auto memory and prodproxy's project memory. Both arms of a run, and every repeat of it,
-start from identical memory: empty for a project's first task, or the same recorded snapshot for a later task in a
-chain. Memory-off pairs are now a control, run only where a result could come from memory rather than from production
-(chained tasks); for a project's first task both arms start empty, so memory on and off measure the same thing, and the
-memory-off pairs for #1907, #2327, #1464 and the Aurora case agreed with the memory-on ones.
+From 22 Dec, runs are memory on: plain Claude Code with its auto memory, against Claude Code with prodproxy, its auto
+memory and prodproxy's project memory. That is how prodproxy is meant to be used: its memory of past fixes, kept on the
+developer's machine, is part of the product, so a win that comes from it counts. Both arms of a run, and every repeat
+of it, start from identical memory: empty for a project's first task, or the same recorded snapshot for a later task
+in a chain. The memory-off pairs run earlier (#1907, #2327, #1464, the Aurora case) stay in the results; new ones
+aren't queued.
 
 ## Verdicts
 

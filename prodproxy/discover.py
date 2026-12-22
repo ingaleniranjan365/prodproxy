@@ -317,6 +317,16 @@ def draft(info: dict) -> tuple[dict, list[str]]:
     if obs.get("collector") or obs.get("jaeger"):
         a.setdefault("replica", {}).setdefault("faults", [])
         a["replica"]["faults"] = []  # filled in once an incident is known: see examples/otel-demo/checkout.answers.yaml
+    # privacy: production values reach the agent only as synthetic stand-ins; review is the developer's choice
+    a["privacy"] = {"mode": "synthesize", "review": False, "keep": [], "sensitive": [], "drop": []}
+    q.append("Should you see what the agent will get from production before it gets it? Personal and secret values are "
+             "replaced with synthetic stand-ins either way; with privacy.review: true you also approve or drop each source "
+             "first. Fields that hold personal data under unusual names go under privacy.sensitive (or privacy.drop).")
+    q.append("Is there a staging (non-production) database for this service, or for the data pipeline that feeds it? "
+             "A few of its rows, next to production's signals, often explain business-logic bugs. prodproxy reads it "
+             "read-only, through the same privacy layer: name it under staging.databases (the DSN in an environment "
+             "variable) and its pipelines under staging.pipelines.")
+    a["staging"] = {"databases": [], "pipelines": []}
     return a, q
 
 
@@ -328,7 +338,8 @@ def write_draft(project: Path, service: str = "") -> dict:
     out.mkdir(exist_ok=True)
     gi = out / ".gitignore"
     if not gi.exists():
-        gi.write_text("# prodproxy's working files (stores, logs, CONTEXT.md from runs) and local secrets\nmcp/\n*.db\n*.log\n.env\n")
+        gi.write_text("# prodproxy's working files (stores, logs, CONTEXT.md from runs) and local secrets\nmcp/\n*.db\n*.log\n.env\n"
+                      "privacy.key\npending/\nsanitized/\nreview-decision.json\n")
     target = out / ("answers.draft.yaml" if (out / "answers.yaml").exists() else "answers.yaml")
     header = ("# Drafted by prodproxy from this repository (nothing was read from the network). Every value is a guess you can edit.\n"
               "# Lines with TODO need you. Open questions:\n" + "".join(f"#  - {x}\n" for x in questions) + "\n")
