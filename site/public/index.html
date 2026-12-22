@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>prodproxy: production's evidence for your coding agent</title>
+<meta name="description" content="prodproxy is an open-source MCP harness that lets coding agents see production read-only, reproduce production bugs on a laptop replica, and prove the fix by replaying the same traffic and incident.">
+<meta property="og:title" content="prodproxy: production's evidence for your coding agent">
+<meta property="og:description" content="Your coding agent has never seen production. prodproxy shows it, read-only, with personal data replaced.">
+<meta property="og:image" content="media/poster.jpg">
+<meta name="theme-color" content="#000000">
+<link rel="preload" href="fonts/archivo-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Cpath d='M7 22h4V10H7zM14 22h4v-7h-4zM21 22h4v-4h-4z' fill='%23fff'/%3E%3C/svg%3E">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<div class="bar">
+  <div class="wrap">
+    <a class="mark" href="#top">prodproxy</a>
+    <nav aria-label="Sections">
+      <a href="#results">Results</a>
+      <a href="#how">How it works</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/ingaleniranjan365/prodproxy">GitHub</a>
+    </nav>
+  </div>
+</div>
+
+<main id="main">
+<div class="hero" id="top">
+  <div class="wrap">
+    <div>
+      <h1>Your coding agent has never seen production.</h1>
+      <p class="lede">prodproxy shows it. An open-source MCP harness that reads production's traces, logs and incidents
+        read-only, replaces personal data with stand-ins, and runs a copy of your service on your laptop, so the agent
+        can reproduce a production bug, fix it and prove the fix under the same traffic and the same outage.</p>
+      <pre class="cmd" aria-label="Install in Claude Code">/plugin marketplace add ingaleniranjan365/prodproxy
+/plugin install prodproxy@prodproxy</pre>
+      <div class="links"><a href="#install">Other agents and VS Code</a><a href="https://github.com/ingaleniranjan365/prodproxy">Source on GitHub</a></div>
+    </div>
+    <figure class="film">
+      <video id="film" src="media/hero.mp4" poster="media/poster.jpg" muted loop playsinline preload="metadata"
+        aria-describedby="film-desc"></video>
+      <figcaption>
+        <span id="film-desc">ioredis #1907, a real open bug, in 27 seconds: the ticket, production's event log, the
+          failover replayed on a laptop (1,492 failed writes), the fix replayed (0 failed).</span>
+        <button type="button" id="film-toggle" aria-controls="film">Play</button>
+      </figcaption>
+    </figure>
+  </div>
+</div>
+
+<section id="results">
+  <div class="wrap">
+    <header>
+      <h2>Results, both arms blind</h2>
+      <p>Each case gives two copies of Claude Code the same bug report, one with prodproxy. A judge neither agent sees
+        then tests both fixes under production-like traffic.</p>
+    </header>
+    <div class="scroll">
+    <table class="table score">
+      <caption class="note" style="caption-side:bottom;text-align:left">Scored like the
+        <a href="https://www.kaggle.com/competitions/konwinski-prize">K Prize</a>: (fixed − wrong) ÷ attempts, so a
+        confident wrong fix costs as much as a right one earns. Every run so far, Claude Code's memory on and off.</caption>
+      <thead><tr><th scope="col"></th><th scope="col" class="num">Fixed</th><th scope="col" class="num">Wrong</th><th scope="col" class="num">Unconfirmed</th><th scope="col" class="num">Score</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Claude Code alone</th><td class="num">16</td><td class="num fault">16</td><td class="num">3</td><td class="num big">0.00</td></tr>
+        <tr><th scope="row">Claude Code with prodproxy</th><td class="num proven">31</td><td class="num">5</td><td class="num">1</td><td class="num big proven">0.70</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <h3 style="margin-top:56px">Where the difference comes from</h3>
+    <p>When the cause is in the code, both fix it. When the trigger lives in production, the agent alone guesses,
+      passes its own test, and reports the fix as confirmed.</p>
+    <div class="scroll">
+    <table class="table bugs">
+      <thead><tr><th scope="col">Bug</th><th scope="col">Alone</th><th scope="col">With prodproxy</th></tr></thead>
+      <tbody>
+        <tr><td>Cause visible in the code: lost writes on restart, stale reads after a merge, <a href="https://github.com/brianc/node-postgres/issues/3884">node-postgres #3884</a></td><td>Fixed every time; once 39% slower while its report said faster</td><td class="proven">Fixed every time, never slower</td></tr>
+        <tr><td>How big production's writes get decides the fix (a Java key-value store)</td><td class="fault">Guessed the size; fixed 1 of 3</td><td class="proven">Read the sizes from production; fixed 3 of 3</td></tr>
+        <tr><td>Managed Redis upgrade leaves writes failing READONLY for minutes, <a href="https://github.com/redis/ioredis/issues/1907">ioredis #1907</a></td><td class="fault">Used the documented fix; not fixed, 4 of 4</td><td class="proven">Read the provider's event log; fixed 4 of 4</td></tr>
+        <tr><td>Managed ClickHouse scaling leaves pooled connections dead, <a href="https://github.com/ClickHouse/clickhouse-go/issues/1464">clickhouse-go #1464</a></td><td class="fault">Took it for an idle timeout; not fixed, 4 of 4</td><td class="proven">Replayed the scaling events; fixed 3 of 4, the fourth honestly unconfirmed</td></tr>
+        <tr><td>Aurora-style PostgreSQL failover, the endpoint follows 45 s later</td><td class="fault">Not fixed, 4 of 4</td><td class="fault">Not fixed, 4 of 4: found the 45 s, called it out of scope</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="note">Every run, with its cost, timing and caveats, is published:
+      <a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/docs/EXPERIMENTS.md">the experiments</a>.</p>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <header>
+      <h2>How it works</h2>
+      <p>prodproxy is not another agent. It is a harness around the one you use, over MCP: your agent does the
+        thinking and the editing; prodproxy gives it production's evidence and a place to test against it.</p>
+    </header>
+    <figure class="picture"><img src="media/overview.svg" width="960" height="380"
+      alt="Production's traces, logs, metrics and a provider's event log go read-only into prodproxy, an MCP server on your machine. Its privacy layer replaces personal values with stand-ins; it runs a replica, replays traffic and keeps a memory of past fixes. It sends evidence to your coding agent, which makes tool calls back."></figure>
+    <ol class="steps">
+      <li><strong>Read production.</strong> Traffic shape, latency per dependency, log templates and the provider's incidents, read-only and with your approval.</li>
+      <li><strong>Build a replica.</strong> The service, from the code being changed, next to its real non-production neighbours.</li>
+      <li><strong>Reproduce.</strong> Replay production-shaped traffic and the recorded incident until the bug shows.</li>
+      <li><strong>Prove.</strong> The agent fixes the code; the same traffic and incident are replayed and compared.</li>
+      <li><strong>Remember.</strong> The cause, the reproduction and what didn't work stay on your machine for the next task.</li>
+    </ol>
+    <p class="note">Architecture, layer by layer:
+      <a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/docs/ARCHITECTURE.md">ARCHITECTURE.md</a>.</p>
+  </div>
+</section>
+
+<section id="privacy">
+  <div class="wrap">
+    <header>
+      <h2>Production data stays in production</h2>
+      <p>Heap sizes and latencies are safe to show an agent. Email addresses and user IDs are not. prodproxy keeps the
+        first and replaces the second before the agent, its store or the replica sees anything.</p>
+    </header>
+    <div class="split">
+      <div>
+        <h3>What production said</h3>
+        <pre class="logline">10:09:24 ERR READONLY user=a.rao@acme-mail.com order=58213904</pre>
+        <h3 style="margin-top:24px">What the agent sees</h3>
+        <pre class="logline">10:09:24 ERR READONLY user=<span class="syn">u-7f3a2c@example.test</span> order=<span class="syn">91736025</span></pre>
+        <p class="note">Stand-ins are consistent: the same customer always gets the same stand-in, so patterns survive
+          and the bug still reproduces.</p>
+      </div>
+      <ul class="plain">
+        <li>Every production read is read-only, approved, and recorded. Logins are proven read-only before use.</li>
+        <li>Secrets and keys are dropped, never stored.</li>
+        <li>Optional review: before the agent uses anything, you see which sources it will get and can turn any of them off.</li>
+        <li>Staging data is asked for, not assumed: production signals with staging rows often explain what neither does alone.</li>
+        <li>Sandbox settings keep the agent away from the raw files and the privacy key.</li>
+      </ul>
+    </div>
+    <p class="note">The details: <a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/docs/SECURITY.md">SECURITY.md</a>.</p>
+  </div>
+</section>
+
+<section id="limits">
+  <div class="wrap">
+    <header>
+      <h2>What it hasn't shown yet</h2>
+      <p>These results are early, and the page says so.</p>
+    </header>
+    <div class="limits">
+      <div><h3>A small sample</h3><p>About 35 runs per side, on one laptop. Enough to see a pattern on one kind of bug, not to settle it.</p></div>
+      <div><h3>Production is simulated</h3><p>Each case's production is recorded on the same machine from a real bug's description, not taken from a company's systems.</p></div>
+      <div><h3>One loss for both</h3><p>On the Aurora-style failover, neither side fixed it. prodproxy found the deciding fact and still stopped short; the harness was changed because of it.</p></div>
+      <div><h3>Not reviewed upstream</h3><p>None of the fixes has been reviewed by the projects whose bugs they address.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <header>
+      <h2>Install</h2>
+      <p>You need <a href="https://docs.astral.sh/uv/">uv</a>, and Docker or Podman if your service runs in containers.
+        prodproxy runs on your machine and keeps its files there.</p>
+    </header>
+    <div class="install">
+      <div>
+        <h3>Claude Code</h3>
+        <pre class="cmd">/plugin marketplace add ingaleniranjan365/prodproxy
+/plugin install prodproxy@prodproxy</pre>
+        <p>Then describe the bug like a ticket: <code>/prodproxy:fix-production-bug Orders fail after the payment
+          provider's outage</code>. On a new project, <code>/prodproxy:setup</code> drafts the config from the repository.</p>
+      </div>
+      <div>
+        <h3>VS Code, Cursor or any MCP client</h3>
+        <pre class="cmd">uvx --from git+https://github.com/ingaleniranjan365/prodproxy prodproxy-mcp</pre>
+        <p>Add that as a stdio MCP server. Setup for each editor:
+          <a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/docs/MCP.md">MCP.md</a>.</p>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>prodproxy is open source under Apache 2.0. Built by <a href="https://niranjan-ingale.web.app">Niranjan Ingale</a>.
+      <a href="https://github.com/ingaleniranjan365/prodproxy">GitHub</a>.</p>
+    <p>The video and pictures were made for this project. Type: Archivo, Source Serif 4 and IBM Plex Mono, under the
+      <a href="fonts/OFL-archivo.txt">SIL Open Font License</a>.</p>
+  </div>
+</footer>
+
+<script>
+(function(){
+  var v=document.getElementById('film'), b=document.getElementById('film-toggle');
+  function sync(){ b.textContent = v.paused ? 'Play' : 'Pause'; }
+  b.addEventListener('click', function(){ if (v.paused) { v.play(); } else { v.pause(); } });
+  v.addEventListener('play', sync); v.addEventListener('pause', sync);
+  var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!still) { var p = v.play(); if (p && p.catch) { p.catch(sync); } }
+  sync();
+})();
+</script>
+</body>
+</html>
