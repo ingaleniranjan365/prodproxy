@@ -30,7 +30,7 @@ a network that behaves like production's does reproduce it.
    6. `compare_with_production` compares the replays.
    7. `record_fix` records the fix; project memory accepts it only because the replays prove it.
 
-The fix is in node-postgres's `pg-pool` (on master at `2a5850fb`), kept locally and not proposed upstream yet. A new option,
+The fix is in node-postgres's `pg-pool` (on master at `2a5850fb`), proposed upstream as a draft pull request, [node-postgres #3899](https://github.com/brianc/node-postgres/pull/3899), written entirely by Claude Code with prodproxy and waiting for its author's review before it is marked ready. A new option,
 `validateIdleAfterMillis`, makes the pool check a client that sat idle longer than that with `SELECT 1` before handing
 it out. If the check fails, the pool discards the client and serves the caller from another one or a new one. It's
 off by default. `run.py` sets it to 1 s in its copies of the app; pg-pool versions without the option ignore it.
