@@ -34,6 +34,10 @@ h1{font:800 clamp(40px,5.2vw,68px)/1.02 var(--sans);letter-spacing:-.03em;margin
 .lede{font-size:21px;line-height:1.55;margin:0 0 28px;max-width:34em}
 .film{margin:0;border-top:4px solid var(--ink)}
 .film video{display:block;width:100%;height:auto;background:#fff;aspect-ratio:16/9}
+.film-frame{position:relative}
+.film .film-unmute{position:absolute;left:16px;bottom:16px;font:600 16px var(--sans);background:var(--ink);color:#fff;border:0;padding:10px 16px}
+.film .film-unmute:hover{background:var(--fault)}
+.film .film-unmute[hidden]{display:none}
 .film figcaption{display:flex;justify-content:space-between;gap:16px;font:400 14px/1.4 var(--sans);color:var(--graphite);padding-top:10px}
 .film button{font:600 14px var(--sans);background:none;border:1px solid var(--ink);padding:4px 12px;cursor:pointer;color:var(--ink)}
 .cmd{font:400 15px/1.5 var(--mono);background:var(--wash);border-left:4px solid var(--ink);padding:14px 16px;margin:0 0 12px;overflow-x:auto;white-space:pre}

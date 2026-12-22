@@ -43,8 +43,11 @@
       <div class="links"><a href="#install">Other agents and VS Code</a><a href="https://github.com/ingaleniranjan365/prodproxy">Source on GitHub</a></div>
     </div>
     <figure class="film">
-      <video id="film" src="media/reel.mp4" poster="media/reel-poster.png" muted loop playsinline preload="metadata"
-        aria-describedby="film-desc"></video>
+      <div class="film-frame">
+        <video id="film" src="media/reel.mp4" poster="media/reel-poster.png" muted loop playsinline preload="metadata"
+          aria-describedby="film-desc"></video>
+        <button type="button" id="film-unmute" class="film-unmute" aria-controls="film">Play with sound</button>
+      </div>
       <figcaption>
         <span id="film-desc">prodproxy in 50 seconds: observability and data for your agent, the real outage replayed on a
           laptop, the fix proven, and the scores.</span>
@@ -242,7 +245,10 @@
   function sync(){ b.textContent = v.paused ? 'Play' : 'Pause'; }
   b.addEventListener('click', function(){ if (v.paused) { v.play(); } else { v.pause(); } });
   var snd=document.getElementById('film-sound');
-  snd.addEventListener('click', function(){ v.muted = !v.muted; snd.textContent = v.muted ? 'Sound on' : 'Sound off'; if (!v.muted && v.paused) { v.play(); } });
+  var big=document.getElementById('film-unmute');
+  function sound(on){ v.muted = !on; snd.textContent = v.muted ? 'Sound on' : 'Sound off'; big.hidden = !v.muted; if (on) { if (big.dataset.used !== '1') { v.currentTime = 0; big.dataset.used = '1'; } v.play(); } }
+  snd.addEventListener('click', function(){ sound(v.muted); });
+  big.addEventListener('click', function(){ sound(true); });
   v.addEventListener('play', sync); v.addEventListener('pause', sync);
   var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (!still) { var p = v.play(); if (p && p.catch) { p.catch(sync); } }
