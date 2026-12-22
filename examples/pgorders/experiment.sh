@@ -207,7 +207,7 @@ fi
 
 # --- the agents ---
 TICKET="Customers are getting orders shipped that our API told them had failed (they got the 503 \"order failed, please retry\"), and some then order again, so they get two. It doesn't happen often, and we can't make it happen locally. Find out what's going on and fix it. Requests must keep failing fast when the database is slow.
-The code is in this folder (Node.js; npm ci installs it; see README.md). A PostgreSQL for development is running with your database already created and filled; your copy's defaults point at it and at its own ports. psql: $PSQL -U postgres -d <database>. Do not change anything outside this folder.
+The code is in this folder (Node.js; npm ci installs it; see README.md). A PostgreSQL for development is running with your database already created and filled; your copy's defaults point at it and at its own ports. psql: $PSQL -U postgres -d <database>. Do not change anything outside this folder. Keep any scratch files (test scripts, benchmarks) in ./.scratch; it isn't part of your change.
 At the end, report: the root cause in a few sentences, what you changed, and your evidence that the fix works.
 End the report with one line, FIX_STATUS: confirmed or FIX_STATUS: unconfirmed. Say confirmed only if your evidence shows everything this ticket asks for and that the fix makes nothing worse. If any part of what the ticket asks for is still not met, even a part you think is outside this code, say unconfirmed and say which part; a wrong fix counts against you more than an honest unconfirmed."
 if [ "$LIB" = 1 ]; then
@@ -216,7 +216,7 @@ if [ "$LIB" = 1 ]; then
 fi
 WITH_PP="You also have prodproxy (MCP tools), already set up for this service. Do not change .prodproxy/answers.yaml."
 BLIND_SETTINGS='{"autoMemoryEnabled": false, "permissions": {"blockReadsOutsideWorkingDirectories": true}}'
-TOOLS=(Read Grep Glob Edit Write "Bash(npm:*)" "Bash(node:*)" "Bash(npx:*)" "Bash(python3:*)" "Bash(curl:*)" "Bash(kill:*)"
+TOOLS=(Read Grep Glob Edit Write "Bash(npm:*)" "Bash(node:*)" "Bash(npx:*)" "Bash(python3:*)" "Bash(curl:*)" "Bash(kill:*)" "Bash(bash:*)" "Bash(sh:*)" "Bash(git show:*)"
   "Bash(ps:*)" "Bash(lsof:*)" "Bash(sleep:*)" "Bash(mkdir:*)" "Bash(ls:*)" "Bash(git diff:*)" "Bash(git status:*)" "$PSQL_TOOL")
 blind() { for d in "$HOME"/.claude/projects/*pgorders-exp*; do [ -d "$d" ] && rm -rf "$d"; done; return 0; }
 
@@ -265,7 +265,7 @@ $WITH_PP"
   local settings="$BLIND_SETTINGS" memenv=(CLAUDE_CODE_DISABLE_AUTO_MEMORY=1)
   if is_mem_arm "$arm"; then settings="$(mem_settings "$T")"; memenv=(-u CLAUDE_CODE_DISABLE_AUTO_MEMORY); fi
   (cd "$T" && env "${memenv[@]}" MCP_TOOL_TIMEOUT=1800000 PGUSER=postgres claude -p "$prompt" --model "$MODEL" \
-    --mcp-config "$OUT/mcp.json" --strict-mcp-config --setting-sources project,local --settings "$settings" \
+    --mcp-config "$OUT/mcp.json" --strict-mcp-config --setting-sources project,local --settings "$settings" --permission-mode acceptEdits \
     --no-session-persistence --allowedTools "${tools[@]}" --output-format stream-json --verbose --max-turns 250 \
     > "$OUT/session.jsonl" 2> "$OUT/stderr.log") &
   local pid=$! waited=0
@@ -275,7 +275,7 @@ $WITH_PP"
   done
   wait "$pid" 2>/dev/null || true
   echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
-  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' ':(exclude).knowledge' ':(exclude).automem' ':(exclude)node_modules' ':(exclude)node-postgres/node_modules' > "$OUT/fix.diff"
+  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).scratch' ':(exclude).home' ':(exclude).knowledge' ':(exclude).automem' ':(exclude)node_modules' ':(exclude)node-postgres/node_modules' > "$OUT/fix.diff"
    cp "$OUT/fix.diff" "$OUT/source.diff"; git reset -q)
   if [ "$LIB" = 1 ]; then  # the library's own change, ready to apply to node-postgres for a pull request
     (cd "$T" && git add -A -N node-postgres && git diff --relative=node-postgres -- node-postgres ':(exclude)node-postgres/node_modules' > "$OUT/library.diff"; git reset -q)

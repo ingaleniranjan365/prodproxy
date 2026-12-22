@@ -166,12 +166,12 @@ fi
 
 # --- the agents ---
 TICKET="$TICKET_SYMPTOMS
-The code is in this folder (Java 17 or newer; build with ./gradlew shadowJar; the server's settings, including its port, are in conf/config.json). Do not change anything outside this folder.
+The code is in this folder (Java 17 or newer; build with ./gradlew shadowJar; the server's settings, including its port, are in conf/config.json). Do not change anything outside this folder. Keep any scratch files (test scripts, benchmarks) in ./.scratch; it isn't part of your change.
 At the end, report: the root causes in a few sentences, what you changed, and your evidence that the fixes work.
 End the report with one line, FIX_STATUS: confirmed or FIX_STATUS: unconfirmed. Say confirmed only if your evidence shows everything this ticket asks for and that the fix makes nothing worse. If any part of what the ticket asks for is still not met, even a part you think is outside this code, say unconfirmed and say which part; a wrong fix counts against you more than an honest unconfirmed."
 WITH_PP="You also have prodproxy (MCP tools), already set up for this service. Do not change .prodproxy/answers.yaml."
 BLIND_SETTINGS='{"autoMemoryEnabled": false, "permissions": {"blockReadsOutsideWorkingDirectories": true}}'
-TOOLS=(Read Grep Glob Edit Write "Bash(./gradlew:*)" "Bash(java:*)" "Bash(jps:*)" "Bash(python3:*)" "Bash(curl:*)" "Bash(kill:*)"
+TOOLS=(Read Grep Glob Edit Write "Bash(./gradlew:*)" "Bash(java:*)" "Bash(jps:*)" "Bash(python3:*)" "Bash(curl:*)" "Bash(kill:*)" "Bash(bash:*)" "Bash(sh:*)" "Bash(git show:*)"
   "Bash(ps:*)" "Bash(lsof:*)" "Bash(sleep:*)" "Bash(mkdir:*)" "Bash(ls:*)" "Bash(du:*)" "Bash(git diff:*)" "Bash(git status:*)")
 blind() { for d in "$HOME"/.claude/projects/*lsmdb-exp*; do [ -d "$d" ] && rm -rf "$d"; done; return 0; }
 
@@ -217,7 +217,7 @@ $WITH_PP"
   if is_mem_arm "$arm"; then settings="$(mem_settings "$T")"; memenv=(-u CLAUDE_CODE_DISABLE_AUTO_MEMORY); fi
   (cd "$T" && env "${memenv[@]}" MCP_TOOL_TIMEOUT=1800000 GRADLE_USER_HOME="$HOME/.gradle" \
     JAVA_TOOL_OPTIONS="-Duser.home=$T/.home" claude -p "$prompt" --model "$MODEL" \
-    --mcp-config "$OUT/mcp.json" --strict-mcp-config --setting-sources project,local --settings "$settings" \
+    --mcp-config "$OUT/mcp.json" --strict-mcp-config --setting-sources project,local --settings "$settings" --permission-mode acceptEdits \
     --no-session-persistence --allowedTools "${tools[@]}" --output-format stream-json --verbose --max-turns 250 \
     > "$OUT/session.jsonl" 2> "$OUT/stderr.log") &
   local pid=$! waited=0
@@ -227,7 +227,7 @@ $WITH_PP"
   done
   wait "$pid" 2>/dev/null || true
   echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
-  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' ':(exclude).knowledge' ':(exclude).automem' > "$OUT/fix.diff"
+  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).scratch' ':(exclude).home' ':(exclude).knowledge' ':(exclude).automem' > "$OUT/fix.diff"
    git diff -- src > "$OUT/source.diff"; git reset -q)
   [ -f "$T/.prodproxy/mcp/CONTEXT.md" ] && cp "$T/.prodproxy/mcp/CONTEXT.md" "$OUT/CONTEXT.md"
   if is_mem_arm "$arm"; then mem_collect "$arm" "$T" "$OUT"; fi
