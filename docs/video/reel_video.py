@@ -1,4 +1,4 @@
-"""prodproxy in 40 seconds, cut like a reel: one idea per shot, every cut on the beat, captions that work muted.
+"""prodproxy in under a minute, cut like a reel: one idea per shot, every cut on the beat, captions that work muted.
 
 Drawn with cairo, music synthesised here (no samples), so nothing in it needs a licence. Fonts: Archivo, Source
 Serif 4 and IBM Plex Mono (SIL Open Font License), installed under the local names PP Sans, PP Sans Semi,
@@ -12,7 +12,7 @@ import cairocffi as cairo
 import numpy as np
 
 W, H, FPS = 1920, 1080, 30
-BPM = 120
+BPM = 100
 BEAT = 60 / BPM
 PAPER, INK, GREY, RULE = (1, 1, 1), (0, 0, 0), (0.36, 0.36, 0.36), (0.86, 0.86, 0.86)
 RED, REDBG, GREEN, GREENBG = (0.784, 0.063, 0.180), (0.985, 0.925, 0.93), (0.0, 0.50, 0.29), (0.90, 0.965, 0.93)
