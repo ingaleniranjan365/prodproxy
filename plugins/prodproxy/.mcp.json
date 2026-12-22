@@ -2,7 +2,11 @@
   "mcpServers": {
     "prodproxy": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/ingaleniranjan365/prodproxy", "prodproxy-mcp"],
+      "args": [
+        "--from",
+        "git+https://github.com/ingaleniranjan365/prodproxy@f4efcd963205c20fdee931150f0462665037f4be",
+        "prodproxy-mcp"
+      ],
       "env": {
         "PRODPROXY_PROJECT_DIR": "${CLAUDE_PROJECT_DIR}"
       }
