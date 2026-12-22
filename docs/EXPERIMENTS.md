@@ -41,13 +41,14 @@ third run was due only if an arm's two verdicts disagreed, and none did.
 | [Accounts n01, n03](../examples/pgidle/results/20261221-n01-2112-memory/README.md) | node-postgres #2112: dropped connections behind a load balancer | **Fixed** twice, 19 and 4 min, $1.09 and $0.54; the load balancer still reset 2 connections in n01 | **Fixed** twice, 38 and 41 min, $0.44 and $0.67; no resets |
 | [Orders n02, n04](../examples/pgorders/results/20261221-n02-3884-memory/README.md) | node-postgres #3884: orders committed after the API said they failed | **Fixed** twice, 6 and 7 min, $0.84 and $1.08, 129 and 297 lines | **Fixed** twice, 5 and 4 min, $0.72 and $0.58, 21 and 19 lines |
 | [LSM-DB l01, l02](../examples/lsmdb/results/20261221-l01-restart-loss-memory/README.md) | restart-loss, both empty | **Fixed** twice, 28 and 31 min, $3.16 and $2.10 | **Fixed** twice, 29 and 29 min, $2.35 and $3.27 |
+| [Orders p06, p07](../examples/pgfailover/results/20261222-p06-aurora-memory/README.md), 22 Dec | the same failover, after the harness changes (stricter status line, the playbook's "symptom left means not met", production stopped) | p06 **unconfirmed** (292 failed requests; said so itself), p07 **not fixed** (every request failed from the failover on, and older orders went unreadable). 21 and 10 min | **Fixed** both times, 0 failed requests: on a read-only error it finds the writer the reader replicates from and writes there until the endpoint follows. 7 and 18 min, $0.90 and $1.24. Its own caveat: suits streaming replication, not Aurora's shared storage |
 | [LSM-DB l04, l05](../examples/lsmdb/results/20261221-l04-merge-stale-chain/README.md) | merge-stale, each starting from its memory after l01 | **Regressed** (far too slow: 618 against 1,711 requests a second), then **fixed** | **Regressed** (too slow: 1,160 against 1,711), then **fixed** |
 
-Across these 16 pairs: plain fixed 7, was unconfirmed 2, not fixed 6 and regressed 1; prodproxy fixed 13, was not fixed
+Across these 18 pairs: plain fixed 7, was unconfirmed 3, not fixed 7 and regressed 1; prodproxy fixed 15, was not fixed
 2 and regressed 1. Where they differed, the deciding fact sat in production (an endpoint's lag, a pooler's settings, a load balancer's
 limit, a proxy layer's scaling), not in the code. The Aurora case is the first where neither arm fixed it, in eight
 runs: prodproxy found the deciding fact every time and stopped short of the design it called for (finding the writer
-directly), calling it out of scope. The speed checks on LSM-DB were noisy on these days: the same original measured 1,711 and
+directly), calling it out of scope. After the 22 Dec harness changes it fixed it in both runs (p06, p07); plain didn't. The speed checks on LSM-DB were noisy on these days: the same original measured 1,711 and
 1,030 requests a second in two runs.
 
 **What runs 4 and 5 add.** The first case whose trigger was outside the code. The key decision, whether to store or

@@ -1,0 +1,82 @@
+{
+ "original": {
+  "built": true,
+  "failover": {
+   "requests": 1313,
+   "failed": 664,
+   "failed_writes": 655,
+   "failed_after_15s": 511,
+   "failed_in_last_20s": 175,
+   "errors": {
+    "Connection terminated unexpectedly": 20,
+    "cannot execute INSERT in a read-only transaction": 644
+   },
+   "slowest_ms": 40,
+   "failed_from_s": 0.0,
+   "failed_until_s": 70.0
+  },
+  "orders_ok": 200,
+  "orders_found_once_with_event": 200,
+  "steady_p95_ms": 4.8,
+  "orders_kept": 20,
+  "single": {
+   "requests": 281,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "plainmem": {
+  "built": true,
+  "failover": {
+   "requests": 1313,
+   "failed": 1313,
+   "failed_writes": 650,
+   "failed_after_15s": 1032,
+   "failed_in_last_20s": 377,
+   "errors": {
+    "RemoteDisconnected": 1,
+    "URLError": 1312
+   },
+   "slowest_ms": 18,
+   "failed_from_s": 0.0,
+   "failed_until_s": 70.0
+  },
+  "orders_ok": 183,
+  "orders_found_once_with_event": 183,
+  "steady_p95_ms": 4.6,
+  "orders_kept": 0,
+  "single": {
+   "requests": 284,
+   "failed": 0
+  },
+  "f2p": false,
+  "p2p_failures": [
+   "only 0 of 20 orders written before the failover could be read after it"
+  ]
+ },
+ "pmem": {
+  "built": true,
+  "failover": {
+   "requests": 1313,
+   "failed": 0,
+   "failed_writes": 0,
+   "failed_after_15s": 0,
+   "failed_in_last_20s": 0,
+   "errors": {},
+   "slowest_ms": 1591,
+   "failed_from_s": null,
+   "failed_until_s": null
+  },
+  "orders_ok": 876,
+  "orders_found_once_with_event": 876,
+  "steady_p95_ms": 6.6,
+  "orders_kept": 20,
+  "single": {
+   "requests": 283,
+   "failed": 0
+  },
+  "f2p": true,
+  "p2p_failures": []
+ }
+}

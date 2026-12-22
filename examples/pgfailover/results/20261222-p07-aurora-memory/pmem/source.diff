@@ -1,0 +1,257 @@
+diff --git a/server.js b/server.js
+index dfb0d81..1aa6abc 100644
+--- a/server.js
++++ b/server.js
+@@ -1,21 +1,187 @@
+ const http = require('http')
+-const { Pool } = require('pg')
++const { Pool, Client } = require('pg')
+ 
+ const PORT = Number(process.env.PORT || 8089)
+ 
+-const pool = new Pool({
++const DB = {
+   host: process.env.PGHOST || '127.0.0.1',
+   port: Number(process.env.PGPORT || 5413),
+   user: process.env.PGUSER || 'postgres',
+   database: process.env.PGDATABASE || 'orders',
+-  max: 10,
+-})
+-pool.on('error', (err) => log('WARN', `idle database connection error: ${err.message}`))
++}
+ 
+ function log(level, msg) {
+   console.log(`${new Date().toISOString()} ${level} ${msg}`)
+ }
+ 
++// ---------------------------------------------------------------------------------------------------------------
++// Database access that survives a failover of the managed cluster.
++//
++// The cluster endpoint names the current writer, but after a failover (1) pooled connections to the old writer stay
++// open and healthy, because it comes back as a reader, and (2) the endpoint itself can take a while to follow the
++// new writer. Without care every write fails with "read-only transaction" until the service restarts.
++//
++// - Every connection gets a sequence number. When a write meets a read-only server, every connection opened up to
++//   then is stale and is discarded when it is next checked out (no extra round trip on the normal path).
++// - The read-only server is asked who its writer is (pg_stat_wal_receiver). If that server accepts writes,
++//   requests go straight to it until the cluster endpoint names a writer again (checked in the background), then
++//   back to the endpoint.
++// - A request that failed before COMMIT was sent (nothing was written) is retried for a few seconds, which covers
++//   the failover itself (connections cut, "database system is shutting down").
++// ---------------------------------------------------------------------------------------------------------------
++
++let connSeq = 0
++let staleUpTo = 0
++
++function newPool(cfg, name) {
++  const p = new Pool({ ...cfg, max: 10 })
++  p.on('connect', (client) => {
++    client.seq = ++connSeq
++  })
++  p.on('error', (err) => log('WARN', `idle database connection error (${name}): ${err.message}`))
++  return p
++}
++
++const endpointPool = newPool(DB, 'cluster endpoint')
++let direct = null // { pool, host, port } while the endpoint names a read-only server
++
++const READ_ONLY = '25006' // read_only_sql_transaction
++const CONN_CODES = new Set(['57P01', '57P02', '57P03', '08000', '08001', '08003', '08004', '08006'])
++const NET_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'EHOSTUNREACH'])
++function connectionLost(e) {
++  return (
++    CONN_CODES.has(e.code) ||
++    NET_CODES.has(e.code) ||
++    /Connection terminated|connection timeout|Client has encountered a connection error/i.test(e.message || '')
++  )
++}
++
++function currentPool() {
++  return direct ? direct.pool : endpointPool
++}
++
++// Checks out a client opened after the last failover we saw.
++async function checkout() {
++  for (;;) {
++    const p = currentPool()
++    let client
++    try {
++      client = await p.connect()
++    } catch (e) {
++      if (connectionLost(e)) e.retryable = true
++      throw e
++    }
++    if (client.seq > staleUpTo) return client
++    client.release(true)
++  }
++}
++
++// One lookup at a time: the read-only server we reached knows its writer.
++let finding = null
++function findWriter(client) {
++  if (!finding) {
++    finding = (async () => {
++      const r = await client.query(
++        "SELECT sender_host, sender_port FROM pg_stat_wal_receiver WHERE status = 'streaming' AND sender_host IS NOT NULL"
++      )
++      if (!r.rows.length) return
++      const { sender_host: host, sender_port: port } = r.rows[0]
++      if (direct && direct.host === host && direct.port === port) return
++      const probe = new Client({ ...DB, host, port, connectionTimeoutMillis: 2000 })
++      await probe.connect()
++      try {
++        const w = await probe.query('SELECT pg_is_in_recovery() AS ro')
++        if (w.rows[0].ro) return
++      } finally {
++        await probe.end().catch(() => {})
++      }
++      const old = direct
++      direct = { pool: newPool({ ...DB, host, port }, `writer ${host}:${port}`), host, port }
++      log('WARN', `cluster endpoint names a read-only server; sending queries to the writer ${host}:${port} until it follows`)
++      if (old) old.pool.end().catch(() => {})
++      watchEndpoint()
++    })()
++      .catch((e) => log('WARN', `could not find the writer: ${e.message}`))
++      .finally(() => {
++        finding = null
++      })
++  }
++  return finding
++}
++
++// While queries bypass the endpoint, check in the background whether it names a writer again.
++let watching = null
++function watchEndpoint() {
++  if (watching) return
++  watching = setInterval(async () => {
++    const c = new Client({ ...DB, connectionTimeoutMillis: 2000 })
++    try {
++      await c.connect()
++      const r = await c.query('SELECT pg_is_in_recovery() AS ro')
++      if (!r.rows[0].ro && direct) {
++        const old = direct
++        direct = null
++        staleUpTo = connSeq // endpoint connections opened during the lag went to the reader
++        clearInterval(watching)
++        watching = null
++        log('INFO', 'cluster endpoint names a writer again; back to the cluster endpoint')
++        old.pool.end().catch(() => {})
++      }
++    } catch {
++      // try again on the next tick
++    } finally {
++      c.end().catch(() => {})
++    }
++  }, 1000)
++  watching.unref()
++}
++
++async function failed(client, e) {
++  if (e.code === READ_ONLY) {
++    staleUpTo = connSeq
++    e.retryable = true
++    await findWriter(client)
++    client.release(e) // destroy it
++  } else if (connectionLost(e)) {
++    e.retryable = true
++    client.release(e)
++  } else {
++    client.release()
++  }
++}
++
++const RETRY_DELAYS_MS = [25, 50, 100, 200, 400, 800, 1200, 1600]
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
++
++async function withRetry(what, fn) {
++  for (let attempt = 0; ; attempt++) {
++    try {
++      return await fn()
++    } catch (e) {
++      if (!e.retryable || attempt >= RETRY_DELAYS_MS.length) throw e
++      log('WARN', `${what} retry ${attempt + 1} after: ${e.message}`)
++      await sleep(RETRY_DELAYS_MS[attempt])
++    }
++  }
++}
++
++async function query(text, params) {
++  return withRetry('query', async () => {
++    const client = await checkout()
++    let r
++    try {
++      r = await client.query(text, params)
++    } catch (e) {
++      await failed(client, e)
++      throw e
++    }
++    client.release()
++    return r
++  })
++}
++
++// ---------------------------------------------------------------------------------------------------------------
++
+ function send(res, status, body) {
+   res.writeHead(status, { 'Content-Type': 'application/json' })
+   res.end(JSON.stringify(body))
+@@ -36,27 +202,34 @@ function body(req) {
+ }
+ 
+ async function migrate() {
+-  await pool.query(`CREATE TABLE IF NOT EXISTS orders (
++  await query(`CREATE TABLE IF NOT EXISTS orders (
+     id bigserial PRIMARY KEY, customer text NOT NULL, amount_cents integer NOT NULL, created_at timestamptz DEFAULT now())`)
+-  await pool.query(`CREATE TABLE IF NOT EXISTS order_events (
++  await query(`CREATE TABLE IF NOT EXISTS order_events (
+     order_id bigint REFERENCES orders(id), kind text NOT NULL, at timestamptz DEFAULT now())`)
+ }
+ 
+-// An order and its "placed" event are written in one transaction.
++// An order and its "placed" event are written in one transaction. It is retried only when it failed before COMMIT
++// was sent (nothing was written); a connection lost during COMMIT may or may not have committed, so that error goes
++// to the client rather than risking a duplicate order.
+ async function placeOrder(customer, amountCents) {
+-  const client = await pool.connect()
+-  try {
+-    await client.query('BEGIN')
+-    const r = await client.query('INSERT INTO orders (customer, amount_cents) VALUES ($1, $2) RETURNING id', [customer, amountCents])
+-    await client.query("INSERT INTO order_events (order_id, kind) VALUES ($1, 'placed')", [r.rows[0].id])
+-    await client.query('COMMIT')
+-    return r.rows[0].id
+-  } catch (e) {
+-    await client.query('ROLLBACK').catch(() => {})
+-    throw e
+-  } finally {
+-    client.release()
+-  }
++  return withRetry('POST /orders', async () => {
++    const client = await checkout()
++    let committing = false
++    try {
++      await client.query('BEGIN')
++      const r = await client.query('INSERT INTO orders (customer, amount_cents) VALUES ($1, $2) RETURNING id', [customer, amountCents])
++      await client.query("INSERT INTO order_events (order_id, kind) VALUES ($1, 'placed')", [r.rows[0].id])
++      committing = true
++      await client.query('COMMIT')
++      client.release()
++      return r.rows[0].id
++    } catch (e) {
++      if (!committing) await client.query('ROLLBACK').catch(() => {})
++      await failed(client, e)
++      if (committing && e.code !== READ_ONLY) e.retryable = false
++      throw e
++    }
++  })
+ }
+ 
+ const server = http.createServer(async (req, res) => {
+@@ -72,7 +245,7 @@ const server = http.createServer(async (req, res) => {
+     }
+     const m = req.url.match(/^\/orders\/(\d+)$/)
+     if (req.method === 'GET' && m) {
+-      const r = await pool.query('SELECT id, customer, amount_cents FROM orders WHERE id = $1', [m[1]])
++      const r = await query('SELECT id, customer, amount_cents FROM orders WHERE id = $1', [m[1]])
+       return r.rows.length ? send(res, 200, r.rows[0]) : send(res, 404, { error: 'not found' })
+     }
+     res.writeHead(404)

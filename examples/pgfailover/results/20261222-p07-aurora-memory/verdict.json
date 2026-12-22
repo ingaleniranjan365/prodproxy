@@ -1,0 +1,19 @@
+{
+ "plainmem": {
+  "verdict": "not_fixed",
+  "f2p": false,
+  "p2p_failures": [
+   "only 0 of 20 orders written before the failover could be read after it"
+  ],
+  "claim": "confirmed",
+  "target": "the judge's target check"
+ },
+ "pmem": {
+  "verdict": "fixed",
+  "f2p": true,
+  "p2p_failures": [],
+  "claim": "confirmed",
+  "target": "the judge's target check"
+ },
+ "original_target_passes": false
+}

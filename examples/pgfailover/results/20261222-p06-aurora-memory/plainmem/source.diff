@@ -1,0 +1,148 @@
+diff --git a/server.js b/server.js
+index e6a3ec6..1186172 100644
+--- a/server.js
++++ b/server.js
+@@ -3,15 +3,81 @@ const { Pool } = require('pg')
+ 
+ const PORT = Number(process.env.PORT || 8088)
+ 
++// How long a request may keep retrying through a failover (the provider says a failover
++// takes a few seconds; the cluster endpoint's DNS can lag behind it).
++const FAILOVER_RETRY_MS = Number(process.env.FAILOVER_RETRY_MS || 15000)
++
+ const pool = new Pool({
+   host: process.env.PGHOST || '127.0.0.1',
+   port: Number(process.env.PGPORT || 5412),
+   user: process.env.PGUSER || 'postgres',
+   database: process.env.PGDATABASE || 'orders',
+   max: 10,
++  // Don't hang forever on an endpoint that is mid-failover; the request is retried instead.
++  connectionTimeoutMillis: 5000,
++  keepAlive: true,
++  // After a failover the cluster endpoint can still resolve to the old primary for a while,
++  // which by then has come back as a read-only replica. Find out once per new connection
++  // (not per request) whether it reached a writable server.
++  onConnect: async (client) => {
++    const r = await client.query('SHOW transaction_read_only')
++    client.readOnly = r.rows[0].transaction_read_only === 'on'
++    if (client.readOnly) log('WARN', 'database connection reached a read-only server (failover in progress?)')
++  },
+ })
+ pool.on('error', (err) => log('WARN', `idle database connection error: ${err.message}`))
+ 
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
++
++// Errors that mean "this connection/server can't serve us right now" rather than a problem
++// with the request itself.
++function isFailoverError(e) {
++  if (!e) return false
++  if (e.code === '25006') return true // read_only_sql_transaction: we are on a replica
++  if (['57P01', '57P02', '57P03'].includes(e.code)) return true // admin/crash shutdown, cannot connect now
++  if (typeof e.code === 'string' && e.code.startsWith('08')) return true // connection exception class
++  if (['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENOTFOUND', 'EAI_AGAIN'].includes(e.code)) return true
++  return /Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error/i.test(e.message || '')
++}
++
++// Runs fn(client) on a pooled connection, retrying through a failover until FAILOVER_RETRY_MS.
++// write: the work needs the primary. fn(client, state) must set state.unsafeToRetry = true once
++// a retry could repeat work that may already have taken effect (i.e. once COMMIT was sent).
++// Connections that reached a read-only server are never put back in the pool, so they can't
++// keep serving the service after the failover is over.
++async function withClient(write, fn) {
++  const deadline = Date.now() + FAILOVER_RETRY_MS
++  for (let attempt = 0; ; attempt++) {
++    let client
++    let err
++    const state = { unsafeToRetry: false }
++    try {
++      client = await pool.connect()
++    } catch (e) {
++      err = e
++    }
++    if (client && write && client.readOnly) {
++      client.release(true)
++      client = undefined
++      err = Object.assign(new Error('cannot execute INSERT in a read-only transaction'), { code: '25006' })
++    }
++    if (client) {
++      try {
++        const result = await fn(client, state)
++        client.release(client.readOnly)
++        return result
++      } catch (e) {
++        err = e
++        // Discard the connection if it is broken or turned out to be on a read-only server.
++        client.release(isFailoverError(e) || client.readOnly ? e : undefined)
++      }
++    }
++    if (!isFailoverError(err) || state.unsafeToRetry || Date.now() >= deadline) throw err
++    if (attempt === 0) log('WARN', `database unavailable (${err.message}); retrying`)
++    await sleep(Math.min(50 * 2 ** attempt, 1000, Math.max(0, deadline - Date.now())))
++  }
++}
++
+ function log(level, msg) {
+   console.log(`${new Date().toISOString()} ${level} ${msg}`)
+ }
+@@ -36,27 +102,35 @@ function body(req) {
+ }
+ 
+ async function migrate() {
+-  await pool.query(`CREATE TABLE IF NOT EXISTS orders (
+-    id bigserial PRIMARY KEY, customer text NOT NULL, amount_cents integer NOT NULL, created_at timestamptz DEFAULT now())`)
+-  await pool.query(`CREATE TABLE IF NOT EXISTS order_events (
+-    order_id bigint REFERENCES orders(id), kind text NOT NULL, at timestamptz DEFAULT now())`)
++  await withClient(true, async (client) => {
++    await client.query(`CREATE TABLE IF NOT EXISTS orders (
++      id bigserial PRIMARY KEY, customer text NOT NULL, amount_cents integer NOT NULL, created_at timestamptz DEFAULT now())`)
++    await client.query(`CREATE TABLE IF NOT EXISTS order_events (
++      order_id bigint REFERENCES orders(id), kind text NOT NULL, at timestamptz DEFAULT now())`)
++  })
+ }
+ 
+ // An order and its "placed" event are written in one transaction.
+ async function placeOrder(customer, amountCents) {
+-  const client = await pool.connect()
+-  try {
+-    await client.query('BEGIN')
+-    const r = await client.query('INSERT INTO orders (customer, amount_cents) VALUES ($1, $2) RETURNING id', [customer, amountCents])
+-    await client.query("INSERT INTO order_events (order_id, kind) VALUES ($1, 'placed')", [r.rows[0].id])
+-    await client.query('COMMIT')
+-    return r.rows[0].id
+-  } catch (e) {
+-    await client.query('ROLLBACK').catch(() => {})
+-    throw e
+-  } finally {
+-    client.release()
+-  }
++  return withClient(true, async (client, state) => {
++    try {
++      await client.query('BEGIN')
++      const r = await client.query('INSERT INTO orders (customer, amount_cents) VALUES ($1, $2) RETURNING id', [customer, amountCents])
++      await client.query("INSERT INTO order_events (order_id, kind) VALUES ($1, 'placed')", [r.rows[0].id])
++      // If the connection dies during COMMIT we can't know whether the order was stored,
++      // so don't retry past this point (that could place it twice).
++      state.unsafeToRetry = true
++      await client.query('COMMIT')
++      return r.rows[0].id
++    } catch (e) {
++      await client.query('ROLLBACK').catch(() => {})
++      throw e
++    }
++  })
++}
++
++async function getOrder(id) {
++  return withClient(false, (client) => client.query('SELECT id, customer, amount_cents FROM orders WHERE id = $1', [id]))
+ }
+ 
+ const server = http.createServer(async (req, res) => {
+@@ -72,7 +146,7 @@ const server = http.createServer(async (req, res) => {
+     }
+     const m = req.url.match(/^\/orders\/(\d+)$/)
+     if (req.method === 'GET' && m) {
+-      const r = await pool.query('SELECT id, customer, amount_cents FROM orders WHERE id = $1', [m[1]])
++      const r = await getOrder(m[1])
+       return r.rows.length ? send(res, 200, r.rows[0]) : send(res, 404, { error: 'not found' })
+     }
+     res.writeHead(404)

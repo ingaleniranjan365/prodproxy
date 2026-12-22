@@ -88,8 +88,8 @@ and it counts a wrong fix against an agent as much as a right fix counts for it.
 
 | | Fixed | Wrong | Unconfirmed | Score |
 |---|---|---|---|---|
-| Claude Code alone | 16 | 16 | 3 | **0.00** |
-| Claude Code with prodproxy | 31 | 5 | 1 | **0.70** |
+| Claude Code alone | 16 | 17 | 4 | **−0.03** |
+| Claude Code with prodproxy | 33 | 5 | 1 | **0.72** |
 
 The gap comes from one kind of bug. When the cause is visible in the code, both fix it. When the trigger shows only in
 observability or data (how big real writes get, how long a provider's endpoint takes to follow a failover, what a
@@ -101,9 +101,9 @@ scaling event does to pooled connections) the agent alone guesses, passes its ow
 | Size of production's writes decides the fix (LSM-DB big values) | guessed the size; fixed 1 of 3 | fixed 3 of 3, from production's sizes |
 | Managed Redis upgrade leaves writes READONLY for minutes ([ioredis #1907](examples/rdfailover/results/20261221-n10-1907-memory/README.md)) | used the documented fix; not fixed, 4 of 4 | read the provider's event log; fixed 4 of 4 |
 | Managed ClickHouse scaling leaves pooled connections dead ([clickhouse-go #1464](examples/chscale/results/20261221-c01-1464-memory/README.md)) | not fixed, 4 of 4 | fixed 3 of 4; the fourth honestly unconfirmed |
-| Aurora-style failover, endpoint follows after 45 s ([pgfailover](examples/pgfailover/results/20261221-p01-aurora-memory/README.md)) | not fixed, 4 of 4 | not fixed, 4 of 4: found the 45 s, called it out of scope |
+| Managed PostgreSQL failover, endpoint follows 45 s later ([before](examples/pgfailover/results/20261221-p01-aurora-memory/README.md), [after the harness changes](examples/pgfailover/results/20261222-p06-aurora-memory/README.md)) | not fixed, 6 of 6 (plus 1 unconfirmed) | first 4 runs: found the 45 s, called it out of scope. After the harness changes: fixed 2 of 2 |
 
-The last row is a loss for both, and the harness was changed because of it. Every run, with its caveats, cost and
+The last row lost for both until the harness changed: told that a symptom left anywhere in its own replay means the ask isn't met, prodproxy kept going and fixed it twice, with a caveat it stated itself (its writer lookup suits streaming replication, not Aurora's shared storage). Every run, with its caveats, cost and
 timing, is in [the experiments](docs/EXPERIMENTS.md); more cases are queued ([status](suite/STATUS.md)).
 
 ### The open-source issues
@@ -118,7 +118,7 @@ marking it ready for the maintainers.
 | [node-postgres #3884](https://github.com/brianc/node-postgres/issues/3884): orders committed after the API said they failed | In the application: a server-side `statement_timeout`, and a connection goes back to the pool only after a successful ROLLBACK ([run 8](examples/pgorders/results/20261220-run8-phantom/README.md)) | Application code, so no library change |
 | [ioredis #1907](https://github.com/redis/ioredis/issues/1907): writes fail with READONLY for minutes during a managed Redis upgrade | In the application: on READONLY, ask the node for its primary and write there ([runs n10, n11](examples/rdfailover/results/20261221-n10-1907-memory/README.md)) | Application code; a library change isn't drafted yet |
 | [clickhouse-go #1464](https://github.com/ClickHouse/clickhouse-go/issues/1464): EOF and 10 s hangs while managed ClickHouse scales | In the application: replace the whole pool on a connection error and retry with a deadline ([run c01](examples/chscale/results/20261221-c01-1464-memory/README.md)) | Application code; a library change isn't drafted yet |
-| [mysqljs #2556](https://github.com/mysqljs/mysql/issues/2556): read-only errors after an Aurora failover | Not fixed: both arms, 4 runs each ([the case](examples/pgfailover/README.md)) | None |
+| [mysqljs #2556](https://github.com/mysqljs/mysql/issues/2556): read-only errors after a managed PostgreSQL or Aurora failover | Not fixed in the first 4 runs; after the harness changes, fixed 2 of 2 in the application: on a read-only error, find the writer the reader replicates from and write there until the endpoint follows ([p06, p07](examples/pgfailover/results/20261222-p06-aurora-memory/README.md)). Suits streaming replication, not Aurora's shared storage | Application code |
 
 ## When to use it
 

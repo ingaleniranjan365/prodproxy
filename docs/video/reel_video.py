@@ -259,14 +259,14 @@ def s_judge(cx, t):
 
 def s_score(cx, t):
     pop(cx, t, 0, L + 300, 230, lambda: text(cx, "Every run so far, scored like the K Prize", L, 260, 60, "PP Sans Semi", GREY))
-    for i, (who, v, c) in enumerate([("Claude Code alone", 0.00, INK), ("with prodproxy", 0.70, GREEN)]):
+    for i, (who, v, c) in enumerate([("Claude Code alone", -0.03, INK), ("with prodproxy", 0.72, GREEN)]):
         y = 560 + i * 260
         at = 0.4 + i * 1.0
         shown = v * ease((t - at) / 0.8)
 
         def d(who=who, c=c, y=y, shown=shown):
             text(cx, who, L, y, 64, "PP Sans Semi")
-            text(cx, f"{shown:.2f}", W - L, y + 30, 220, "PP Sans XBold", c, 1, "right")
+            text(cx, f"{shown:.2f}".replace("-", "\u2212"), W - L, y + 30, 220, "PP Sans XBold", c, 1, "right")
         pop(cx, t, at, L + 700, y - 40, d)
 
 

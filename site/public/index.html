@@ -69,8 +69,8 @@
         as a right one earns. Every run so far, Claude Code's memory on and off.</caption>
       <thead><tr><th scope="col"></th><th scope="col" class="num">Fixed</th><th scope="col" class="num">Wrong</th><th scope="col" class="num">Unconfirmed</th><th scope="col" class="num">Score</th></tr></thead>
       <tbody>
-        <tr><th scope="row">Claude Code alone</th><td class="num">16</td><td class="num fault">16</td><td class="num">3</td><td class="num big">0.00</td></tr>
-        <tr><th scope="row">Claude Code with prodproxy</th><td class="num proven">31</td><td class="num">5</td><td class="num">1</td><td class="num big proven">0.70</td></tr>
+        <tr><th scope="row">Claude Code alone</th><td class="num">16</td><td class="num fault">17</td><td class="num">4</td><td class="num big">−0.03</td></tr>
+        <tr><th scope="row">Claude Code with prodproxy</th><td class="num proven">33</td><td class="num">5</td><td class="num">1</td><td class="num big proven">0.72</td></tr>
       </tbody>
     </table>
     </div>
@@ -86,7 +86,7 @@
         <tr><td>How big production's writes get decides the fix (a Java key-value store)</td><td class="fault">Guessed the size; fixed 1 of 3</td><td class="proven">Read the sizes from production; fixed 3 of 3</td></tr>
         <tr><td>Managed Redis upgrade leaves writes failing READONLY for minutes, <a href="https://github.com/redis/ioredis/issues/1907">ioredis #1907</a></td><td class="fault">Used the documented fix; not fixed, 4 of 4</td><td class="proven">Read the provider's event log; fixed 4 of 4</td></tr>
         <tr><td>Managed ClickHouse scaling leaves pooled connections dead, <a href="https://github.com/ClickHouse/clickhouse-go/issues/1464">clickhouse-go #1464</a></td><td class="fault">Took it for an idle timeout; not fixed, 4 of 4</td><td class="proven">Replayed the scaling events; fixed 3 of 4, the fourth honestly unconfirmed</td></tr>
-        <tr><td>Aurora-style PostgreSQL failover, the endpoint follows 45 s later</td><td class="fault">Not fixed, 4 of 4</td><td class="fault">Not fixed, 4 of 4: found the 45 s, called it out of scope</td></tr>
+        <tr><td>Managed PostgreSQL failover, the endpoint follows 45 s later</td><td class="fault">Not fixed, 6 of 6, plus 1 unconfirmed</td><td>First 4 runs: found the 45 s, called it out of scope. <span class="proven">After the harness changes: fixed 2 of 2</span></td></tr>
       </tbody>
     </table>
     </div>
@@ -102,7 +102,7 @@
         <tr><td><a href="https://github.com/brianc/node-postgres/issues/3884">node-postgres #3884</a>: orders committed after the API said they failed</td><td class="proven">In the application: a server-side statement timeout; connections return to the pool only after a successful ROLLBACK</td><td>Application code</td></tr>
         <tr><td><a href="https://github.com/redis/ioredis/issues/1907">ioredis #1907</a>: READONLY errors for minutes during a managed Redis upgrade</td><td class="proven">In the application: on READONLY, ask the node for its primary and write there</td><td>Application code; no library change drafted yet</td></tr>
         <tr><td><a href="https://github.com/ClickHouse/clickhouse-go/issues/1464">clickhouse-go #1464</a>: EOF and 10 s hangs while managed ClickHouse scales</td><td class="proven">In the application: replace the pool on a connection error, retry with a deadline</td><td>Application code; no library change drafted yet</td></tr>
-        <tr><td><a href="https://github.com/mysqljs/mysql/issues/2556">mysqljs #2556</a>: read-only errors after an Aurora failover</td><td class="fault">Not fixed, by either side</td><td>None</td></tr>
+        <tr><td><a href="https://github.com/mysqljs/mysql/issues/2556">mysqljs #2556</a>: read-only errors after a managed PostgreSQL failover</td><td class="proven">After the harness changes, in the application: find the writer the reader replicates from and write there until the endpoint follows (fixed 2 of 2; suits streaming replication, not Aurora's shared storage)</td><td>Application code</td></tr>
       </tbody>
     </table>
     </div>
@@ -170,7 +170,7 @@
     <div class="limits">
       <div><h3>A small sample</h3><p>About 35 runs per side, on one laptop. Enough to see a pattern on one kind of bug, not to settle it.</p></div>
       <div><h3>Production is simulated</h3><p>Each case's production is recorded on the same machine from a real bug's description, not taken from a company's systems.</p></div>
-      <div><h3>One loss for both</h3><p>On the Aurora-style failover, neither side fixed it. prodproxy found the deciding fact and still stopped short; the harness was changed because of it.</p></div>
+      <div><h3>A loss that changed the harness</h3><p>On a managed PostgreSQL failover, neither side fixed it in the first eight runs: prodproxy found the deciding fact and stopped short. After the harness changed, prodproxy fixed it in both runs since; plain didn't.</p></div>
       <div><h3>Not reviewed upstream</h3><p>None of the fixes has been reviewed by the projects whose bugs they address.</p></div>
     </div>
   </div>
