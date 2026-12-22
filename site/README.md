@@ -28,7 +28,8 @@ firebase deploy --only hosting --project prodproxy-site
 - `public/index.html`, `public/style.css`: the page. No scripts beyond play and pause for the video, no trackers, no
   third-party requests.
 - `public/media/hero.mp4` and `poster.jpg`: the 28-second hero video, drawn for this project by `video/hero_video.py`
-  (`python3 video/hero_video.py /tmp/hv`, then join the scenes with `ffmpeg -f concat -i /tmp/hv/list.txt -c copy`).
+  (`python3 video/hero_video.py /tmp/hv`, then join the scenes with `ffmpeg -f concat -i /tmp/hv/list.txt -c copy` and add
+  `/tmp/hv/music.wav`, the reel's synthesized beat fitted to these scenes).
   Its numbers come from [ioredis #1907, runs n10 and n11](../examples/rdfailover/results/20261221-n10-1907-memory/README.md).
 - `public/media/overview.svg`: the same picture as `docs/img/overview.svg`.
 - `public/fonts/`: Archivo, Source Serif 4 and IBM Plex Mono, self-hosted, under the SIL Open Font License (licences

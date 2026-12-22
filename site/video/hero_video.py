@@ -3,10 +3,12 @@
 Fonts: Archivo, Source Serif 4 and IBM Plex Mono (SIL Open Font License), installed under local family names
 PP Sans, PP Sans Semi, PP Sans XBold, PP Serif and PP Mono. Numbers are from
 examples/rdfailover/results/20261221-n10-1907-memory/README.md.
-Usage: python3 hero_video.py OUT_DIR [scene ...]
+Usage: python3 hero_video.py OUT_DIR [scene ...]   then   ffmpeg -f concat -i OUT_DIR/list.txt -c copy v.mp4, and add
+OUT_DIR/music.wav (the same synthesized beat as the reel: 120 BPM, a tick on every cut).
 """
-import os, random, subprocess, sys
+import os, random, subprocess, sys, wave
 import cairocffi as cairo
+import numpy as np
 
 W, H, FPS = 1920, 1080, 30
 PAPER = (1, 1, 1)
@@ -249,6 +251,56 @@ def still(out, name, t):
             surf.write_to_png(os.path.join(out, f"still-{name}-{t}.png"))
 
 
+def music(path, bpm=120):
+    """The reel's beat, fitted to these scenes: kick on every beat, a hat on the off-beat, a bass line, a tick on every
+    cut; the beat drops out under the failing replay ("before") and a riser leads into the result."""
+    sr = 44100
+    total = sum(d for _, d, _ in SCENES)
+    n = int(total * sr) + sr
+    mix = np.zeros(n, np.float32)
+    rng = np.random.default_rng(7)
+
+    def add(at, sig, gain):
+        i = int(at * sr)
+        j = min(n, i + len(sig))
+        mix[i:j] += gain * sig[: j - i]
+
+    starts, g = {}, 0.0
+    for name, d, _ in SCENES:
+        starts[name] = (g, g + d)
+        g += d
+    tk = np.arange(int(0.35 * sr)) / sr
+    kick = np.sin(2 * np.pi * (45 * tk + 60 * (1 - np.exp(-tk * 30)) / 30)) * np.exp(-tk * 9)
+    th = np.arange(int(0.05 * sr)) / sr
+    hat = np.diff(rng.standard_normal(len(th) + 1)).astype(np.float32) * np.exp(-th * 90)
+    tick = np.diff(rng.standard_normal(int(0.03 * sr) + 1)).astype(np.float32) * np.exp(-np.arange(int(0.03 * sr)) / sr * 150)
+    roots = [55.0, 43.65, 65.41, 49.0]
+    mb = 60 / bpm
+    tb = np.arange(int(mb * sr)) / sr
+    quiet = starts["before"]
+    for b in range(int(total / mb)):
+        at = b * mb
+        if quiet[0] <= at < quiet[1]:
+            continue
+        add(at, kick, 0.9)
+        add(at + mb / 2, hat, 0.12)
+        f = roots[(b // 4) % 4]
+        add(at, (np.sin(2 * np.pi * f * tb) + 0.3 * np.sin(2 * np.pi * 2 * f * tb)) * np.exp(-tb * 2.5), 0.35)
+    for name, (a, _) in starts.items():
+        add(a, tick, 0.25)
+    r = int(1.0 * sr)
+    add(starts["result"][0] - 1.0, rng.standard_normal(r).astype(np.float32) * np.linspace(0, 1, r) ** 2 * 0.08, 1.0)
+    fade = int(1.0 * sr)
+    mix = mix[: int(total * sr)]
+    mix[-fade:] *= np.linspace(1, 0, fade)
+    mix /= max(1e-6, np.abs(mix).max()) / 0.7
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((mix * 32767).astype(np.int16).tobytes())
+
+
 if __name__ == "__main__":
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
@@ -262,3 +314,4 @@ if __name__ == "__main__":
             render(out, n, d, draw)
     with open(os.path.join(out, "list.txt"), "w") as fh:
         fh.writelines(f"file '{n}.mp4'\n" for n, _, _ in SCENES)
+    music(os.path.join(out, "music.wav"))
