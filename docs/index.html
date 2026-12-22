@@ -188,7 +188,7 @@
   <div class="wrap">
     <header>
       <h2>Install</h2>
-      <p>prodproxy runs on your machine and keeps its files there. Install uv and git first: without them it can't
+      <p>prodproxy runs on your machine and keeps its files there. Install uv first: without it, it can't
         start. For the rest, your agent tells you what's missing, with a link, before it builds anything.</p>
     </header>
     <div class="scroll">
@@ -196,8 +196,7 @@
       <thead><tr><th scope="col">You need</th><th scope="col">Why</th><th scope="col">Check</th></tr></thead>
       <tbody>
         <tr><td><a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a></td><td>Runs prodproxy, and fetches Python 3.11 or later if you don't have it</td><td><code>uv --version</code></td></tr>
-        <tr><td><a href="https://git-scm.com/downloads">git</a></td><td>uv fetches prodproxy from GitHub</td><td><code>git --version</code></td></tr>
-        <tr><td><a href="https://docs.docker.com/get-started/get-docker/">Docker</a> or <a href="https://podman.io/docs/installation">Podman</a>, running</td><td>Only if your service builds or runs in containers</td><td><code>docker ps</code></td></tr>
+                <tr><td><a href="https://docs.docker.com/get-started/get-docker/">Docker</a> or <a href="https://podman.io/docs/installation">Podman</a>, running</td><td>Only if your service builds or runs in containers</td><td><code>docker ps</code></td></tr>
         <tr><td>Your service's toolchain</td><td>The replica is your service, built from your working copy: Node, a JDK, Go, whatever its build uses</td><td>Your README's build command</td></tr>
         <tr><td>Read-only access to observability</td><td>Jaeger, OpenSearch, Prometheus, log files, a provider's event log. Without them, prodproxy works from facts you state</td><td></td></tr>
       </tbody>
@@ -215,12 +214,12 @@
           <code>/prodproxy:fix-production-bug Orders fail after the payment provider's outage</code>.</p>
       </div>
       <div>
-        <h3>VS Code, Cursor or any MCP client</h3>
-        <p>Add prodproxy as a stdio MCP server with this command:</p>
-        <pre class="cmd">uvx --from git+https://github.com/ingaleniranjan365/prodproxy prodproxy-mcp</pre>
+        <h3>VS Code, JetBrains, Cursor or any MCP client</h3>
+        <p>prodproxy is on <a href="https://pypi.org/project/prodproxy/">PyPI</a> and in the MCP Registry as <code>io.github.ingaleniranjan365/prodproxy</code>. Add it as a stdio MCP server with this command:</p>
+        <pre class="cmd">uvx prodproxy mcp</pre>
         <p>In VS Code, one line does it:</p>
-        <pre class="cmd">code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["--from","git+https://github.com/ingaleniranjan365/prodproxy","prodproxy-mcp"]}'</pre>
-        <p>Then give your agent the ticket and ask it to use prodproxy. Setup for each editor:
+        <pre class="cmd">code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["prodproxy","mcp"]}'</pre>
+        <p>In JetBrains AI Assistant: Settings › Tools › AI Assistant › Model Context Protocol › Add, with the command above. Then give your agent the ticket and ask it to use prodproxy. Setup for each editor:
           <a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/docs/MCP.md">MCP.md</a>.</p>
       </div>
     </div>

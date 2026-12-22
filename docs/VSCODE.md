@@ -27,7 +27,7 @@ purpose: an outage of a dependency, a slow query, a lock.
 You need [uv](https://docs.astral.sh/uv/) and VS Code with GitHub Copilot Chat. Then:
 
 ```bash
-code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["--from","git+https://github.com/ingaleniranjan365/prodproxy","prodproxy-mcp"]}'
+code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["prodproxy","mcp"]}'
 ```
 
 That adds prodproxy to your VS Code profile for every project. No clone: `uvx` fetches it from GitHub the first time.
@@ -84,7 +84,7 @@ in `.vscode/mcp.json` (see [MCP.md](MCP.md)). The file is ignored by git.
 ## If something's off
 
 - **The first start fails or times out:** the first time, `uvx` downloads and builds prodproxy, which can take a minute. Run
-  `uvx --from git+https://github.com/ingaleniranjan365/prodproxy prodproxy-mcp` once in a terminal (stop it with Ctrl+C), then restart
+  `uvx prodproxy mcp` once in a terminal (stop it with Ctrl+C), then restart
   the server in VS Code.
 - **No prodproxy tools in the list:** run **MCP: List Servers** from the Command Palette, pick prodproxy and **Show Output**.
 - **`uvx` not found:** VS Code started from the Dock may not have your shell's PATH. Use the full path from `which uvx` as

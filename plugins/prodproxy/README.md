@@ -10,7 +10,7 @@ The Claude Code plugin for [prodproxy](https://github.com/ingaleniranjan365/prod
 
 ## Install
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/) and git (the server can't start without them),
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/) (the server can't start without it),
 plus Docker or Podman if your service runs in containers, and whatever your service needs to build. If a tool the
 replica needs is missing, Claude tells you what to install before it builds anything. The full list:
 [Before you install](https://github.com/ingaleniranjan365/prodproxy#before-you-install). Then, in Claude Code:
@@ -39,8 +39,8 @@ More: [how it works](https://github.com/ingaleniranjan365/prodproxy#how-it-works
 
 ## What it runs and connects to
 
-- **The MCP server** runs on your machine with `uvx`, from this repository's source at a pinned commit (see
-  `.mcp.json`). uv downloads it and its Python dependencies from GitHub and PyPI the first time.
+- **The MCP server** runs on your machine with `uvx`: the `prodproxy` package from PyPI, pinned to one version (see
+  `.mcp.json`). uv downloads it and its Python dependencies from PyPI the first time.
 - **It reads** only what you name in `.prodproxy/answers.yaml`: your observability (Jaeger, OpenSearch, Prometheus,
   log files, a provider's event log) and, if you add them, staging databases. Every read is read-only and recorded.
   Passwords go in `.prodproxy/.env`, which you write, and are read only under the names your answers file gives them.

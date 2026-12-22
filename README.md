@@ -26,14 +26,13 @@ same outage again:
 | You need | Why | Check |
 |---|---|---|
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | runs prodproxy; it fetches Python 3.11+ itself if you don't have it | `uv --version` |
-| [git](https://git-scm.com/downloads) | uv fetches prodproxy from GitHub | `git --version` |
 | [Docker](https://docs.docker.com/get-started/get-docker/) or [Podman](https://podman.io/docs/installation), running | only if your service builds or runs in containers | `docker ps` or `podman ps` |
 | What your service needs to build and run (Node, a JDK, Go...) | the replica is your service, built from your working copy | the build command in your README |
 | Read-only access to your observability, if you have it (Jaeger, OpenSearch, Prometheus, log files, a provider's event log) | the evidence. Without it, prodproxy works from facts you state ([how](docs/WITHOUT_PRODUCTION.md)) | |
 
 You don't have to get the last three right up front. `/prodproxy:setup` reads your repository, and if a tool the
 replica needs is missing, your agent tells you what to install, with a link, before it builds anything. It never
-installs anything itself. Without uv or git the server can't start at all, so install those two first.
+installs anything itself. Without uv the server can't start at all, so install it first.
 
 ## Install in Claude Code
 
@@ -132,12 +131,19 @@ hold under real traffic, restarts or outages. Why: [PLAIN_FIRST.md](docs/PLAIN_F
 
 ## Other agents: VS Code, Cursor, any MCP client
 
-Same prerequisites. No clone needed; uv fetches prodproxy from GitHub:
+Same prerequisites. prodproxy is on [PyPI](https://pypi.org/project/prodproxy/) and in the
+[MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.ingaleniranjan365/prodproxy) as
+`io.github.ingaleniranjan365/prodproxy`; uv fetches it the first time:
 
 ```bash
-claude mcp add prodproxy -- uvx --from git+https://github.com/ingaleniranjan365/prodproxy prodproxy-mcp                                                   # Claude Code
-code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["--from","git+https://github.com/ingaleniranjan365/prodproxy","prodproxy-mcp"]}'   # VS Code
+# Any MCP client: the command is `uvx prodproxy mcp`
+claude mcp add prodproxy -- uvx prodproxy mcp                                                   # Claude Code
+code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["prodproxy","mcp"]}'   # VS Code
 ```
+
+JetBrains AI Assistant: Settings > Tools > AI Assistant > Model Context Protocol > Add, then paste
+`{"mcpServers": {"prodproxy": {"command": "uvx", "args": ["prodproxy", "mcp"]}}}`. GitHub Copilot in VS Code and
+JetBrains can also install it from the MCP Registry.
 
 Then give your agent the ticket, for example *"Checkout hangs after a payment outage. Use prodproxy to reproduce it,
 fix it and prove the fix."* On a new project prodproxy reads the repository and drafts its own config, and the agent

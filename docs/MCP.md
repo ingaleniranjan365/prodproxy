@@ -9,7 +9,7 @@ Your IDE starts it; you don't run it by hand.
 
 ## Set up
 
-Requirements: [uv](https://docs.astral.sh/uv/). No clone: `uvx` fetches prodproxy from GitHub the first time and caches it.
+Requirements: [uv](https://docs.astral.sh/uv/). No clone: `uvx` fetches prodproxy from [PyPI](https://pypi.org/project/prodproxy/) the first time and caches it. It is also in the MCP Registry as `io.github.ingaleniranjan365/prodproxy`.
 The server starts in the project your IDE opened, so prodproxy's files go in that project's `.prodproxy/` folder. If the
 project has no answers file yet, the agent calls `discover_project`, which drafts one from the repository and lists the
 questions to ask you. Trying it on your own project: [VSCODE.md](VSCODE.md).
@@ -19,7 +19,7 @@ questions to ask you. Trying it on your own project: [VSCODE.md](VSCODE.md).
 One command (adds it to your VS Code profile, for every project):
 
 ```bash
-code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["--from","git+https://github.com/ingaleniranjan365/prodproxy","prodproxy-mcp"]}'
+code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["prodproxy","mcp"]}'
 ```
 
 Or per project, in `.vscode/mcp.json`:
@@ -30,7 +30,7 @@ Or per project, in `.vscode/mcp.json`:
     "prodproxy": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/ingaleniranjan365/prodproxy", "prodproxy-mcp"],
+      "args": ["prodproxy", "mcp"],
       "envFile": "${workspaceFolder}/.prodproxy/.env"
     }
   }
@@ -54,7 +54,7 @@ skills ([plugin](../plugins/prodproxy/README.md)).
 Or the server alone:
 
 ```bash
-claude mcp add prodproxy -- uvx --from git+https://github.com/ingaleniranjan365/prodproxy prodproxy-mcp
+claude mcp add prodproxy -- uvx prodproxy mcp
 ```
 
 Read-only passwords can go in the project's `.prodproxy/.env` as `KEY=VALUE` lines; prodproxy reads it at start.
