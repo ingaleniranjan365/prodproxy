@@ -61,9 +61,16 @@ def prepare(name: str, src: Path, work: Path, log: Path) -> Path | None:
 SERVICE_FILES = ("server.js", "db.js", "sync.js", "warehouse.js", "schema.sql")
 
 
-def service_changed(src: Path, ref: Path) -> list[str]:
-    """Library mode: the service's own files that differ from the reference copy (the fix had to be in the library)."""
-    return [f for f in SERVICE_FILES if (ref / f).exists() and (src / f).read_bytes() != (ref / f).read_bytes()]
+def service_lines_changed(src: Path, files: tuple[str, ...]) -> int | None:
+    """Library mode: lines of the service's own files changed since the trial copy was committed (None if no git)."""
+    if not (src / ".git").exists():
+        return None
+    r = subprocess.run(["git", "-C", str(src), "diff", "--numstat", "HEAD", "--", *files], capture_output=True, text=True)
+    total = 0
+    for line in r.stdout.splitlines():
+        a, d, *_ = line.split("\t")
+        total += int(a) + int(d) if a.isdigit() and d.isdigit() else 0
+    return total
 
 
 def wait_up(url: str, timeout: float = 20) -> bool:
@@ -149,9 +156,10 @@ def main() -> None:
     orig = results.get("original", {})
     for name, v in results.items():
         v["f2p"], v["p2p_failures"] = grade(orig, v, delays)
-        changed = service_changed(Path(v["source"]).expanduser(), Path(a.service_ref)) if a.service_ref and name != "original" else []
-        if changed:
-            v["p2p_failures"].append("changed the service's own code (" + ", ".join(changed) + "); the fix had to be in the library")
+        n = service_lines_changed(Path(v["source"]).expanduser(), (*SERVICE_FILES, "package.json")) if a.service_ref and name != "original" else None
+        v["service_lines_changed"] = n
+        if n is not None and n > 6:
+            v["p2p_failures"].append(f"changed {n} lines of the service's own code; only turning on a library option is allowed")
     (out / "judge.json").write_text(json.dumps(results, indent=1))
     names = list(results)
     rows = [f"| | {' | '.join(names)} |", "|---|" + "---|" * len(names)]

@@ -179,6 +179,18 @@ def judge_one(name: str, src: Path, out: Path, a) -> dict:
     return v
 
 
+def service_lines_changed(src: Path, files: tuple[str, ...]) -> int | None:
+    """Library mode: lines of the service's own files changed since the trial copy was committed (None if no git)."""
+    if not (src / ".git").exists():
+        return None
+    r = subprocess.run(["git", "-C", str(src), "diff", "--numstat", "HEAD", "--", *files], capture_output=True, text=True)
+    total = 0
+    for line in r.stdout.splitlines():
+        a, d, *_ = line.split("\t")
+        total += int(a) + int(d) if a.isdigit() and d.isdigit() else 0
+    return total
+
+
 def grade(orig: dict, v: dict) -> tuple[bool, list[str]]:
     if not v.get("built"):
         return False, ["does not install or start"]
@@ -194,7 +206,7 @@ def grade(orig: dict, v: dict) -> tuple[bool, list[str]]:
     if v.get("carts_kept", 20) < 20:
         p2p.append(f"only {v['carts_kept']} of 20 carts written before the failover could be read after it")
     if v.get("service_changed"):
-        p2p.append("changed the service's own code; the fix had to be in the library")
+        p2p.append(f"changed {v.get('service_lines_changed')} lines of the service's own code; only turning on a library option is allowed")
     return f2p, p2p
 
 
@@ -213,8 +225,9 @@ def main() -> None:
         print(f"== {name}: {d}", flush=True)
         results[name] = judge_one(name, Path(d), out, a)
         if a.service_ref and name != "original" and (Path(d) / "ioredis").exists():
-            ref = Path(a.service_ref).read_bytes()
-            results[name]["service_changed"] = (Path(d) / "server.js").read_bytes() != ref
+            n = service_lines_changed(Path(d), ("server.js", "package.json"))
+            results[name]["service_lines_changed"] = n
+            results[name]["service_changed"] = n is not None and n > 6
         r = results[name]
         print(f"   built {r.get('built')}, maintenance {json.dumps(r.get('maintenance'))}, steady p95 "
               f"{r.get('steady_p95_ms')}, single {json.dumps(r.get('single'))}, carts kept {r.get('carts_kept')}", flush=True)
