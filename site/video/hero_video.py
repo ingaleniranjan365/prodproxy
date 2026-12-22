@@ -105,7 +105,7 @@ def s_ticket(cx, t, dur):
 
 
 def s_production(cx, t, dur):
-    frame_chrome(cx, "prodproxy reads production, read-only. Personal values are replaced before the agent sees them.", t, dur)
+    frame_chrome(cx, "prodproxy reads observability, read-only: the provider's incident log and the app's logs. Personal values are replaced before the agent sees them.", t, dur)
     rect(cx, L, 260, 800, 3, INK)
     text(cx, "The provider's event log", L, 322, 36, "PP Sans Semi")
     ev = [("10:09:21", "failover: a replica is promoted", False),
@@ -209,13 +209,17 @@ def s_result(cx, t, dur):
             text(cx, str(n), L + 800, y + 10, 110, "PP Sans XBold", c, b, "right")
             text(cx, note, L + 840, y, 40, "PP Serif", GREY, b)
     if p > 0:
-        text(cx, "prodproxy", L, 470, 180, "PP Sans XBold", INK, p)
-        text(cx, "Production's evidence for your coding agent.", L, 570, 56, "PP Serif", INK, p)
-        text(cx, "github.com/ingaleniranjan365/prodproxy", L, 680, 36, "PP Mono", GREY, p)
+        text(cx, "prodproxy", L, 92, 40, "PP Sans XBold", INK, p)
+        q = ease((t - 4.0) / 0.4)
+        w = text(cx, "Attention", L, 420, 96, "PP Sans Semi", GREY, p)
+        rect(cx, L - 4, 420 - 34, (w + 8) * q, 9, RED, p)
+        text(cx, "Observability is all", L, 540, 96, "PP Sans XBold", INK, q)
+        text(cx, "your coding agent needs.", L, 650, 96, "PP Sans XBold", INK, q)
+        text(cx, "github.com/ingaleniranjan365/prodproxy", L, 760, 36, "PP Mono", GREY, q)
 
 
 SCENES = [("ticket", 4.5, s_ticket), ("production", 5.5, s_production), ("before", 5.5, s_before),
-          ("after", 5.5, s_after), ("result", 6.5, s_result)]
+          ("after", 5.5, s_after), ("result", 7.5, s_result)]
 
 
 def render(out, name, dur, draw):

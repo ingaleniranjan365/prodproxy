@@ -1,6 +1,11 @@
 # prodproxy
 
-### Your coding agent has never seen production. prodproxy shows it.
+### ~~Attention~~ Observability is all your coding agent needs.
+
+prodproxy gives your coding agent what engineers use to fix production bugs: **observability** (traces, logs,
+metrics, a provider's incident log) and **the data behind it** (staging databases and pipelines). Then it runs a copy
+of your service on your laptop, so the agent can reproduce the bug, fix it, and prove the fix under the same traffic
+and the same incident.
 
 [![prodproxy explained in 2 minutes: a narrated, animated explainer](docs/video/prodproxy-explainer.png)](https://ingaleniranjan365.github.io/prodproxy/video/#prodproxy)
 
@@ -27,16 +32,17 @@ On a new project, `/prodproxy:setup` drafts prodproxy's config from the reposito
 
 ## How it works
 
-Coding agents check their work against unit tests and mocks, but production bugs live in production's traffic, data
-and incidents. prodproxy is **not another agent**. It's a **harness** around the agent you already use, over MCP:
+Coding agents check their work against unit tests and mocks. Production bugs show up in observability (what happened:
+traffic, latency, errors, a provider's failover) and turn on data (what it happened to: the shape of real records). An
+agent needs both. prodproxy is **not another agent**. It's a **harness** around the agent you already use, over MCP:
 
-1. It reads your production observability, read-only and with your approval. Personal and secret values never reach
+1. It reads your **observability**: traces, logs, metrics and a provider's incident log, read-only and with your approval. Personal and secret values never reach
    the agent: they become consistent synthetic stand-ins, and you can review each source first ([security](docs/SECURITY.md)).
 2. It builds a **replica** of the service on your laptop, from the code being changed.
 3. It replays production-shaped traffic and **recorded incidents** against the replica.
 4. The agent gets the evidence, fixes the code, and replays again: **reproduce → diagnose → fix → prove**.
-5. Where the bug turns on what the data looks like, it asks for **staging** databases and pipelines, read-only and
-   through the same privacy layer.
+5. It reads the **data**: where the bug turns on what records look like, it asks for staging databases and pipelines,
+   read-only and through the same privacy layer. Observability with staging data often explains what neither does alone.
 6. It **remembers** each fix (cause, how it was reproduced, what didn't work) on your machine, so the next task on
    the project starts from what earlier ones learned ([project memory](docs/KNOWLEDGE.md)).
 
@@ -50,7 +56,7 @@ remembers what it learned, without a developer watching each step. And **real ca
 anyone can check them. [GOAL.md](docs/GOAL.md) has the checklist every run is read against;
 [HARNESS_BACKLOG.md](docs/HARNESS_BACKLOG.md) has what runs found the harness still needs.
 
-## Real bugs, with and without production's evidence
+## Real bugs, with and without observability
 
 Each case gives two copies of Claude Code the same bug report, one with prodproxy and one without. A hidden judge then
 tests both fixes under production-like traffic. Scored the way the [K Prize](https://www.kaggle.com/competitions/konwinski-prize)
@@ -61,9 +67,9 @@ scores agents (a wrong fix costs as much as a right one earns), across every run
 | Claude Code alone | 16 | 16 | 3 | **0.00** |
 | Claude Code with prodproxy | 31 | 5 | 1 | **0.70** |
 
-The gap comes from one kind of bug. When the cause is visible in the code, both fix it. When the trigger lives in
-production (how big real writes get, how long a provider's endpoint takes to follow a failover, what a scaling event
-does to pooled connections) the agent alone guesses, passes its own test, and reports the fix confirmed:
+The gap comes from one kind of bug. When the cause is visible in the code, both fix it. When the trigger shows only in
+observability or data (how big real writes get, how long a provider's endpoint takes to follow a failover, what a
+scaling event does to pooled connections) the agent alone guesses, passes its own test, and reports the fix confirmed:
 
 | The bug | Alone | With prodproxy |
 |---|---|---|
@@ -107,7 +113,7 @@ asks you only what it couldn't find.
 |---|---|
 | **Understand it** | [Architecture](docs/ARCHITECTURE.md): five layers, from one picture down to the files · [Interactive map](https://ingaleniranjan365.github.io/prodproxy/map/) |
 | **Use it** | [On your own project in VS Code](docs/VSCODE.md) · [MCP setup and tools](docs/MCP.md) · [Project memory](docs/KNOWLEDGE.md) · [Without production's observability](docs/WITHOUT_PRODUCTION.md) · [Security and privacy](docs/SECURITY.md) · [Reference](docs/REFERENCE.md): signals, answers files, replicas, CLI, tests |
-| **Website** | [The prodproxy page](site/README.md), built locally, not published yet |
+| **Website** | [ingaleniranjan365.github.io/prodproxy](https://ingaleniranjan365.github.io/prodproxy/) ([source](site/README.md)) |
 | **See the demo** | [The agent run on the Astronomy Shop](docs/OTEL_DEMO_CHECKOUT.md) · [Run the demo yourself](docs/DEMO.md) · [The planted bug](examples/otel-demo/bugs/README.md) |
 | **Goal and cases** | [The goal and the checklist](docs/GOAL.md) · [Harness backlog](docs/HARNESS_BACKLOG.md) · [Cases and results](docs/EXPERIMENTS.md) · [How runs are done](docs/STUDY_PLAN.md) · [Which bugs prodproxy is for, and the plan](docs/WHERE_IT_FITS.md) · [The 100-case suite](docs/SUITE_PLAN.md): [status](suite/STATUS.md), [backlog](suite/BACKLOG.md), [tracker](suite/README.md) · [Plain first](docs/PLAIN_FIRST.md) · [LSM-DB competition](examples/lsmdb/README.md) · [Bugs from real outages](docs/OUTAGES.md) |
 | **History** | [Match me](docs/matchme/README.md), the first test bed, with its local and GKE stacks |

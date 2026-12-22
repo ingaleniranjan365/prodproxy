@@ -1,15 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="prodproxy in one picture: production's signals are read read-only, pass a privacy layer, and become evidence for your coding agent; prodproxy runs a replica of the service on your laptop, replays production's traffic and incidents against it, and remembers each fix">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="prodproxy in one picture: production observability (traces, logs, metrics, a provider's incident log) and data (staging databases and pipelines) are read read-only, pass a privacy layer, and become evidence for your coding agent; prodproxy runs a replica of the service on your laptop, replays production's traffic and incidents against it, and remembers each fix">
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a1a1a"/></marker>
   </defs>
   <rect width="960" height="380" fill="#ffffff"/>
-  <!-- production -->
-  <rect x="24" y="40" width="210" height="150" rx="6" fill="#f3f3f1" stroke="#1a1a1a" stroke-width="1.5"/>
-  <text x="44" y="72" font-size="17" font-weight="700" fill="#1a1a1a">Production</text>
-  <text x="44" y="100" font-size="13.5" fill="#444">traces, logs, metrics</text>
-  <text x="44" y="122" font-size="13.5" fill="#444">a provider's event log</text>
-  <text x="44" y="144" font-size="13.5" fill="#444">staging data (optional)</text>
-  <text x="44" y="172" font-size="12.5" fill="#888">read-only, with your approval</text>
+  <!-- observability + data -->
+  <rect x="24" y="24" width="210" height="128" rx="6" fill="#f3f3f1" stroke="#1a1a1a" stroke-width="1.5"/>
+  <text x="44" y="54" font-size="17" font-weight="700" fill="#1a1a1a">Observability</text>
+  <text x="44" y="80" font-size="13.5" fill="#444">traces, logs, metrics</text>
+  <text x="44" y="102" font-size="13.5" fill="#444">a provider's incident log</text>
+  <text x="44" y="132" font-size="12.5" fill="#888">what happened</text>
+  <rect x="24" y="168" width="210" height="100" rx="6" fill="#f3f3f1" stroke="#1a1a1a" stroke-width="1.5"/>
+  <text x="44" y="198" font-size="17" font-weight="700" fill="#1a1a1a">Data</text>
+  <text x="44" y="224" font-size="13.5" fill="#444">staging databases, pipelines</text>
+  <text x="44" y="252" font-size="12.5" fill="#888">what it happened to</text>
   <!-- prodproxy -->
   <rect x="330" y="24" width="300" height="230" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
   <text x="350" y="56" font-size="19" font-weight="700" fill="#1a1a1a">prodproxy</text>
@@ -30,8 +33,9 @@
   <text x="746" y="150" font-size="13.5" fill="#d8d8d8">edits the code</text>
   <text x="746" y="172" font-size="12.5" fill="#9a9a9a">it decides what to call next</text>
   <!-- arrows -->
-  <line x1="236" y1="112" x2="326" y2="112" stroke="#1a1a1a" stroke-width="1.6" marker-end="url(#a)"/>
-  <text x="246" y="102" font-size="12" fill="#444">signals</text>
+  <line x1="236" y1="88" x2="326" y2="108" stroke="#1a1a1a" stroke-width="1.6" marker-end="url(#a)"/>
+  <line x1="236" y1="218" x2="326" y2="124" stroke="#1a1a1a" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="250" y="78" font-size="12" fill="#444">read-only</text>
   <line x1="632" y1="96" x2="722" y2="96" stroke="#1a1a1a" stroke-width="1.6" marker-end="url(#a)"/>
   <text x="642" y="86" font-size="12" fill="#444">evidence</text>
   <line x1="722" y1="150" x2="632" y2="150" stroke="#1a1a1a" stroke-width="1.6" marker-end="url(#a)"/>
@@ -39,5 +43,5 @@
   <!-- loop caption -->
   <text x="24" y="300" font-size="15" font-weight="700" fill="#1a1a1a">The loop</text>
   <text x="24" y="326" font-size="14" fill="#333">reproduce the bug on the replica  →  find the cause  →  fix the code  →  replay the same traffic and incident  →  proven, or try again</text>
-  <text x="24" y="352" font-size="12.5" fill="#888">Nothing is ever written to production. Every read is recorded.</text>
+  <text x="24" y="352" font-size="12.5" fill="#888">Read-only, with your approval: nothing is written to production, and every read is recorded.</text>
 </svg>

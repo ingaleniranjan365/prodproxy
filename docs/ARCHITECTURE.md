@@ -10,14 +10,14 @@ Read as far as you need. Each layer adds detail to the one before it; stop when 
 
 ## 1. One picture
 
-prodproxy is an MCP server that sits between production and your coding agent. It reads production read-only, turns
-what it reads into evidence the agent can use (with personal data replaced), and runs a copy of the service on your
-laptop so the agent can reproduce a production bug, fix it, and prove the fix.
+prodproxy is an MCP server that sits between production and your coding agent. It reads two things, read-only:
+observability (traces, logs, metrics, a provider's incident log: what happened) and data (staging databases and
+pipelines: what it happened to). It turns them into evidence the agent can use, with personal data replaced, and runs
+a copy of the service on your laptop so the agent can reproduce a production bug, fix it, and prove the fix.
 
 ![prodproxy in one picture](img/overview.svg)
 
-It is not another agent: your agent does the thinking and the editing, and prodproxy gives it eyes on production and
-a place to test against it.
+It is not another agent: your agent does the thinking and the editing, and prodproxy gives it observability, data and a place to test against both.
 
 ## 2. The loop
 
@@ -26,8 +26,8 @@ a place to test against it.
 | Step | Tool the agent calls | What comes back |
 |---|---|---|
 | Understand the task | `start_task` | the task recorded; past fixes on this project that look related |
-| See production | `collect_production_signals`, `production_logs` | traffic shape, latency per dependency, log templates, a provider's incidents; personal values as stand-ins |
-| See the data, if it matters | `staging_data` | a few rows from a staging database, through the same privacy layer |
+| See observability | `collect_production_signals`, `production_logs` | traffic shape, latency per dependency, log templates, a provider's incidents; personal values as stand-ins |
+| See the data | `staging_data` | a few rows from a staging database, through the same privacy layer |
 | Reproduce | `start_replica`, `replay_load` "before" | the service built from your working copy, under production's traffic and its recorded incident |
 | Diagnose | `replica_traces`, `replica_logs` | where the time went, and what the replica logged |
 | Prove | `start_replica`, `replay_load` "after", `compare_with_production` | before and after, side by side; a note if failures are left |

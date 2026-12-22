@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>prodproxy: production's evidence for your coding agent</title>
-<meta name="description" content="prodproxy is an open-source MCP harness that lets coding agents see production read-only, reproduce production bugs on a laptop replica, and prove the fix by replaying the same traffic and incident.">
-<meta property="og:title" content="prodproxy: production's evidence for your coding agent">
-<meta property="og:description" content="Your coding agent has never seen production. prodproxy shows it, read-only, with personal data replaced.">
+<title>prodproxy: observability is all your coding agent needs</title>
+<meta name="description" content="prodproxy is an open-source MCP harness that gives coding agents observability and data, read-only: traces, logs, metrics, incidents and staging data, plus a laptop replica to reproduce production bugs and prove the fix.">
+<meta property="og:title" content="prodproxy: observability is all your coding agent needs">
+<meta property="og:description" content="Traces, logs, metrics, incidents and staging data for your coding agent, read-only, with personal data replaced.">
 <meta property="og:image" content="media/poster.jpg">
 <meta name="theme-color" content="#000000">
 <link rel="preload" href="fonts/archivo-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -33,10 +33,11 @@
 <div class="hero" id="top">
   <div class="wrap">
     <div>
-      <h1>Your coding agent has never seen production.</h1>
-      <p class="lede">prodproxy shows it. An open-source MCP harness that reads production's traces, logs and incidents
-        read-only, replaces personal data with stand-ins, and runs a copy of your service on your laptop, so the agent
-        can reproduce a production bug, fix it and prove the fix under the same traffic and the same outage.</p>
+      <h1><span class="struck"><s>Attention</s></span> Observability is all your coding agent needs.</h1>
+      <p class="lede">prodproxy is an open-source MCP harness that gives your coding agent what engineers use to fix
+        production: <strong>observability</strong> (traces, logs, metrics, a provider's incident log) and
+        <strong>data</strong> (staging databases and pipelines). Then it runs a copy of your service on your laptop, so
+        the agent can reproduce the bug, fix it and prove the fix under the same traffic and the same incident.</p>
       <pre class="cmd" aria-label="Install in Claude Code">/plugin marketplace add ingaleniranjan365/prodproxy
 /plugin install prodproxy@prodproxy</pre>
       <div class="links"><a href="#install">Other agents and VS Code</a><a href="https://github.com/ingaleniranjan365/prodproxy">Source on GitHub</a></div>
@@ -45,7 +46,7 @@
       <video id="film" src="media/hero.mp4" poster="media/poster.jpg" muted loop playsinline preload="metadata"
         aria-describedby="film-desc"></video>
       <figcaption>
-        <span id="film-desc">ioredis #1907, a real open bug, in 27 seconds: the ticket, production's event log, the
+        <span id="film-desc">ioredis #1907, a real open bug, in 28 seconds: the ticket, production's event log, the
           failover replayed on a laptop (1,492 failed writes), the fix replayed (0 failed).</span>
         <button type="button" id="film-toggle" aria-controls="film">Play</button>
       </figcaption>
@@ -74,8 +75,8 @@
     </div>
 
     <h3 style="margin-top:56px">Where the difference comes from</h3>
-    <p>When the cause is in the code, both fix it. When the trigger lives in production, the agent alone guesses,
-      passes its own test, and reports the fix as confirmed.</p>
+    <p>When the cause is in the code, both fix it. When the trigger shows only in observability or in the data, the
+      agent alone guesses, passes its own test, and reports the fix as confirmed.</p>
     <div class="scroll">
     <table class="table bugs">
       <thead><tr><th scope="col">Bug</th><th scope="col">Alone</th><th scope="col">With prodproxy</th></tr></thead>
@@ -98,12 +99,13 @@
     <header>
       <h2>How it works</h2>
       <p>prodproxy is not another agent. It is a harness around the one you use, over MCP: your agent does the
-        thinking and the editing; prodproxy gives it production's evidence and a place to test against it.</p>
+        thinking and the editing; prodproxy gives it observability, data, and a place to test against both.</p>
     </header>
     <figure class="picture"><img src="media/overview.svg" width="960" height="380"
-      alt="Production's traces, logs, metrics and a provider's event log go read-only into prodproxy, an MCP server on your machine. Its privacy layer replaces personal values with stand-ins; it runs a replica, replays traffic and keeps a memory of past fixes. It sends evidence to your coding agent, which makes tool calls back."></figure>
+      alt="Observability (traces, logs, metrics, a provider's incident log) and data (staging databases and pipelines) go read-only into prodproxy, an MCP server on your machine. Its privacy layer replaces personal values with stand-ins; it runs a replica, replays traffic and keeps a memory of past fixes. It sends evidence to your coding agent, which makes tool calls back."></figure>
     <ol class="steps">
-      <li><strong>Read production.</strong> Traffic shape, latency per dependency, log templates and the provider's incidents, read-only and with your approval.</li>
+      <li><strong>Read observability.</strong> Traffic shape, latency per dependency, log templates and the provider's incidents, read-only and with your approval.</li>
+      <li><strong>Read the data.</strong> Where the bug turns on what records look like, a few rows from staging databases and pipelines, read-only.</li>
       <li><strong>Build a replica.</strong> The service, from the code being changed, next to its real non-production neighbours.</li>
       <li><strong>Reproduce.</strong> Replay production-shaped traffic and the recorded incident until the bug shows.</li>
       <li><strong>Prove.</strong> The agent fixes the code; the same traffic and incident are replayed and compared.</li>
@@ -117,7 +119,7 @@
 <section id="privacy">
   <div class="wrap">
     <header>
-      <h2>Production data stays in production</h2>
+      <h2>Personal data stays in production</h2>
       <p>Heap sizes and latencies are safe to show an agent. Email addresses and user IDs are not. prodproxy keeps the
         first and replaces the second before the agent, its store or the replica sees anything.</p>
     </header>
@@ -134,7 +136,7 @@
         <li>Every production read is read-only, approved, and recorded. Logins are proven read-only before use.</li>
         <li>Secrets and keys are dropped, never stored.</li>
         <li>Optional review: before the agent uses anything, you see which sources it will get and can turn any of them off.</li>
-        <li>Staging data is asked for, not assumed: production signals with staging rows often explain what neither does alone.</li>
+        <li>Staging data is asked for, not assumed: observability with staging rows often explains what neither does alone.</li>
         <li>Sandbox settings keep the agent away from the raw files and the privacy key.</li>
       </ul>
     </div>
@@ -146,7 +148,7 @@
   <div class="wrap">
     <header>
       <h2>What it hasn't shown yet</h2>
-      <p>These results are early, and the page says so.</p>
+      <p>These results are early.</p>
     </header>
     <div class="limits">
       <div><h3>A small sample</h3><p>About 35 runs per side, on one laptop. Enough to see a pattern on one kind of bug, not to settle it.</p></div>
