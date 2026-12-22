@@ -43,12 +43,13 @@
       <div class="links"><a href="#install">Other agents and VS Code</a><a href="https://github.com/ingaleniranjan365/prodproxy">Source on GitHub</a></div>
     </div>
     <figure class="film">
-      <video id="film" src="media/hero.mp4" poster="media/poster.jpg" muted loop playsinline preload="metadata"
+      <video id="film" src="media/reel.mp4" poster="media/reel-poster.png" muted loop playsinline preload="metadata"
         aria-describedby="film-desc"></video>
       <figcaption>
-        <span id="film-desc">ioredis #1907, a real open bug, in 28 seconds: the ticket, production's event log, the
-          failover replayed on a laptop (1,492 failed writes), the fix replayed (0 failed).</span>
-        <button type="button" id="film-toggle" aria-controls="film">Play</button>
+        <span id="film-desc">prodproxy in 50 seconds: observability and data for your agent, the real outage replayed on a
+          laptop, the fix proven, and the scores.</span>
+        <span class="film-buttons"><button type="button" id="film-sound" aria-controls="film">Sound on</button>
+          <button type="button" id="film-toggle" aria-controls="film">Play</button></span>
       </figcaption>
     </figure>
   </div>
@@ -74,6 +75,13 @@
       </tbody>
     </table>
     </div>
+
+    <figure class="film case">
+      <video src="media/hero.mp4" poster="media/poster.jpg" controls muted playsinline preload="none"></video>
+      <figcaption><span>One case, start to finish: ioredis #1907. The provider's event log, the failover replayed on a
+        laptop (1,492 failed writes), the fix replayed (0 failed), and the hidden judge (80 failed for Claude Code
+        alone, 0 with prodproxy).</span></figcaption>
+    </figure>
 
     <h3 style="margin-top:56px">Where the difference comes from</h3>
     <p>When the cause is in the code, both fix it. When the trigger shows only in observability or in the data, the
@@ -234,6 +242,8 @@
   var v=document.getElementById('film'), b=document.getElementById('film-toggle');
   function sync(){ b.textContent = v.paused ? 'Play' : 'Pause'; }
   b.addEventListener('click', function(){ if (v.paused) { v.play(); } else { v.pause(); } });
+  var snd=document.getElementById('film-sound');
+  snd.addEventListener('click', function(){ v.muted = !v.muted; snd.textContent = v.muted ? 'Sound on' : 'Sound off'; if (!v.muted && v.paused) { v.play(); } });
   v.addEventListener('play', sync); v.addEventListener('pause', sync);
   var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (!still) { var p = v.play(); if (p && p.catch) { p.catch(sync); } }

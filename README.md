@@ -2,6 +2,8 @@
 
 ### ~~Attention~~ Observability is all your coding agent needs.
 
+**Website: [ingaleniranjan365.github.io/prodproxy](https://ingaleniranjan365.github.io/prodproxy/)**
+
 prodproxy gives your coding agent what engineers use to fix production bugs: **observability** (traces, logs,
 metrics, a provider's incident log) and **the data behind it** (staging databases and pipelines). Then it runs a copy
 of your service on your laptop, so the agent can reproduce the bug, fix it, and prove the fix under the same traffic
