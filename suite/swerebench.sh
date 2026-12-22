@@ -35,7 +35,7 @@ if ! command -v harbor >/dev/null; then
 fi
 [ -s "$TOKEN_FILE" ] || fail "no Claude Code token in $TOKEN_FILE: run 'claude setup-token' and save the token there"
 free_gb=$(df -Pk "$HOME" | awk 'NR==2 {print int($4 / 1048576)}')
-[ "$free_gb" -ge "${SWEREB_MIN_FREE_GB:-20}" ] || fail "only ${free_gb} GB free; each task's image needs a few GB"
+[ "$free_gb" -ge "${SWEREB_MIN_FREE_GB:-12}" ] || fail "only ${free_gb} GB free; each task's image needs a few GB"
 [[ "$SCENARIO" =~ ^t[0-9]+$ ]] || fail "SCENARIO must look like t01, not $SCENARIO"
 
 mkdir -p "$RUN/judge" "$CACHE"
@@ -85,6 +85,9 @@ done
 after=$(podman images -q | sort -u)
 new=$(comm -13 <(echo "$before") <(echo "$after") | grep . || true)
 [ -n "$new" ] && podman rmi -f $new >/dev/null 2>&1 || true
+# hand the freed blocks back to the host, so the Podman machine's disk file doesn't keep growing task after task
+podman machine ssh sudo fstrim -a >/dev/null 2>&1 || true
+log "disk: $(df -Pk "$HOME" | awk 'NR==2 {print int($4 / 1048576)}') GB free after cleanup"
 
 python3 - "$RUN" "$ARMS" "$DATASET" "$TASK" <<'EOF'
 import json, os, re, shutil, sys
