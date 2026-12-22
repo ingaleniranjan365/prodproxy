@@ -88,8 +88,9 @@ wording, and how the same idea picks the bugs prodproxy is tested on: [PLAIN_FIR
 |---|---|
 | `discover_project` | Reads the repository (compose files, Dockerfiles, languages, OpenTelemetry, the observability stack, proto and OpenAPI files) and drafts `.prodproxy/answers.yaml`, with the questions only you can answer. Never reads the network or copies secrets |
 | `start_task` | Records the task (what users see, the objective), the answers file and `go_ahead`, the developer's choice of prodproxy over a normal fix; the task goes at the top of CONTEXT.md |
-| `collect_production_signals` | Reads production's traffic shape and per-dependency latency (Jaeger), application logs (OpenSearch), metrics and DB shape. Read-only; every read is recorded. Logs come back as templates: errors first, and the lines that spiked around each recorded incident |
+| `collect_production_signals` | Reads production's traffic shape and per-dependency latency (Jaeger), application logs (OpenSearch), metrics and DB shape; personal values come back as synthetic stand-ins, and with `privacy.review` on the developer approves each source first. Read-only; every read is recorded. Logs come back as templates: errors first, and the lines that spiked around each recorded incident |
 | `production_logs` | Follow-up search of production's logs by text, level and time window, through the read-only login (proven before each search). Returns masked templates, counts and trace ids |
+| `staging_data` | Rows from a staging database or pipeline named in the answers file, to see what the data looks like: one read-only SELECT, capped, through the privacy layer. With no arguments it lists what's configured. With `privacy.review` on, the developer approves each read ([security](SECURITY.md)) |
 | `start_replica` | Builds the service from the working copy and runs it next to its real dependencies, with tracing. Call again after editing code: it rebuilds |
 | `stop_replica` | Stops the replica and removes its container |
 | `replay_load` | Production-shaped load against the replica for a while, under a label such as `before` or `after` |

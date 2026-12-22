@@ -1,6 +1,6 @@
 # Status: where the suite stands
 
-Read this first when picking the project up again. Updated 20 Dec 2026.
+Read this first when picking the project up again. Updated 22 Dec 2026.
 
 ## The goal, for now
 
@@ -35,9 +35,10 @@ Candidate bugs are screened in [candidates.csv](candidates.csv) before they're b
 | LSM-DB big-values | 3 | runs 4 and 7 not fixed (rejected big frames as "the documented limit"; run 7's frames were 20–58 KB), run 5 fixed (stored them, "assuming" they should be); 24–45 min | fixed all three times, from production's frame sizes; 17–27 min; over-claimed restart fixes once |
 | node-postgres #3884 (orders) | 1 | fixed in 9 min (inferred the slow warehouse from the code) | fixed in 5 min, cheaper |
 
-Score so far (K Prize formula): plain 0.40 (7 fixed, 3 wrong), prodproxy 1.0 (10 fixed), over 10 runs. Still few. Bugs
-visible in the code didn't separate the arms. The first bug whose trigger was outside the code did: plain's fix
-rested on a guess and held once in two runs, prodproxy's rested on production's numbers and held both times.
+Since then: ioredis #1907, clickhouse-go #1464 and the Aurora-style PostgreSQL failover, with Claude Code's memory
+on and off (the README's table and EXPERIMENTS.md have every run). Score so far (K Prize formula, both memory settings
+together): plain 0.00 (16 fixed, 16 wrong, 3 unconfirmed), prodproxy 0.70 (31 fixed, 5 wrong, 1 unconfirmed).
+Memory on is the normal setup from now on ([suite README](README.md#memory)).
 Details: [EXPERIMENTS.md](../docs/EXPERIMENTS.md).
 
 ## Running now
