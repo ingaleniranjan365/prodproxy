@@ -128,6 +128,7 @@ for arm in arms:
         if stream.exists():
             shutil.copy(stream, out / "session.jsonl")
     edits = calls = 0
+    agent_error = ""
     result_text, cost = "", None
     sess = out / "session.jsonl"
     if sess.exists():
@@ -138,6 +139,8 @@ for arm in arms:
                 continue
             if e.get("type") == "result":
                 result_text, cost = str(e.get("result", "")), e.get("total_cost_usd")
+                if e.get("is_error") and e.get("num_turns", 0) <= 1:
+                    agent_error = result_text  # the agent never got going (login, API): not a real attempt
             content = (e.get("message") or {}).get("content") if isinstance(e.get("message"), dict) else None
             for c in content if isinstance(content, list) else []:
                 if isinstance(c, dict) and c.get("type") == "tool_use":
@@ -147,8 +150,8 @@ for arm in arms:
                         edits += 1
                     if name.startswith("mcp__prodproxy"):
                         calls += 1
-    if reward is None:
-        missing.append(arm)
+    if reward is None or agent_error:
+        missing.append(arm + (f" (agent error: {agent_error[:80]})" if agent_error else ""))
     # K Prize: a submission that changes nothing is a skip, not a wrong answer
     status = "unconfirmed" if edits == 0 else "confirmed"
     (out / "report.md").write_text(f"{result_text}\n\nFIX_STATUS: {status}\n")
