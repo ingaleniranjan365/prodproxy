@@ -26,6 +26,9 @@ fail() { log "FAILED: $*"; exit 1; }
 
 # Checks that fail fast, before anything slow starts
 export PATH="$HOME/.local/bin:$PATH"
+# podman compose prints a notice on every call; Harbor reads it as command output (it took the notice plus
+# "apt-get" for the container's package manager and stopped), so turn the notice off
+export PODMAN_COMPOSE_WARNING_LOGS=false
 command -v podman >/dev/null || fail "podman is not installed"
 podman info >/dev/null 2>&1 || fail "podman isn't running: start it with 'podman machine start'"
 podman compose version >/dev/null 2>&1 || command -v podman-compose >/dev/null || fail "Harbor needs 'podman compose' or podman-compose"
