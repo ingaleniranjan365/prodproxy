@@ -64,3 +64,4 @@ s00e,0,swereb-07-2026,swereb,t01,plain prodproxy,live,off,"s00d again: it stoppe
 s00f,0,swereb-07-2026,swereb,t01,plain prodproxy,live,off,"s00e again: the task's container built, but Harbor's install of Claude Code inside it failed at apt-get; this run records a preflight of the container (package manager, network, user) and Harbor's debug log"
 s00h,0,swereb-07-2026,swereb,t01,plain prodproxy,live,off,"s00f again: installing Claude Code in the task's container (apt-get nodejs npm, then the native download) passed Harbor's 6-minute setup limit; setup may now take up to 30 minutes"
 s00i,0,swereb-07-2026,swereb,t01,plain prodproxy,live,off,"s00h again, with a fresh Claude Code token: the end-to-end check for the SWE-rebench control"
+s00j,0,swereb-07-2026,swereb,t01,plain prodproxy,live,off,"s00i again, after saving the token by typing it in rather than from the clipboard: the end-to-end check for the SWE-rebench control"
