@@ -18,5 +18,6 @@
     "opentelemetry",
     "replay",
     "mcp"
-  ]
+  ],
+  "icon": ".claude-plugin/icon.png"
 }
