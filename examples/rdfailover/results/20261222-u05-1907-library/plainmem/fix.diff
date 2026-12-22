@@ -1,0 +1,594 @@
+diff --git a/ioredis/README.md b/ioredis/README.md
+index c2ef832..632ae65 100644
+--- a/ioredis/README.md
++++ b/ioredis/README.md
+@@ -957,6 +957,19 @@ This feature is useful when using Amazon ElastiCache instances with Auto-failove
+ 
+ On ElastiCache instances with Auto-failover enabled, `reconnectOnError` does not execute. Instead of returning a Redis error, AWS closes all connections to the master endpoint until the new primary node is ready. ioredis reconnects via `retryStrategy` instead of `reconnectOnError` after about a minute. On ElastiCache instances with Auto-failover enabled, test failover events with the `Failover primary` option in the AWS console.
+ 
++### Reconnect on Failover
++
++When the client connects through an endpoint that a failover repoints to the new primary (such as a managed service's DNS primary endpoint), the old primary can be demoted to a replica while existing connections stay open. Every write then fails with `READONLY` until that connection happens to drop. A plain `reconnectOnError` handler reconnects, but while DNS still resolves to the demoted node it can land on the same replica again and again. Enable `reconnectOnFailover` to follow the failover instead:
++
++```javascript
++const redis = new Redis({
++  host: "my-cache.xxxxxx.ng.0001.use1.cache.amazonaws.com",
++  reconnectOnFailover: true,
++});
++```
++
++With this option, a `READONLY` reply makes ioredis reconnect and resend the rejected command (the server did not execute it), and the ready check only accepts a server that reports `role:master`. Connections that land on a replica are closed and retried with `retryStrategy`, while commands wait in the offline queue (bounded by `maxRetriesPerRequest`). The role comes from the `INFO` reply the ready check already sends, so normal commands pay nothing extra. Commands inside `MULTI`/`EXEC` are rejected rather than resent outside their transaction, and a `WATCH` lost to the reconnect makes the next `EXEC` fail with a `WatchError`. The role check requires `enableReadyCheck` (the default). The option is ignored with `readOnly`, for Sentinel connections whose `role` is not `"master"`, and for Cluster nodes.
++
+ ## Connection Events
+ 
+ The Redis instance will emit some events about the state of the connection to the Redis server.
+diff --git a/ioredis/lib/Redis.ts b/ioredis/lib/Redis.ts
+index a0b6d2c..899fe48 100644
+--- a/ioredis/lib/Redis.ts
++++ b/ioredis/lib/Redis.ts
+@@ -70,6 +70,9 @@ import { cloneHimportFieldsets } from "./himport/HimportCoordinator";
+ import Deque = require("denque");
+ const debug = Debug("redis");
+ 
++// Marks a command issued inside a `multi({ pipeline: false })` transaction.
++const issuedInUnpipelinedMulti = Symbol("issuedInUnpipelinedMulti");
++
+ export type RedisStatus =
+   | "wait"
+   | "reconnecting"
+@@ -152,6 +155,8 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
+   // unguarded. Cleared when a transaction is rejected or when UNWATCH, EXEC,
+   // DISCARD, or RESET resets the watch state.
+   private staleWatch = false;
++  // reconnectOnFailover: a `multi({ pipeline: false })` MULTI is open.
++  private unpipelinedMultiOpen = false;
+   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+   private offlineQueue: Deque;
+   private connectionEpoch = 0;
+@@ -618,6 +623,10 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
+       return command.promise;
+     }
+ 
++    if (!stream && this.followsPrimary()) {
++      this.trackUnpipelinedMulti(command);
++    }
++
+     if (typeof this.options.commandTimeout === "number") {
+       const policy = this.maintenanceManager?.commandTimeoutPolicy();
+       if (policy) {
+@@ -1071,6 +1080,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
+       lazyConnect: true,
+       retryStrategy: null,
+       reconnectOnError: null,
++      reconnectOnFailover: false,
+       himportFieldsets: undefined,
+     });
+     candidate.isMaintHandoffCandidate = true;
+@@ -1353,6 +1363,29 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
+       needReconnect = this.options.reconnectOnError(err);
+     }
+ 
++    if (
++      !needReconnect &&
++      !ignoreReconnectOnError &&
++      this.isDemotedPrimaryError(err)
++    ) {
++      // READONLY means the server rejected the write without executing it, so
++      // it is safe to resend it once we are connected to the new primary. A
++      // command inside MULTI is not resent on its own: that would run it
++      // outside its transaction, so it is rejected (and EXEC aborts) instead.
++      debug(
++        "connected node was demoted to a replica, reconnecting: %s",
++        err.message
++      );
++      const command = item.command as Command;
++      needReconnect =
++        command.inTransaction || command[issuedInUnpipelinedMulti] ? 1 : 2;
++      // The reconnect drops the server-side WATCH set; make the next
++      // transaction abort instead of silently running without its lock.
++      if (this.condition?.watching) {
++        this.staleWatch = true;
++      }
++    }
++
+     switch (needReconnect) {
+       case 1:
+       case true:
+@@ -1382,6 +1415,30 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
+     }
+   }
+ 
++  /**
++   * Ready-check gate for `reconnectOnFailover`: refuse a connection that
++   * landed on a replica (e.g. a DNS primary endpoint that has not been
++   * repointed yet after a failover). The role comes from the INFO reply the
++   * ready check already fetched, so this costs no extra round trip. Sentinel
++   * connections are verified by the SentinelConnector instead.
++   *
++   * @ignore
++   */
++  _isExpectedRole(info: { role?: string } | null | undefined): boolean {
++    if (!this.followsPrimary() || this.options.sentinels) {
++      return true;
++    }
++    const role = info?.role;
++    if (role && role !== "master") {
++      debug(
++        "reconnectOnFailover: connected node reports role %s, not master; reconnecting",
++        role
++      );
++      return false;
++    }
++    return true;
++  }
++
+   /**
+    * @ignore
+    */
+@@ -1555,6 +1612,51 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
+     }
+   }
+ 
++  /**
++   * Whether `reconnectOnFailover` applies to this connection: the client is
++   * meant to talk to a primary (not a replica it was explicitly pointed at).
++   */
++  private followsPrimary(): boolean {
++    if (!this.options.reconnectOnFailover || this.options.readOnly) {
++      return false;
++    }
++    if (this.options.sentinels) {
++      return this.options.role === "master";
++    }
++    return true;
++  }
++
++  /**
++   * `multi({ pipeline: false })` sends MULTI and the queued commands as
++   * ordinary commands, so they carry no `inTransaction` flag. Remember which
++   * commands were issued while such a MULTI was open, so a READONLY reply to
++   * one of them is never resent outside its transaction.
++   */
++  private trackUnpipelinedMulti(command: Command): void {
++    switch (command.name.toLowerCase()) {
++      case "multi":
++        this.unpipelinedMultiOpen = true;
++        break;
++      case "exec":
++      case "discard":
++      case "reset":
++        this.unpipelinedMultiOpen = false;
++        break;
++      default:
++        if (this.unpipelinedMultiOpen) {
++          command[issuedInUnpipelinedMulti] = true;
++        }
++    }
++  }
++
++  private isDemotedPrimaryError(err: Error): boolean {
++    return (
++      this.followsPrimary() &&
++      typeof err?.message === "string" &&
++      err.message.startsWith("READONLY ")
++    );
++  }
++
+   /**
+    * Check whether Redis has finished loading the persistent data and is able to
+    * process commands.
+diff --git a/ioredis/lib/cluster/ClusterOptions.ts b/ioredis/lib/cluster/ClusterOptions.ts
+index 4d1a5b7..b0afbf4 100644
+--- a/ioredis/lib/cluster/ClusterOptions.ts
++++ b/ioredis/lib/cluster/ClusterOptions.ts
+@@ -221,6 +221,7 @@ export interface ClusterOptions extends CommanderOptions {
+         | "readOnly"
+         | "himportFieldsets"
+         | "maintNotifications"
++        | "reconnectOnFailover"
+       >
+     | undefined;
+ 
+diff --git a/ioredis/lib/cluster/index.ts b/ioredis/lib/cluster/index.ts
+index f8decae..942ca01 100644
+--- a/ioredis/lib/cluster/index.ts
++++ b/ioredis/lib/cluster/index.ts
+@@ -175,6 +175,18 @@ class Cluster<
+       this.createShardedSubscriberGroup();
+     }
+ 
++    // Cluster follows failovers through slot refreshes and MOVED redirects;
++    // the standalone reconnectOnFailover role check would keep replica and
++    // subscriber nodes from ever becoming ready.
++    if (
++      this.options.redisOptions &&
++      "reconnectOnFailover" in this.options.redisOptions
++    ) {
++      this.options.redisOptions = { ...this.options.redisOptions };
++      delete (this.options.redisOptions as Partial<RedisOptions>)
++        .reconnectOnFailover;
++    }
++
+     if (
+       this.options.redisOptions &&
+       this.options.redisOptions.keyPrefix &&
+diff --git a/ioredis/lib/redis/RedisOptions.ts b/ioredis/lib/redis/RedisOptions.ts
+index 6b0c7a7..fe64e74 100644
+--- a/ioredis/lib/redis/RedisOptions.ts
++++ b/ioredis/lib/redis/RedisOptions.ts
+@@ -142,6 +142,36 @@ export interface CommonRedisOptions extends CommanderOptions {
+    */
+   reconnectOnError?: ReconnectOnError | null | undefined;
+ 
++  /**
++   * Follow a primary failover when the client reaches Redis through an
++   * endpoint that is repointed to the new primary (for example a managed
++   * service's DNS "primary endpoint"). Such a failover demotes the old
++   * primary to a replica without necessarily closing existing connections,
++   * so without this option every write keeps failing with `READONLY` until
++   * the connection happens to drop.
++   *
++   * When enabled:
++   * - A `READONLY` error reply makes the client reconnect. The failed command
++   *   was not executed by the server, so it is resent after reconnecting
++   *   (like `reconnectOnError` returning `2`). Commands inside MULTI/EXEC are
++   *   rejected instead of being resent outside their transaction, and an
++   *   active WATCH is treated as lost (the next EXEC fails with a WatchError).
++   * - The ready check (`enableReadyCheck`) also requires the server to report
++   *   `role:master`, using the INFO reply it already fetches. A connection
++   *   that lands on a replica (e.g. while DNS still points at the old node)
++   *   is closed and retried with `retryStrategy`; commands wait in the offline
++   *   queue, bounded by `maxRetriesPerRequest`.
++   *
++   * Nothing is added to the normal command path. A `reconnectOnError` that
++   * returns a truthy value for an error takes precedence. Ignored when
++   * `readOnly` is set and for Sentinel connections whose `role` is not
++   * `"master"` (Sentinel connections already verify the role on connect).
++   * Not supported for Cluster nodes.
++   *
++   * @default false
++   */
++  reconnectOnFailover?: boolean | undefined;
++
+   /**
+    * @default false
+    */
+@@ -382,6 +412,7 @@ export const DEFAULT_REDIS_OPTIONS: RedisOptions = {
+   lazyConnect: false,
+   keyPrefix: "",
+   reconnectOnError: null,
++  reconnectOnFailover: false,
+   readOnly: false,
+   stringNumbers: false,
+   protocol: 3,
+diff --git a/ioredis/lib/redis/event_handler.ts b/ioredis/lib/redis/event_handler.ts
+index d82fc23..9a9b0fe 100644
+--- a/ioredis/lib/redis/event_handler.ts
++++ b/ioredis/lib/redis/event_handler.ts
+@@ -262,7 +262,7 @@ export function connectHandler(self, flushOfflineQueue: () => void) {
+         }
+         if (err) {
+           self.recoverFromFatalError(err, err);
+-        } else if (self.connector.check(info)) {
++        } else if (self.connector.check(info) && self._isExpectedRole(info)) {
+           if (!finishHandshake()) {
+             return;
+           }
+diff --git a/ioredis/test/functional/reconnect_on_failover.ts b/ioredis/test/functional/reconnect_on_failover.ts
+new file mode 100644
+index 0000000..06b63fd
+--- /dev/null
++++ b/ioredis/test/functional/reconnect_on_failover.ts
+@@ -0,0 +1,299 @@
++import Redis from "../../lib/Redis";
++import Cluster from "../../lib/cluster";
++import { expect } from "chai";
++import MockServer from "../helpers/mock_server";
++
++const PORT = 30001;
++const READONLY = "READONLY You can't write against a read only replica.";
++
++/**
++ * A "primary endpoint" in front of a node that gets demoted during a
++ * failover: the demoted node keeps its existing connections open and rejects
++ * writes with READONLY. Each connection's role is fixed when it is accepted;
++ * `replicaConnections` makes the next N connections land on a replica too
++ * (the endpoint's DNS has not flipped to the new primary yet).
++ */
++function simulateFailoverEndpoint() {
++  const state = {
++    replicaConnections: 0,
++    connections: 0,
++    writes: [] as string[][],
++  };
++  const roleOf = new WeakMap<object, string>();
++  // Per connection: null outside MULTI, otherwise whether a queued command
++  // was rejected (which makes EXEC abort, as in Redis).
++  const txOf = new WeakMap<object, { failed: boolean } | null>();
++  const server = new MockServer(PORT, (argv, socket) => {
++    if (!roleOf.has(socket)) {
++      state.connections++;
++      roleOf.set(socket, state.replicaConnections-- > 0 ? "slave" : "master");
++    }
++    const role = roleOf.get(socket);
++    const tx = txOf.get(socket);
++    switch (String(argv[0]).toLowerCase()) {
++      case "info":
++        return `# Replication\r\nrole:${role}\r\n`;
++      case "get":
++        return tx ? MockServer.raw("+QUEUED\r\n") : argv[1];
++      case "multi":
++        txOf.set(socket, { failed: false });
++        return MockServer.raw("+OK\r\n");
++      case "exec":
++        txOf.set(socket, null);
++        if (!tx) {
++          return new Error("ERR EXEC without MULTI");
++        }
++        return tx.failed
++          ? new Error(
++              "EXECABORT Transaction discarded because of previous errors."
++            )
++          : [];
++      case "set":
++      case "hincrby":
++        state.writes.push(argv);
++        if (role !== "master") {
++          if (tx) {
++            tx.failed = true;
++          }
++          return new Error(READONLY);
++        }
++        return tx ? MockServer.raw("+QUEUED\r\n") : MockServer.raw(":1\r\n");
++    }
++  });
++  // The failover itself: nodes connected right now become replicas, and
++  // their connections stay open.
++  const demote = () => {
++    for (const socket of server.getAllClients()) {
++      roleOf.set(socket, "slave");
++    }
++  };
++  return { state, demote };
++}
++
++const fastRetry = () => 10;
++const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
++
++describe("reconnectOnFailover", () => {
++  // Make sure no client outlives its test and reconnects to the next mock.
++  const created: Redis[] = [];
++  const client = (options: ConstructorParameters<typeof Redis>[0]) => {
++    const redis = new Redis(options);
++    created.push(redis);
++    return redis;
++  };
++  afterEach(() => {
++    created.splice(0).forEach((redis) => redis.disconnect());
++  });
++
++  it("is off by default: READONLY is returned and the connection is kept", async () => {
++    const { state, demote } = simulateFailoverEndpoint();
++    const redis = client({ port: PORT, retryStrategy: fastRetry });
++    await redis.get("warm");
++    demote();
++    let closed = false;
++    redis.on("close", () => (closed = true));
++
++    const err = await redis.hincrby("cart", "x", 1).catch((e) => e);
++    expect(err).to.be.instanceOf(Error);
++    expect(err.message).to.eql(READONLY);
++    await sleep(50);
++    expect(closed).to.eql(false);
++    expect(state.connections).to.eql(1);
++    redis.disconnect();
++  });
++
++  it("does not check the role when disabled", async () => {
++    const { state } = simulateFailoverEndpoint();
++    state.replicaConnections = 1;
++    const redis = client({ port: PORT, retryStrategy: fastRetry });
++    expect(await redis.get("foo")).to.eql("foo");
++    expect(state.connections).to.eql(1);
++    redis.disconnect();
++  });
++
++  it("reconnects on READONLY and resends the write once a primary is reached", async () => {
++    const { state, demote } = simulateFailoverEndpoint();
++    const redis = client({
++      port: PORT,
++      retryStrategy: fastRetry,
++      reconnectOnFailover: true,
++    });
++    await redis.get("warm");
++
++    // Failover; the endpoint resolves to replicas for two more connections.
++    demote();
++    state.replicaConnections = 2;
++
++    let readyEvents = 0;
++    redis.on("ready", () => readyEvents++);
++    expect(await redis.hincrby("cart", "x", 1)).to.eql(1);
++
++    // The rejected write, then the resent one that succeeded.
++    expect(state.writes).to.have.lengthOf(2);
++    // Initial connection + two refused replicas + the new primary.
++    expect(state.connections).to.eql(4);
++    // Connections that landed on a replica never became "ready".
++    expect(readyEvents).to.eql(1);
++    redis.disconnect();
++  });
++
++  it("resends every in-flight write rejected with READONLY", async () => {
++    const { state, demote } = simulateFailoverEndpoint();
++    const redis = client({
++      port: PORT,
++      retryStrategy: fastRetry,
++      reconnectOnFailover: true,
++    });
++    await redis.get("warm");
++    demote();
++
++    const results = await Promise.all([
++      redis.hincrby("cart", "a", 1),
++      redis.hincrby("cart", "b", 1),
++      redis.hincrby("cart", "c", 1),
++    ]);
++    expect(results).to.eql([1, 1, 1]);
++    expect(state.writes).to.have.lengthOf(6);
++    redis.disconnect();
++  });
++
++  it("refuses to become ready on a replica at startup", async () => {
++    const { state } = simulateFailoverEndpoint();
++    state.replicaConnections = 2;
++    const redis = client({
++      port: PORT,
++      retryStrategy: fastRetry,
++      reconnectOnFailover: true,
++    });
++    expect(await redis.hincrby("cart", "x", 1)).to.eql(1);
++    expect(state.connections).to.eql(3);
++    expect(state.writes).to.have.lengthOf(1);
++    redis.disconnect();
++  });
++
++  it("rejects queued commands after maxRetriesPerRequest while only replicas are reachable", async () => {
++    const { state } = simulateFailoverEndpoint();
++    state.replicaConnections = 1000;
++    const redis = client({
++      port: PORT,
++      retryStrategy: fastRetry,
++      maxRetriesPerRequest: 2,
++      reconnectOnFailover: true,
++    });
++    const err = await redis.hincrby("cart", "x", 1).catch((e) => e);
++    expect(err.name).to.eql("MaxRetriesPerRequestError");
++    expect(state.writes).to.have.lengthOf(0);
++    redis.disconnect();
++  });
++
++  it("does not resend a write queued inside a pipelined MULTI", async () => {
++    const { state, demote } = simulateFailoverEndpoint();
++    const redis = client({
++      port: PORT,
++      retryStrategy: fastRetry,
++      reconnectOnFailover: true,
++    });
++    await redis.get("warm");
++    demote();
++
++    const err = await redis
++      .multi()
++      .set("foo", "bar")
++      .exec()
++      .catch((e) => e);
++    expect(err).to.be.instanceOf(Error);
++    expect(state.writes).to.have.lengthOf(1);
++    // Recovered onto the primary afterwards.
++    expect(await redis.hincrby("cart", "x", 1)).to.eql(1);
++    expect(state.connections).to.eql(2);
++    redis.disconnect();
++  });
++
++  it("does not resend a write issued inside multi({ pipeline: false })", async () => {
++    const { state, demote } = simulateFailoverEndpoint();
++    const redis = client({
++      port: PORT,
++      retryStrategy: fastRetry,
++      reconnectOnFailover: true,
++    });
++    await redis.get("warm");
++    demote();
++
++    redis.multi({ pipeline: false }).catch(() => {});
++    const setErr = await redis.set("foo", "bar").catch((e) => e);
++    redis.exec().catch(() => {});
++    expect(setErr).to.be.instanceOf(Error);
++    expect(setErr.message).to.eql(READONLY);
++    await sleep(50);
++    expect(state.writes).to.have.lengthOf(1);
++    redis.disconnect();
++  });
++
++  it("makes the next transaction fail when a WATCH is lost to the reconnect", async () => {
++    const { demote } = simulateFailoverEndpoint();
++    const redis = client({
++      port: PORT,
++      retryStrategy: fastRetry,
++      reconnectOnFailover: true,
++    });
++    await redis.get("warm");
++    await redis.watch("cart");
++    demote();
++    expect(await redis.hincrby("cart", "x", 1)).to.eql(1);
++
++    const err = await redis
++      .multi()
++      .set("cart", "y")
++      .exec()
++      .catch((e) => e);
++    expect(err).to.be.instanceOf(Error);
++    expect(err.name).to.eql("WatchError");
++    redis.disconnect();
++  });
++
++  it("lets a truthy reconnectOnError result take precedence", async () => {
++    const { state, demote } = simulateFailoverEndpoint();
++    const redis = client({
++      port: PORT,
++      retryStrategy: fastRetry,
++      reconnectOnFailover: true,
++      reconnectOnError: () => 1,
++    });
++    await redis.get("warm");
++    demote();
++    const err = await redis.hincrby("cart", "x", 1).catch((e) => e);
++    expect(err.message).to.eql(READONLY);
++    expect(state.writes).to.have.lengthOf(1);
++    redis.disconnect();
++  });
++
++  it("is ignored with readOnly", async () => {
++    const { state } = simulateFailoverEndpoint();
++    state.replicaConnections = 1;
++    const redis = client({
++      port: PORT,
++      retryStrategy: fastRetry,
++      readOnly: true,
++      reconnectOnFailover: true,
++    });
++    const err = await redis.hincrby("cart", "x", 1).catch((e) => e);
++    expect(err.message).to.eql(READONLY);
++    await sleep(50);
++    expect(state.connections).to.eql(1);
++    redis.disconnect();
++  });
++
++  it("is not passed on to Cluster nodes", () => {
++    const redisOptions = { reconnectOnFailover: true } as any;
++    const cluster = new Cluster([{ port: PORT }], {
++      lazyConnect: true,
++      redisOptions,
++    });
++    expect(cluster.options.redisOptions).to.not.have.property(
++      "reconnectOnFailover"
++    );
++    // The caller's object is not mutated.
++    expect(redisOptions.reconnectOnFailover).to.eql(true);
++    cluster.disconnect();
++  });
++});
+diff --git a/server.js b/server.js
+index 307a520..f256a3a 100644
+--- a/server.js
++++ b/server.js
+@@ -6,6 +6,8 @@ const PORT = Number(process.env.PORT || 8088)
+ const redis = new Redis({
+   host: process.env.REDIS_HOST || '127.0.0.1',
+   port: Number(process.env.REDIS_PORT || 6412),
++  // Follow failovers of the managed primary endpoint instead of writing to the demoted node.
++  reconnectOnFailover: true,
+ })
+ redis.on('error', (err) => log('WARN', `redis connection error: ${err.message}`))
+ 

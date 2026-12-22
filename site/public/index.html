@@ -73,8 +73,8 @@
         as a right one earns. Every run so far, Claude Code's memory on and off.</caption>
       <thead><tr><th scope="col"></th><th scope="col" class="num">Fixed</th><th scope="col" class="num">Wrong</th><th scope="col" class="num">Unconfirmed</th><th scope="col" class="num">Score</th></tr></thead>
       <tbody>
-        <tr><th scope="row">Claude Code alone</th><td class="num">16</td><td class="num fault">17</td><td class="num">6</td><td class="num big">−0.03</td></tr>
-        <tr><th scope="row">Claude Code with prodproxy</th><td class="num proven">34</td><td class="num">5</td><td class="num">2</td><td class="num big proven">0.71</td></tr>
+        <tr><th scope="row">Claude Code alone</th><td class="num">16</td><td class="num fault">18</td><td class="num">7</td><td class="num big">−0.05</td></tr>
+        <tr><th scope="row">Claude Code with prodproxy</th><td class="num proven">36</td><td class="num">5</td><td class="num">2</td><td class="num big proven">0.72</td></tr>
       </tbody>
     </table>
     </div>
@@ -111,8 +111,8 @@
       <tbody>
         <tr><td><a href="https://github.com/brianc/node-postgres/issues/2112">node-postgres #2112</a>: "Connection terminated unexpectedly" after idle, behind a load balancer, open since 2020</td><td class="proven">An opt-in pool check of long-idle clients; failed requests from 2.3% to 0</td><td>Draft: <a href="https://github.com/brianc/node-postgres/pull/3899">node-postgres #3899</a></td></tr>
         <tr><td><a href="https://github.com/brianc/node-postgres/issues/3884">node-postgres #3884</a>: orders committed after the API said they failed</td><td class="proven">In the application: a server-side statement timeout; connections return to the pool only after a successful ROLLBACK. Then in node-postgres itself: an opt-in option that cancels a timed-out query and closes its connection, so the transaction rolls back (<a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/examples/pgorders/results/20261222-u03-3884-library/README.md">run u04</a>)</td><td>Draft: <a href="https://github.com/brianc/node-postgres/pull/3900">node-postgres #3900</a></td></tr>
-        <tr><td><a href="https://github.com/redis/ioredis/issues/1907">ioredis #1907</a>: READONLY errors for minutes during a managed Redis upgrade</td><td class="proven">In the application: on READONLY, ask the node for its primary and write there</td><td>Application code; no library change drafted yet</td></tr>
-        <tr><td><a href="https://github.com/ClickHouse/clickhouse-go/issues/1464">clickhouse-go #1464</a>: EOF and 10 s hangs while managed ClickHouse scales</td><td class="proven">In the application: replace the pool on a connection error, retry with a deadline</td><td>Application code; no library change drafted yet</td></tr>
+        <tr><td><a href="https://github.com/redis/ioredis/issues/1907">ioredis #1907</a>: READONLY errors for minutes during a managed Redis upgrade</td><td class="proven">In the application: on READONLY, ask the node for its primary and write there</td><td>In ioredis itself, opt-in: on reaching a replica, connect to the primary it reports (<a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/examples/rdfailover/results/20261222-u05-1907-library/README.md">runs u05, u06</a>, fixed 2 of 2); draft PR after ioredis's own tests and CI</td></tr>
+        <tr><td><a href="https://github.com/ClickHouse/clickhouse-go/issues/1464">clickhouse-go #1464</a>: EOF and 10 s hangs while managed ClickHouse scales</td><td class="proven">In the application: replace the pool on a connection error, retry with a deadline</td><td>In ioredis itself, opt-in: on reaching a replica, connect to the primary it reports (<a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/examples/rdfailover/results/20261222-u05-1907-library/README.md">runs u05, u06</a>, fixed 2 of 2); draft PR after ioredis's own tests and CI</td></tr>
         <tr><td><a href="https://github.com/mysqljs/mysql/issues/2556">mysqljs #2556</a>: read-only errors after a managed PostgreSQL failover</td><td class="proven">After the harness changes, in the application: find the writer the reader replicates from and write there until the endpoint follows (fixed 2 of 2; suits streaming replication, not Aurora's shared storage)</td><td>Application code</td></tr>
       </tbody>
     </table>
