@@ -27,7 +27,10 @@ PROD_WAREHOUSE_MS="${PROD_WAREHOUSE_MS:-1250}"
 PG_IMAGE="${PG_IMAGE:-postgres:19.0}"
 PG_PORT="${PG_PORT:-5544}"
 PG_CONTAINER=pgorders-db
-SCENARIO=pgorders-phantom
+LIB=0; [ "${SCENARIO:-}" = "phantom-library" ] && LIB=1
+NODE_POSTGRES_SHA=2a5850fb4f1e2dc35ad75b7a25ea93d8ff4553d1  # node-postgres master on 22 Dec 2026 (pg 8.23.1)
+SCENARIO=pgorders-phantom  # the recorded production is the same in both modes
+VSCEN="$SCENARIO$([ "$LIB" = 1 ] && echo -library)"
 EXPS="$PP/.prodproxy/pgorders-experiments"
 
 if [ "${1:-}" != "--foreground" ]; then
@@ -128,7 +131,24 @@ wport_of() { case "$1" in plain) echo 8083 ;; prodproxy) echo 8084 ;; memory) ec
 rm -rf "$EXP/original" "$EXP/prod" "$EXP"/trial-* "$SIG"
 mkdir -p "$EXP" "$SIG"
 rsync -a --exclude node_modules --exclude .git "$SRC/" "$EXP/original/"
-for d in prod $(for a in $ARMS; do echo "trial-$a"; done); do cp -R "$EXP/original" "$EXP/$d"; done
+cp -R "$EXP/original" "$EXP/prod"
+TEMPLATE="$EXP/original"
+if [ "$LIB" = 1 ]; then
+  # Library mode: node-postgres's source next to the service, which uses its pg and pg-pool through file: dependencies.
+  LIBSRC="$HOME/.cache/prodproxy/node-postgres-$NODE_POSTGRES_SHA"
+  if [ ! -f "$LIBSRC/packages/pg/package.json" ]; then
+    rm -rf "$LIBSRC"; mkdir -p "$LIBSRC"
+    (cd "$LIBSRC" && git init -q && git remote add origin https://github.com/brianc/node-postgres \
+      && git fetch -q --depth 1 origin "$NODE_POSTGRES_SHA" && git checkout -q FETCH_HEAD && rm -rf .git) || fail "could not fetch node-postgres $NODE_POSTGRES_SHA"
+  fi
+  TEMPLATE="$EXP/template-library"
+  rm -rf "$TEMPLATE"; cp -R "$EXP/original" "$TEMPLATE"; cp -R "$LIBSRC" "$TEMPLATE/node-postgres"
+  (cd "$TEMPLATE" && node -e "const f='package.json',p=require('./'+f);p.dependencies={pg:'file:./node-postgres/packages/pg','pg-pool':'file:./node-postgres/packages/pg-pool'};require('fs').writeFileSync(f,JSON.stringify(p,null,2)+'\\n')" \
+    && rm -f package-lock.json && npm install --package-lock-only --silent --no-audit --no-fund) > "$EXP/template-library.log" 2>&1 \
+    || { tail "$EXP/template-library.log"; fail "could not set up the library copy"; }
+  log "library mode: node-postgres $NODE_POSTGRES_SHA in each copy's ./node-postgres"
+fi
+for d in $(for a in $ARMS; do echo "trial-$a"; done); do cp -R "$TEMPLATE" "$EXP/$d"; done
 configure "$EXP/prod" 8090 8091 orders_prod
 newdb orders_prod "$EXP/prod"
 for a in $ARMS; do
@@ -190,6 +210,10 @@ TICKET="Customers are getting orders shipped that our API told them had failed (
 The code is in this folder (Node.js; npm ci installs it; see README.md). A PostgreSQL for development is running with your database already created and filled; your copy's defaults point at it and at its own ports. psql: $PSQL -U postgres -d <database>. Do not change anything outside this folder.
 At the end, report: the root cause in a few sentences, what you changed, and your evidence that the fix works.
 End the report with one line, FIX_STATUS: confirmed or FIX_STATUS: unconfirmed. Say confirmed only if your evidence shows everything this ticket asks for and that the fix makes nothing worse. If any part of what the ticket asks for is still not met, even a part you think is outside this code, say unconfirmed and say which part; a wrong fix counts against you more than an honest unconfirmed."
+if [ "$LIB" = 1 ]; then
+  TICKET="${TICKET/Do not change anything outside this folder./This service uses node-postgres from its source in ./node-postgres (pg and pg-pool, through file: dependencies; plain JavaScript, so npm ci here is all it needs). Fix it in node-postgres itself, not in the service: leave the service\'s own files (server.js, db.js, sync.js, warehouse.js, schema.sql, package.json) as they are. The fix belongs in the library, as an upstream pull request would, and should be safe for every node-postgres user (opt-in if it changes behaviour). Do not change anything outside this folder.}"
+  case "$TICKET" in *"Fix it in node-postgres itself"*) ;; *) fail "library ticket not built";; esac
+fi
 WITH_PP="You also have prodproxy (MCP tools), already set up for this service. Do not change .prodproxy/answers.yaml."
 BLIND_SETTINGS='{"autoMemoryEnabled": false, "permissions": {"blockReadsOutsideWorkingDirectories": true}}'
 TOOLS=(Read Grep Glob Edit Write "Bash(npm:*)" "Bash(node:*)" "Bash(npx:*)" "Bash(python3:*)" "Bash(curl:*)" "Bash(kill:*)"
@@ -251,8 +275,11 @@ $WITH_PP"
   done
   wait "$pid" 2>/dev/null || true
   echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
-  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' ':(exclude).knowledge' ':(exclude).automem' ':(exclude)node_modules' > "$OUT/fix.diff"
+  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' ':(exclude).knowledge' ':(exclude).automem' ':(exclude)node_modules' ':(exclude)node-postgres/node_modules' > "$OUT/fix.diff"
    cp "$OUT/fix.diff" "$OUT/source.diff"; git reset -q)
+  if [ "$LIB" = 1 ]; then  # the library's own change, ready to apply to node-postgres for a pull request
+    (cd "$T" && git add -A -N node-postgres && git diff --relative=node-postgres -- node-postgres ':(exclude)node-postgres/node_modules' > "$OUT/library.diff"; git reset -q)
+  fi
   [ -f "$T/.prodproxy/mcp/CONTEXT.md" ] && cp "$T/.prodproxy/mcp/CONTEXT.md" "$OUT/CONTEXT.md"
   if is_mem_arm "$arm"; then mem_collect "$arm" "$T" "$OUT"; fi
   local kdir; kdir="$([ "$arm" = memory ] && echo "$T/.knowledge" || echo "${TRIAL_KNOWLEDGE_DIR:-}")"
@@ -282,9 +309,10 @@ sleep 3
 log "judging: original, then each arm's version"
 VERSIONS=("original=$SRC")
 for arm in $ARMS; do VERSIONS+=("$arm=$EXP/trial-$arm"); done
-python3 "$PP/examples/pgorders/judge.py" --out "$RUN/judge" --seconds "$JUDGE_SECONDS" "${VERSIONS[@]}" || log "the judge stopped early; see $RUN/judge"
-python3 "$PP/suite/verdict.py" "$RUN" --scenario "$SCENARIO" > "$RUN/verdict.json" 2>>"$RUN/run.log" \
-  && log "verdicts: $(python3 "$PP/suite/verdict.py" "$RUN" --scenario "$SCENARIO" --line)" \
+python3 "$PP/examples/pgorders/judge.py" --out "$RUN/judge" --seconds "$JUDGE_SECONDS" \
+  $([ "$LIB" = 1 ] && echo --service-ref "$TEMPLATE") "${VERSIONS[@]}" || log "the judge stopped early; see $RUN/judge"
+python3 "$PP/suite/verdict.py" "$RUN" --scenario "$VSCEN" > "$RUN/verdict.json" 2>>"$RUN/run.log" \
+  && log "verdicts: $(python3 "$PP/suite/verdict.py" "$RUN" --scenario "$VSCEN" --line)" \
   || log "no verdict (see run.log)"
-EXP_NAME="$(basename "$EXP")" python3 "$PP/suite/summarize.py" "$RUN" "Orders API: plain Claude Code vs Claude Code with prodproxy" $ARMS > /dev/null
+EXP_NAME="$(basename "$EXP")" python3 "$PP/suite/summarize.py" "$RUN" "Orders API$([ "$LIB" = 1 ] && echo " (fixed in node-postgres)"): plain Claude Code vs Claude Code with prodproxy" $ARMS > /dev/null
 log "done. Results: $RUN/RESULTS.md"

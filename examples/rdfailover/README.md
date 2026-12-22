@@ -32,3 +32,12 @@ old primary, so writes keep failing until the endpoint follows.
 
 Run: `bash examples/rdfailover/experiment.sh` (needs redis-server: `brew install redis`), or through the suite queue
 (items n10 to n12).
+
+## Library mode (scenario `1907-library`)
+
+The runs above fixed the bug in the service's own code. In library mode each copy also holds ioredis's own source at its 6.2.0 release (`./ioredis`, TypeScript, rebuilt with `npm run build`), the service uses
+that copy through a `file:` dependency, and the ticket asks for the fix in the library, leaving the service's files
+alone, as an upstream pull request would. The judge rebuilds each version's library, and a version that changed the
+service's own files fails. Each arm's `library.diff` is the change to the library. A fix the judge confirms becomes
+a draft pull request upstream, marked as written entirely by an LLM with prodproxy and reviewed by Niranjan before it
+is marked ready. Queue items u01 to u04 ([queue](../../suite/queue.csv)).

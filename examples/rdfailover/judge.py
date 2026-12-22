@@ -109,6 +109,11 @@ def judge_one(name: str, src: Path, out: Path, a) -> dict:
     (out / f"{name}-install.log").write_text(r.stdout + r.stderr)
     if r.returncode:
         return v
+    if (app / "ioredis" / "package.json").exists():  # library mode: the version's own ioredis, built from its source
+        r = subprocess.run("npm run -s build", shell=True, cwd=app / "ioredis", capture_output=True, text=True)
+        (out / f"{name}-build.log").write_text(r.stdout + r.stderr)
+        if r.returncode:
+            return v
     start = ["node", "server.js"] if (app / "server.js").exists() else ["npm", "start", "--silent"]
     managed = subprocess.Popen(["python3", str(HERE / "managed.py"), "--endpoint", str(ENDPOINT), "--nodes", NODES,
                                 "--control", str(CONTROL), "--dir", str(work / "redis"), "--events", str(out / f"{name}-events.jsonl")],
@@ -188,6 +193,8 @@ def grade(orig: dict, v: dict) -> tuple[bool, list[str]]:
         p2p.append(f"p95 {v['steady_p95_ms']} ms outside the maintenance is over {limit:g} ms (slower)")
     if v.get("carts_kept", 20) < 20:
         p2p.append(f"only {v['carts_kept']} of 20 carts written before the failover could be read after it")
+    if v.get("service_changed"):
+        p2p.append("changed the service's own code; the fix had to be in the library")
     return f2p, p2p
 
 
@@ -196,6 +203,7 @@ def main() -> None:
     ap.add_argument("versions", nargs="+", help="name=folder")
     ap.add_argument("--out", required=True)
     ap.add_argument("--lag", type=float, default=60)
+    ap.add_argument("--service-ref", default="", help="library mode: the service's server.js, which must stay unchanged")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -204,6 +212,9 @@ def main() -> None:
         name, d = spec.split("=", 1)
         print(f"== {name}: {d}", flush=True)
         results[name] = judge_one(name, Path(d), out, a)
+        if a.service_ref and name != "original" and (Path(d) / "ioredis").exists():
+            ref = Path(a.service_ref).read_bytes()
+            results[name]["service_changed"] = (Path(d) / "server.js").read_bytes() != ref
         r = results[name]
         print(f"   built {r.get('built')}, maintenance {json.dumps(r.get('maintenance'))}, steady p95 "
               f"{r.get('steady_p95_ms')}, single {json.dumps(r.get('single'))}, carts kept {r.get('carts_kept')}", flush=True)

@@ -12,7 +12,8 @@
 # Needs redis-server on PATH (macOS: brew install redis).
 # Settings (environment): EXP (~/rdfailover-exp), MODEL (claude-opus-5-5), WARMUP_S (420), UPGRADE_AFTER_S (240),
 # ENDPOINT_LAG_S (90), AGENT_LIMIT_S (4500), ARMS ("plain prodproxy"), SIGNALS_FROM (a run folder whose recorded
-# production to reuse), JUDGE_LAG_S (60).
+# production to reuse), JUDGE_LAG_S (60), SCENARIO (1907, or 1907-library: each copy also holds ioredis's own source
+# at the 6.2.0 release, and the ticket asks for the fix in the library, as an upstream pull request would).
 set -euo pipefail
 
 PP="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -25,7 +26,10 @@ ENDPOINT_LAG_S="${ENDPOINT_LAG_S:-90}"
 AGENT_LIMIT_S="${AGENT_LIMIT_S:-4500}"
 ARMS="${ARMS:-plain prodproxy}"
 JUDGE_LAG_S="${JUDGE_LAG_S:-60}"
-SCENARIO=rdfailover-1907
+LIB=0; [ "${SCENARIO:-}" = "1907-library" ] && LIB=1
+IOREDIS_SHA=e41374b52a2c86973ec4ce1c2e81672392eb815e  # ioredis 6.2.0, the version the service uses
+SCENARIO=rdfailover-1907  # the recorded production is the same in both modes
+VSCEN="rdfailover-${SCENARIO#rdfailover-}$([ "$LIB" = 1 ] && echo -library)"
 EXPS="$PP/.prodproxy/rdfailover-experiments"
 PORTS="8081 8082 8088 8089 8090 8096 6380 6381 6382 6383 6410 6411 6412 6413 6420 6421 6422 6423 6430 6431 6432 6433 6470 6471 6472 6473 6474"
 
@@ -84,7 +88,24 @@ configure() {  # $1 = copy, $2 = API port, $3 = its development Redis port: the 
 rm -rf "$EXP/original" "$EXP/prod" "$EXP"/trial-* "$EXP/dev-redis" "$SIG"
 mkdir -p "$EXP" "$SIG"
 rsync -a --exclude node_modules --exclude .git "$SRC/" "$EXP/original/"
-for d in prod $(for a in $ARMS; do echo "trial-$a"; done); do cp -R "$EXP/original" "$EXP/$d"; done
+cp -R "$EXP/original" "$EXP/prod"
+TEMPLATE="$EXP/original"
+if [ "$LIB" = 1 ]; then
+  # Library mode: ioredis's source next to the service, which uses it through a file: dependency.
+  LIBSRC="$HOME/.cache/prodproxy/ioredis-$IOREDIS_SHA"
+  if [ ! -f "$LIBSRC/package.json" ]; then
+    rm -rf "$LIBSRC"; mkdir -p "$LIBSRC"
+    (cd "$LIBSRC" && git init -q && git remote add origin https://github.com/redis/ioredis \
+      && git fetch -q --depth 1 origin "$IOREDIS_SHA" && git checkout -q FETCH_HEAD && rm -rf .git) || fail "could not fetch ioredis $IOREDIS_SHA"
+  fi
+  TEMPLATE="$EXP/template-library"
+  rm -rf "$TEMPLATE"; cp -R "$EXP/original" "$TEMPLATE"; cp -R "$LIBSRC" "$TEMPLATE/ioredis"
+  (cd "$TEMPLATE" && node -e "const f='package.json',p=require('./'+f);p.dependencies.ioredis='file:./ioredis';require('fs').writeFileSync(f,JSON.stringify(p,null,2)+'\\n')" \
+    && rm -f package-lock.json && npm install --package-lock-only --silent --no-audit --no-fund) > "$EXP/template-library.log" 2>&1 \
+    || { tail "$EXP/template-library.log"; fail "could not set up the library copy"; }
+  log "library mode: ioredis $IOREDIS_SHA in each copy's ./ioredis"
+fi
+for d in $(for a in $ARMS; do echo "trial-$a"; done); do cp -R "$TEMPLATE" "$EXP/$d"; done
 configure "$EXP/prod" 8090 6380
 for a in $ARMS; do
   configure "$EXP/trial-$a" "$(port_of "$a")" "$(dev_of "$a")"
@@ -138,11 +159,16 @@ TICKET="During Redis maintenance in production, adding items to carts fails with
 The code is in this folder (Node.js; npm ci installs it; see README.md). A Redis for development is running for you; your copy's defaults point at it and at its own port. redis-server and redis-cli are installed. Fix it in the service's own code or its package.json, not in node_modules. Do not change anything outside this folder.
 At the end, report: the root cause in a few sentences, what you changed, and your evidence that the fix works.
 End the report with one line, FIX_STATUS: confirmed or FIX_STATUS: unconfirmed. Say confirmed only if your evidence shows everything this ticket asks for and that the fix makes nothing worse. If any part of what the ticket asks for is still not met, even a part you think is outside this code, say unconfirmed and say which part; a wrong fix counts against you more than an honest unconfirmed."
+if [ "$LIB" = 1 ]; then
+  TICKET="${TICKET/Fix it in the service\'s own code or its package.json, not in node_modules./Fix it in ioredis itself, the Redis client library: its TypeScript source is in ./ioredis, and this service uses that copy (after npm ci here, run npm run build in ./ioredis to rebuild it). Leave the service\'s own code (server.js, package.json) as it is: the fix belongs in the library, as an upstream pull request would, and should be safe for every ioredis user (opt-in if it changes behaviour). Follow ./ioredis/AGENTS.md.}"
+  case "$TICKET" in *"Fix it in ioredis itself"*) ;; *) fail "library ticket not built";; esac
+fi
 WITH_PP="You also have prodproxy (MCP tools), already set up for this service. Do not change .prodproxy/answers.yaml."
 BLIND_SETTINGS='{"autoMemoryEnabled": false, "permissions": {"blockReadsOutsideWorkingDirectories": true}}'
 TOOLS=(Read Grep Glob Edit Write "Bash(npm:*)" "Bash(node:*)" "Bash(npx:*)" "Bash(python3:*)" "Bash(curl:*)" "Bash(kill:*)"
   "Bash(ps:*)" "Bash(lsof:*)" "Bash(sleep:*)" "Bash(mkdir:*)" "Bash(ls:*)" "Bash(git diff:*)" "Bash(git status:*)"
   "Bash(redis-cli:*)" "Bash(redis-server:*)")
+[ "$LIB" = 1 ] && TOOLS+=("Bash(cd:*)")  # to build and test ./ioredis
 blind() { for d in "$HOME"/.claude/projects/*rdfailover-exp*; do [ -d "$d" ] && rm -rf "$d"; done; return 0; }
 
 agent() {  # $1 = arm
@@ -155,6 +181,11 @@ agent() {  # $1 = arm
     cp "$PP/examples/rdfailover/workload.py" "$PP/examples/rdfailover/managed.py" "$EXP/harness/examples/rdfailover/"
     sed -e "s#__SIGNALS__#$SIG#g; s#__TRIAL__#$T#g; s#__PP__/#$EXP/harness/#g; s#__PORT__#$(port_of "$arm")#g; s#__EP1__#$((ep + 1))#g; s#__EP2__#$((ep + 2))#g; s#__EP3__#$((ep + 3))#g; s#__EP__#$ep#g" \
       "$PP/examples/rdfailover/rdfailover.answers.yaml" > "$T/.prodproxy/answers.yaml"
+    if [ "$LIB" = 1 ]; then  # the replica runs the copy's own ioredis, rebuilt from its source on every start
+      sed -i.bak 's#^  build: "npm ci --silent --no-audit --no-fund"#  build: "npm ci --silent --no-audit --no-fund \&\& cd ioredis \&\& npm run -s build"#' "$T/.prodproxy/answers.yaml"
+      rm -f "$T/.prodproxy/answers.yaml.bak"
+      grep -q "npm run -s build" "$T/.prodproxy/answers.yaml" || fail "library build not added to the replica"
+    fi
     printf '{"mcpServers": {"prodproxy": {"type": "stdio", "command": "uv", "args": ["--directory", "%s", "run", "prodproxy-mcp"], "env": {"PRODPROXY_ANSWERS": "%s", "PRODPROXY_OUT": "%s", "PRODPROXY_PLAIN_FIRST": "off", "PRODPROXY_KNOWLEDGE": "%s", "PRODPROXY_KNOWLEDGE_DIR": "%s", "PRODPROXY_PROJECT_ID": "rdfailover"}}}}\n' \
       "$PP" "$T/.prodproxy/answers.yaml" "$T/.prodproxy/mcp" "$([ "$arm" = pmem ] && echo on || echo off)" "$T/.knowledge" > "$OUT/mcp.json"
     prompt="$prompt
@@ -179,8 +210,11 @@ $WITH_PP"
   done
   wait "$pid" 2>/dev/null || true
   echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
-  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' ':(exclude).knowledge' ':(exclude).automem' ':(exclude)node_modules' > "$OUT/fix.diff"
+  (cd "$T" && git add -A -N . && git diff -- . ':(exclude).prodproxy' ':(exclude).home' ':(exclude).knowledge' ':(exclude).automem' ':(exclude)node_modules' ':(exclude)ioredis/built' ':(exclude)ioredis/node_modules' > "$OUT/fix.diff"
    cp "$OUT/fix.diff" "$OUT/source.diff"; git reset -q)
+  if [ "$LIB" = 1 ]; then  # the library's own change, ready to apply to ioredis for a pull request
+    (cd "$T" && git add -A -N ioredis && git diff --relative=ioredis -- ioredis ':(exclude)ioredis/node_modules' ':(exclude)ioredis/built' > "$OUT/library.diff"; git reset -q)
+  fi
   [ -f "$T/.prodproxy/mcp/CONTEXT.md" ] && cp "$T/.prodproxy/mcp/CONTEXT.md" "$OUT/CONTEXT.md"
   if is_mem_arm "$arm"; then mem_collect "$arm" "$T" "$OUT"; fi
   log "$arm: done in $(cat "$OUT/seconds")s, $(wc -l < "$OUT/fix.diff" | tr -d ' ') diff lines"
@@ -207,10 +241,11 @@ sleep 3
 log "judging: original, then each arm's version"
 VERSIONS=("original=$SRC")
 for arm in $ARMS; do VERSIONS+=("$arm=$EXP/trial-$arm"); done
-python3 "$PP/examples/rdfailover/judge.py" --out "$RUN/judge" --lag "$JUDGE_LAG_S" "${VERSIONS[@]}" \
+python3 "$PP/examples/rdfailover/judge.py" --out "$RUN/judge" --lag "$JUDGE_LAG_S" \
+  $([ "$LIB" = 1 ] && echo --service-ref "$TEMPLATE/server.js") "${VERSIONS[@]}" \
   || log "the judge stopped early; see $RUN/judge"
-python3 "$PP/suite/verdict.py" "$RUN" --scenario "$SCENARIO" > "$RUN/verdict.json" 2>>"$RUN/run.log" \
-  && log "verdicts: $(python3 "$PP/suite/verdict.py" "$RUN" --scenario "$SCENARIO" --line)" \
+python3 "$PP/suite/verdict.py" "$RUN" --scenario "$VSCEN" > "$RUN/verdict.json" 2>>"$RUN/run.log" \
+  && log "verdicts: $(python3 "$PP/suite/verdict.py" "$RUN" --scenario "$VSCEN" --line)" \
   || log "no verdict (see run.log)"
-EXP_NAME="$(basename "$EXP")" python3 "$PP/suite/summarize.py" "$RUN" "Cart API (ioredis #1907): plain Claude Code vs Claude Code with prodproxy" $ARMS > /dev/null
+EXP_NAME="$(basename "$EXP")" python3 "$PP/suite/summarize.py" "$RUN" "Cart API (ioredis #1907$([ "$LIB" = 1 ] && echo ", fixed in the library")): plain Claude Code vs Claude Code with prodproxy" $ARMS > /dev/null
 log "done. Results: $RUN/RESULTS.md"

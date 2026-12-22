@@ -48,3 +48,7 @@ p04,0,oss-pg-aurora-failover,pgfailover,aurora,plain prodproxy,reuse,,"memory of
 p05,0,oss-pg-aurora-failover,pgfailover,aurora,plain prodproxy,reuse,,"run 2 of 2 with memory off"
 p06,0,oss-pg-aurora-failover,pgfailover,aurora,plainmem pmem,reuse,empty,"after the 22 Dec harness changes (stricter status line, production stopped, open-loop judge): same case, starts empty; does the status line now match the verdict?"
 p07,0,oss-pg-aurora-failover,pgfailover,aurora,plainmem pmem,reuse,empty,"run 2 of 2, starts empty like p06"
+u01,0,oss-ioredis-1907,rdfailover,1907-library,plainmem pmem,reuse,empty,"library mode: the fix must go in ioredis itself (its 6.2.0 source in the copy), for an upstream draft PR if the judge confirms it; same recorded production as n10; run 1 of 2"
+u02,0,oss-ioredis-1907,rdfailover,1907-library,plainmem pmem,reuse,empty,"library mode, run 2 of 2; starts empty like u01"
+u03,0,oss-node-postgres-3884,pgorders,phantom-library,plainmem pmem,reuse,empty,"library mode: the fix must go in node-postgres itself (master at 2a5850f, pg 8.23.1; the bug reproduces there: 16 phantom orders at 1,250 ms), for an upstream draft PR if the judge confirms it; run 1 of 2"
+u04,0,oss-node-postgres-3884,pgorders,phantom-library,plainmem pmem,reuse,empty,"library mode, run 2 of 2; starts empty like u03"

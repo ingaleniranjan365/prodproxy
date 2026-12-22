@@ -66,3 +66,12 @@ Checked on 20 Dec 2026 with a stand-in agent, end to end:
 Files: [`workload.py`](workload.py) (production traffic, prodproxy's replay, the judge's runs; reconciliation finds
 phantom orders), [`judge.py`](judge.py), [`validation/`](validation/JUDGE.md) ([raw results](validation/judge.json)); the service's
 [`package.json`](service/package.json) and [`package-lock.json`](service/package-lock.json) pin `pg` 8.16.3, which has the bug.
+
+## Library mode (scenario `phantom-library`)
+
+The runs above fixed the bug in the service's own code. In library mode each copy also holds node-postgres's own source at master `2a5850f` (`./node-postgres`; the service uses its `pg` and `pg-pool`), the service uses
+that copy through a `file:` dependency, and the ticket asks for the fix in the library, leaving the service's files
+alone, as an upstream pull request would. The judge rebuilds each version's library, and a version that changed the
+service's own files fails. Each arm's `library.diff` is the change to the library. A fix the judge confirms becomes
+a draft pull request upstream, marked as written entirely by an LLM with prodproxy and reviewed by Niranjan before it
+is marked ready. Queue items u01 to u04 ([queue](../../suite/queue.csv)).

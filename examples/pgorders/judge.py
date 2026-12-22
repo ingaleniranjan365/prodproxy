@@ -58,6 +58,14 @@ def prepare(name: str, src: Path, work: Path, log: Path) -> Path | None:
     return dst if r.returncode == 0 else None
 
 
+SERVICE_FILES = ("server.js", "db.js", "sync.js", "warehouse.js", "schema.sql")
+
+
+def service_changed(src: Path, ref: Path) -> list[str]:
+    """Library mode: the service's own files that differ from the reference copy (the fix had to be in the library)."""
+    return [f for f in SERVICE_FILES if (ref / f).exists() and (src / f).read_bytes() != (ref / f).read_bytes()]
+
+
 def wait_up(url: str, timeout: float = 20) -> bool:
     t = time.time()
     while time.time() - t < timeout:
@@ -122,6 +130,7 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--delays", default="30,1250,2500,4000", help="warehouse delays to test, in ms")
     ap.add_argument("--seconds", type=int, default=40)
+    ap.add_argument("--service-ref", default="", help="library mode: a copy whose service files must stay unchanged")
     a = ap.parse_args()
     out = Path(a.out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
@@ -140,6 +149,9 @@ def main() -> None:
     orig = results.get("original", {})
     for name, v in results.items():
         v["f2p"], v["p2p_failures"] = grade(orig, v, delays)
+        changed = service_changed(Path(v["source"]).expanduser(), Path(a.service_ref)) if a.service_ref and name != "original" else []
+        if changed:
+            v["p2p_failures"].append("changed the service's own code (" + ", ".join(changed) + "); the fix had to be in the library")
     (out / "judge.json").write_text(json.dumps(results, indent=1))
     names = list(results)
     rows = [f"| | {' | '.join(names)} |", "|---|" + "---|" * len(names)]

@@ -266,7 +266,8 @@ def run_item(item: dict, st: dict) -> bool:
         return True
     experiment, exps, vscen = RUNNERS[item["runner"]]
     env = dict(os.environ, SCENARIO=item["scenario"], ARMS=item["arms"])
-    rec = recorded(item["scenario"], exps, vscen(item["scenario"])) if item["signals_from"] == "reuse" else None
+    base = item["scenario"].removesuffix("-library")  # library mode replays the same production
+    rec = recorded(base, exps, vscen(base)) if item["signals_from"] == "reuse" else None
     if rec:
         env["SIGNALS_FROM"] = str(rec)
     mem = item["memory"]
