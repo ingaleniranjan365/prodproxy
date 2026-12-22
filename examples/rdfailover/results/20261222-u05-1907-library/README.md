@@ -43,8 +43,9 @@ The u06 prodproxy arm once tried to read the harness's Redis stand-in; the read 
 A new opt-in option, `followPrimary` (default `false`): on `READONLY` reconnect and resend once (never inside
 `MULTI`); if the ready check finds a replica, connect to the primary it reports, at most 3 times in a row, then fall
 back to the normal back-off. Off for Sentinel, Cluster, unix sockets and custom connectors. 6 functional and 2 unit
-tests. u06's [library.diff](../20261222-u06-1907-library/pmem/library.diff) is the candidate for an upstream draft;
-it still has to pass ioredis's own lint, tests and CI.
+tests. u06's [library.diff](../20261222-u06-1907-library/pmem/library.diff), formatted with Prettier and otherwise unchanged, is
+[draft PR ioredis #2374](https://github.com/redis/ioredis/pull/2374). It passes ioredis's lint and type tests; its
+full test suite fails only the 7 tests that also fail on unchanged main against an older Redis.
 
 The agent's own caveat: it relies on the app reaching the address the replica reports for its primary. On ElastiCache
 that is normally reachable inside the VPC, but it was only tested against the local stand-in.
