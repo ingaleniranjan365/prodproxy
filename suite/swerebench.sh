@@ -146,7 +146,7 @@ for arm in arms:
                 if isinstance(c, dict) and c.get("type") == "tool_use":
                     name = c.get("name", "")
                     cmd = json.dumps(c.get("input", {}))
-                    if name in ("Edit", "Write", "MultiEdit", "NotebookEdit") or (name == "Bash" and re.search(r"sed -i|> *[\w./]+\.py|\btee\b|patch -p|git apply", cmd)):
+                    if name in ("Edit", "Write", "MultiEdit", "NotebookEdit") or (name == "Bash" and re.search(r"sed -i|perl -pi|\btee\b|patch -p|git apply|cat\s*>|>\s*[\w./-]+\.\w+|open\([^)]*['\\\"]w|write_text\(|\.write\(", cmd)):
                         edits += 1
                     if name.startswith("mcp__prodproxy"):
                         calls += 1
