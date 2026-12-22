@@ -28,7 +28,7 @@ PG_IMAGE="${PG_IMAGE:-postgres:19.0}"
 PG_PORT="${PG_PORT:-5544}"
 PG_CONTAINER=pgorders-db
 LIB=0; [ "${SCENARIO:-}" = "phantom-library" ] && LIB=1
-NODE_POSTGRES_SHA=2a5850fb4f1e2dc35ad75b7a25ea93d8ff4553d1  # node-postgres master on 22 Dec 2026 (pg 8.23.1)
+NODE_POSTGRES_SHA=2a5850fb0db18f5e40a642bbb4a4743de412ab54  # node-postgres master on 22 Dec 2026 (pg 8.23.1)
 SCENARIO=pgorders-phantom  # the recorded production is the same in both modes
 VSCEN="$SCENARIO$([ "$LIB" = 1 ] && echo -library)"
 EXPS="$PP/.prodproxy/pgorders-experiments"
