@@ -58,3 +58,4 @@ b01,0,oss-bullmq-5220,bqworker,5220,plainmem pmem,reuse,empty,"new case (BullMQ 
 b02,0,oss-bullmq-5220,bqworker,5220,plainmem pmem,reuse,empty,run 2 of 2; reuses b01's recorded production; starts empty like b01
 s00,0,swereb-07-2026,swereb,t01,plain prodproxy,live,off,"SWE-rebench control, task 1 of 20: the end-to-end check (download, both arms in the task's container, Harbor's verifier) before the other 19 are queued"
 s00b,0,swereb-07-2026,swereb,t01,plain prodproxy,live,off,"s00 again: its two attempts ran before the Claude Code token was saved; the end-to-end check for the SWE-rebench control"
+s00c,0,swereb-07-2026,swereb,t01,plain prodproxy,live,off,"s00b again: macOS's bash 3.2 stopped on an empty argument list; the end-to-end check for the SWE-rebench control"

@@ -77,7 +77,7 @@ EOF
   fi
   log "$arm: running"
   t0=$(date +%s)
-  harbor run -p "$TASK" -a claude-code -m "$MODEL" -e podman -n 1 -y -o "$OUT/harbor" --job-name job "${extra[@]}" \
+  harbor run -p "$TASK" -a claude-code -m "$MODEL" -e podman -n 1 -y -o "$OUT/harbor" --job-name job ${extra[@]+"${extra[@]}"} \
     > "$OUT/harbor.log" 2>&1 || log "$arm: harbor exited with an error (see $OUT/harbor.log)"
   echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
 done
