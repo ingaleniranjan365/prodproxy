@@ -214,7 +214,7 @@ def s_result(cx, t, dur):
         w = text(cx, "Attention", L, 420, 96, "PP Sans Semi", GREY, p)
         rect(cx, L - 4, 420 - 34, (w + 8) * q, 9, RED, p)
         text(cx, "Observability is all", L, 540, 96, "PP Sans XBold", INK, q)
-        text(cx, "your coding agent needs.", L, 650, 96, "PP Sans XBold", INK, q)
+        text(cx, "your AI agent needs.", L, 650, 96, "PP Sans XBold", INK, q)
         text(cx, "github.com/ingaleniranjan365/prodproxy", L, 760, 36, "PP Mono", GREY, q)
 
 

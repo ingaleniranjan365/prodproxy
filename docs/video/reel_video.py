@@ -110,7 +110,7 @@ def s_attention(cx, t):
         rect(cx, L - 6, 400 - 44, (w + 12) * ease((t - 0.6) / 0.3), 12, RED)
     pop(cx, t, 0.0, L + 300, 360, att)
     words(cx, "Observability is all", L, 560, 120, t, 1.1, 0.22)
-    words(cx, "your coding agent needs.", L, 700, 120, t, 1.75, 0.22)
+    words(cx, "your AI agent needs.", L, 700, 120, t, 1.75, 0.22)
 
 
 def chips(cx, t, items, y, start, color=INK, bg=(0.95, 0.95, 0.95)):
@@ -276,7 +276,7 @@ def s_cta(cx, t):
         rect(cx, L - 6, 300 - 36, w + 12, 10, RED)
     pop(cx, t, 0.0, L + 240, 270, att)
     pop(cx, t, 0.25, L + 600, 410, lambda: text(cx, "Observability is all", L, 430, 110))
-    pop(cx, t, 0.5, L + 600, 540, lambda: text(cx, "your coding agent needs.", L, 560, 110))
+    pop(cx, t, 0.5, L + 600, 540, lambda: text(cx, "your AI agent needs.", L, 560, 110))
     pop(cx, t, 1.2, L + 500, 700, lambda: (rect(cx, L, 650, 1240, 100, (0.95, 0.95, 0.95)), rect(cx, L, 650, 10, 100, INK),
                                            text(cx, "/plugin install prodproxy@prodproxy", L + 40, 718, 50, "PP Mono")))
     pop(cx, t, 1.7, L + 500, 860, lambda: text(cx, "github.com/ingaleniranjan365/prodproxy", L, 880, 54, "PP Sans Semi", GREY))

@@ -3,7 +3,7 @@
     <name>prodproxy</name>
     <vendor url="https://ingaleniranjan365.github.io/prodproxy/">Niranjan Ingale</vendor>
     <description><![CDATA[
-<p><b>Observability is all your coding agent needs.</b> prodproxy gives coding agents production's observability
+<p><b>Observability is all your AI agent needs.</b> prodproxy gives coding agents production's observability
 (traces, logs, metrics, a provider's incident log) and the data behind it (staging databases and pipelines),
 read-only and with personal values replaced. It runs a copy of your service on your machine, so the agent can
 reproduce a production bug, fix it, and prove the fix by replaying the same traffic and the same outage.</p>
