@@ -1,0 +1,30 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ingaleniranjan365/prodproxy",
+  "title": "prodproxy",
+  "description": "Production observability and data for coding agents, read-only; proves fixes by replaying outages.",
+  "websiteUrl": "https://ingaleniranjan365.github.io/prodproxy/",
+  "repository": {
+    "url": "https://github.com/ingaleniranjan365/prodproxy",
+    "source": "github"
+  },
+  "version": "0.2.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "prodproxy",
+      "version": "0.2.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

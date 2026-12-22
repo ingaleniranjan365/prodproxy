@@ -5,6 +5,7 @@ interview -> approved reads of logs, metrics, DB, traces -> SQLite -> replica + 
 from __future__ import annotations
 
 import argparse
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -306,6 +307,11 @@ def replay(rep: Replica, answers: dict, store: Store, out: Path, duration_s: int
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["mcp"]:  # `prodproxy mcp`: the MCP server, as MCP clients launch it from the registry (uvx prodproxy mcp)
+        from .mcp_server import main as mcp_main
+        sys.argv = [sys.argv[0], *sys.argv[2:]]
+        mcp_main()
+        return
     ap = argparse.ArgumentParser(prog="prodproxy")
     ap.add_argument("command", choices=["run", "collect", "context", "traces", "load", "discover", "knowledge", "review",
                                         "secure"])

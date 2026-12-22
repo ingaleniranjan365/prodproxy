@@ -1,5 +1,7 @@
 # prodproxy
 
+<!-- mcp-name: io.github.ingaleniranjan365/prodproxy -->
+
 ### ~~Attention~~ Observability is all your coding agent needs.
 
 **Website: [ingaleniranjan365.github.io/prodproxy](https://ingaleniranjan365.github.io/prodproxy/)**
@@ -9,9 +11,9 @@ metrics, a provider's incident log) and **the data behind it** (staging database
 of your service on your laptop, so the agent can reproduce the bug, fix it, and prove the fix under the same traffic
 and the same incident.
 
-[![prodproxy in 50 seconds: Attention, struck through; Observability is all your coding agent needs](docs/video/prodproxy-reel.png)](https://ingaleniranjan365.github.io/prodproxy/video/#prodproxy)
+![prodproxy in 50 seconds: Attention, struck through; Observability is all your coding agent needs. The real outage replayed on a laptop, the fix proven, and the scores](docs/video/prodproxy-reel.gif)
 
-*prodproxy in 50 seconds ([watch](https://ingaleniranjan365.github.io/prodproxy/video/#prodproxy), [download](docs/video/prodproxy-reel.mp4)). There are explainers for [LSM-DB](https://ingaleniranjan365.github.io/prodproxy/video/#lsmdb) and [otel-attach](https://ingaleniranjan365.github.io/prodproxy/video/#otel-attach) too.*
+*prodproxy in 50 seconds. With music: [on the website](https://ingaleniranjan365.github.io/prodproxy/) or [download the MP4](docs/video/prodproxy-reel.mp4). There are explainers for [LSM-DB](https://ingaleniranjan365.github.io/prodproxy/video/#lsmdb) and [otel-attach](https://ingaleniranjan365.github.io/prodproxy/video/#otel-attach) too.*
 
 A ticket said *"checkout hangs after a payment outage."* Claude Code, given only that ticket and prodproxy, replayed
 the recorded outage against a copy of checkout, found the root cause, fixed it, and proved the fix by replaying the

@@ -1,0 +1,70 @@
+name: Publish to PyPI and the MCP Registry
+
+# Runs when a GitHub release is published (tag vX.Y.Z). PyPI uses trusted publishing and the MCP Registry uses
+# GitHub OIDC, so no tokens are stored in this repository.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write  # PyPI trusted publishing and MCP Registry login
+      contents: read
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.28
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Check the versions agree
+        run: |
+          set -euo pipefail
+          py=$(python3 -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          sj=$(python3 -c "import json;d=json.load(open('server.json'));print(d['version'])")
+          pk=$(python3 -c "import json;d=json.load(open('server.json'));print(d['packages'][0]['version'])")
+          echo "pyproject $py, server.json $sj, package $pk, ref $GITHUB_REF_NAME"
+          [ "$py" = "$sj" ] && [ "$py" = "$pk" ] || { echo "versions differ"; exit 1; }
+          if [ "${{ github.event_name }}" = release ]; then [ "$GITHUB_REF_NAME" = "v$py" ] || { echo "tag is not v$py"; exit 1; }; fi
+          grep -q "mcp-name: $(python3 -c "import json;print(json.load(open('server.json'))['name'])")" README.md
+
+      - name: Test
+        run: |
+          uv sync -q
+          for t in tests/test_*.py; do uv run python -W ignore "$t"; done
+
+      - name: Build
+        run: uv build
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" "$archive"
+          tar xzf "$archive" mcp-publisher
+
+      - name: Wait until PyPI serves this version
+        timeout-minutes: 10
+        run: |
+          v=$(python3 -c "import json;print(json.load(open('server.json'))['version'])")
+          until curl -sf "https://pypi.org/pypi/prodproxy/$v/json" >/dev/null; do sleep 15; done
+
+      - name: Publish to the MCP Registry
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
