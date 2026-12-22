@@ -74,11 +74,14 @@ RUNNERS = {
     "bqworker": (os.environ.get("SUITE_EXPERIMENT") or str(PP / "examples/bqworker/experiment.sh"),
                  Path(os.environ.get("SUITE_EXPERIMENTS_DIR") or PP / ".prodproxy" / "bqworker-experiments"),
                  lambda sc: f"bqworker-{sc}"),
+    "swereb": (os.environ.get("SUITE_EXPERIMENT") or str(PP / "suite/swerebench.sh"),
+               Path(os.environ.get("SUITE_EXPERIMENTS_DIR") or PP / ".prodproxy" / "swereb-experiments"),
+               lambda sc: f"swereb-{sc}"),
 }
 # Programs a case needs on this machine beyond what every harness checks. An item whose runner lacks one waits (it
 # isn't counted as a failure) and is tried again later, so installing the program is enough to let it run.
 PREREQS = {"pgpooler": ["pgbouncer"], "rdfailover": ["redis-server"], "chscale": ["go", "clickhouse"],
-           "pgfailover": ["initdb", "pg_ctl", "pg_basebackup", "postgres"], "bqworker": ["redis-server"]}
+           "pgfailover": ["initdb", "pg_ctl", "pg_basebackup", "postgres"], "bqworker": ["redis-server"], "swereb": ["podman"]}
 INSTALL = {"pgfailover": "brew install postgresql@17 && brew link --force postgresql@17"}
 sys.path.insert(0, str(PP / "suite"))
 import verdict  # noqa: E402
@@ -104,7 +107,7 @@ def save(st: dict) -> None:
 
 
 def busy() -> bool:
-    r = subprocess.run(["pgrep", "-f", "examples/(lsmdb|pgorders|pgidle|pgpooler|rdfailover|chscale|pgfailover|bqworker)/(batch|experiment).sh --foreground"], capture_output=True)
+    r = subprocess.run(["pgrep", "-f", "(examples/(lsmdb|pgorders|pgidle|pgpooler|rdfailover|chscale|pgfailover|bqworker)/(batch|experiment)|suite/swerebench).sh --foreground"], capture_output=True)
     return r.returncode == 0
 
 

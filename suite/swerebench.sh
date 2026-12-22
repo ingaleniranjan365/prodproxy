@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# SWE-rebench control: one task from the July 2026 split (issues after the model's training cutoff, the way the
+# K Prize builds its test set), solved by Claude Code without and with prodproxy, and graded by the task's own tests.
+# Harbor runs each arm in the task's container under Podman; its verifier applies the task's tests and writes a reward.
+#
+#   SCENARIO=t01 RUN=<run folder> [ARMS="plain prodproxy"] bash suite/swerebench.sh --foreground
+#
+# SCENARIO tNN picks the NN-th task of the split in a fixed shuffled order, so every machine picks the same tasks.
+# Writes what the suite runner reads: judge/judge.json, <arm>/{session.jsonl,report.md,seconds}, verdict.json, RESULTS.md.
+# Needs: podman with compose, and a Claude Code token from `claude setup-token` in $TOKEN_FILE (it uses the
+# subscription, not an API key). Installs Harbor with uv if it is missing.
+set -euo pipefail
+
+PP="$(cd "$(dirname "$0")/.." && pwd)"
+DATASET="${SWEREB_DATASET:-ibragim-badertdinov/swe-rebench-07-2026}"
+MODEL="${MODEL:-anthropic/claude-opus-5-5}"
+ARMS="${ARMS:-plain prodproxy}"
+CACHE="${SWEREB_CACHE:-$HOME/.cache/prodproxy/swereb}"
+TOKEN_FILE="${CLAUDE_OAUTH_TOKEN_FILE:-$HOME/.config/prodproxy/claude-oauth-token}"
+PRODPROXY_VERSION="${PRODPROXY_VERSION:-0.2.1}"
+SCENARIO="${SCENARIO:?SCENARIO=tNN is required}"
+RUN="${RUN:?RUN is required}"
+
+log() { echo "[$(date +%H:%M:%S)] $*"; }
+fail() { log "FAILED: $*"; exit 1; }
+
+# Checks that fail fast, before anything slow starts
+export PATH="$HOME/.local/bin:$PATH"
+command -v podman >/dev/null || fail "podman is not installed"
+podman info >/dev/null 2>&1 || fail "podman isn't running: start it with 'podman machine start'"
+podman compose version >/dev/null 2>&1 || command -v podman-compose >/dev/null || fail "Harbor needs 'podman compose' or podman-compose"
+if ! command -v harbor >/dev/null; then
+  log "installing Harbor"
+  uv tool install -q harbor || fail "could not install Harbor with uv"
+fi
+[ -s "$TOKEN_FILE" ] || fail "no Claude Code token in $TOKEN_FILE: run 'claude setup-token' and save the token there"
+free_gb=$(df -Pk "$HOME" | awk 'NR==2 {print int($4 / 1048576)}')
+[ "$free_gb" -ge "${SWEREB_MIN_FREE_GB:-20}" ] || fail "only ${free_gb} GB free; each task's image needs a few GB"
+[[ "$SCENARIO" =~ ^t[0-9]+$ ]] || fail "SCENARIO must look like t01, not $SCENARIO"
+
+mkdir -p "$RUN/judge" "$CACHE"
+if [ ! -f "$CACHE/.downloaded" ]; then
+  log "downloading $DATASET"
+  harbor download "$DATASET" -o "$CACHE/tasks" > "$CACHE/download.log" 2>&1 || fail "could not download $DATASET (see $CACHE/download.log)"
+  touch "$CACHE/.downloaded"
+fi
+TASK=$(python3 - "$CACHE/tasks" "$SCENARIO" <<'EOF'
+import random, sys
+from pathlib import Path
+tasks = sorted(str(p.parent) for p in Path(sys.argv[1]).rglob("task.toml"))
+random.Random(20261222).shuffle(tasks)
+n = int(sys.argv[2][1:])
+if not 1 <= n <= len(tasks):
+    sys.exit(f"the split has {len(tasks)} tasks; {sys.argv[2]} is out of range")
+print(tasks[n - 1])
+EOF
+) || fail "could not pick task $SCENARIO"
+log "task $SCENARIO: $(basename "$TASK")"
+echo "$TASK" > "$RUN/task.txt"
+
+before=$(podman images -q | sort -u)
+export CLAUDE_CODE_OAUTH_TOKEN CLAUDE_FORCE_OAUTH=1
+CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")"
+
+for arm in $ARMS; do
+  OUT="$RUN/$arm"
+  mkdir -p "$OUT"
+  extra=()
+  if [ "$arm" = prodproxy ]; then
+    # prodproxy as a user would have it: its MCP server from PyPI, run by uv. uv goes into /tmp, so the project's
+    # own Python environment is untouched.
+    cat > "$OUT/mcp.json" <<EOF
+{"mcpServers": {"prodproxy": {"type": "stdio", "command": "sh", "args": ["-c",
+  "export PATH=/tmp/uvpkg/bin:\$PATH; command -v uvx >/dev/null 2>&1 || python3 -m pip install -q --target /tmp/uvpkg uv >/dev/null 2>&1; PRODPROXY_PROJECT_DIR=\$PWD PRODPROXY_PLAIN_FIRST=off exec uvx -q --from prodproxy==$PRODPROXY_VERSION prodproxy-mcp"]}}}
+EOF
+    extra=(--mcp-config "$OUT/mcp.json")
+  fi
+  log "$arm: running"
+  t0=$(date +%s)
+  harbor run -p "$TASK" -a claude-code -m "$MODEL" -e podman -n 1 -y -o "$OUT/harbor" --job-name job "${extra[@]}" \
+    > "$OUT/harbor.log" 2>&1 || log "$arm: harbor exited with an error (see $OUT/harbor.log)"
+  echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
+done
+
+after=$(podman images -q | sort -u)
+new=$(comm -13 <(echo "$before") <(echo "$after") | grep . || true)
+[ -n "$new" ] && podman rmi -f $new >/dev/null 2>&1 || true
+
+python3 - "$RUN" "$ARMS" "$DATASET" "$TASK" <<'EOF'
+import json, os, re, shutil, sys
+from pathlib import Path
+run, arms, dataset, task = Path(sys.argv[1]), sys.argv[2].split(), sys.argv[3], Path(sys.argv[4])
+token = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+judged = {"original": {"built": True, "f2p": False, "note": "SWE-rebench validated that the task's tests fail before the fix"}}
+rows, missing = [], []
+for arm in arms:
+    out = run / arm
+    trials = sorted(p.parent for p in (out / "harbor").rglob("result.json") if (p.parent / "agent").is_dir())
+    trial = trials[-1] if trials else None
+    reward = None
+    if trial:
+        rt = trial / "verifier" / "reward.txt"
+        if rt.exists():
+            try:
+                reward = float(rt.read_text().strip())
+            except ValueError:
+                pass
+        stream = trial / "agent" / "claude-code.txt"
+        if stream.exists():
+            shutil.copy(stream, out / "session.jsonl")
+    edits = calls = 0
+    result_text, cost = "", None
+    sess = out / "session.jsonl"
+    if sess.exists():
+        for line in sess.read_text(errors="ignore").splitlines():
+            try:
+                e = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if e.get("type") == "result":
+                result_text, cost = str(e.get("result", "")), e.get("total_cost_usd")
+            content = (e.get("message") or {}).get("content") if isinstance(e.get("message"), dict) else None
+            for c in content if isinstance(content, list) else []:
+                if isinstance(c, dict) and c.get("type") == "tool_use":
+                    name = c.get("name", "")
+                    cmd = json.dumps(c.get("input", {}))
+                    if name in ("Edit", "Write", "MultiEdit", "NotebookEdit") or (name == "Bash" and re.search(r"sed -i|> *[\w./]+\.py|\btee\b|patch -p|git apply", cmd)):
+                        edits += 1
+                    if name.startswith("mcp__prodproxy"):
+                        calls += 1
+    if reward is None:
+        missing.append(arm)
+    # K Prize: a submission that changes nothing is a skip, not a wrong answer
+    status = "unconfirmed" if edits == 0 else "confirmed"
+    (out / "report.md").write_text(f"{result_text}\n\nFIX_STATUS: {status}\n")
+    judged[arm] = {"built": reward is not None, "f2p": bool(reward and reward >= 1), "p2p_failures": [],
+                   "reward": reward, "edits": edits, "prodproxy_calls": calls}
+    rows.append((arm, reward, edits, calls, cost, int((out / "seconds").read_text()) if (out / "seconds").exists() else 0))
+(run / "judge" / "judge.json").write_text(json.dumps(judged, indent=1))
+for p in run.rglob("*"):  # the token must never land in a result file
+    if p.is_file() and p.stat().st_size < 50_000_000 and token and token in p.read_text(errors="ignore"):
+        p.write_text(p.read_text(errors="ignore").replace(token, "<token>"))
+lines = [f"# SWE-rebench control: {task.name}", "", f"Dataset {dataset} (issues from July 2026, after the model's training cutoff).",
+         "Graded by the task's own tests in its container (Harbor verifier). A run that changes nothing counts as a skip.", "",
+         "| Arm | Reward | Edits | prodproxy calls | Minutes | Cost (USD) |", "|---|---|---|---|---|---|"]
+for arm, reward, edits, calls, cost, secs in rows:
+    lines.append(f"| {arm} | {'no result' if reward is None else reward} | {edits} | {calls if arm != 'plain' else 'n/a'} | {secs // 60} | {'' if cost is None else round(cost, 2)} |")
+(run / "RESULTS.md").write_text("\n".join(lines) + "\n")
+print("\n".join(lines))
+if missing:
+    sys.exit(f"no reward for {', '.join(missing)}: see <arm>/harbor.log")
+EOF
+
+python3 "$PP/suite/verdict.py" "$RUN" --scenario "swereb-$SCENARIO" > "$RUN/verdict.json" || fail "could not compute verdicts"
+log "done. Results: $RUN/RESULTS.md"

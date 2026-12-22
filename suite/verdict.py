@@ -126,7 +126,9 @@ def score_tracker(path: Path) -> None:
     for row in csv.DictReader(path.open()):
         if row.get("verdict") in ("", None):
             continue
-        n = by_arm.setdefault(row["arm"], {"fixed": 0, "wrong": 0, "unconfirmed": 0})
+        # the SWE-rebench control (ordinary, code-visible bugs) is scored on its own line, never mixed into the main score
+        arm = ("SWE-rebench control, " + row["arm"]) if row.get("case_id", "").startswith("swereb") else row["arm"]
+        n = by_arm.setdefault(arm, {"fixed": 0, "wrong": 0, "unconfirmed": 0})
         if row["verdict"] == "fixed":
             n["fixed"] += 1
         elif row["verdict"] in ("not_fixed", "regressed"):
