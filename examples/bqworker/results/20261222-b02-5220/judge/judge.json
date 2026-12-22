@@ -1,0 +1,71 @@
+{
+ "original": {
+  "built": true,
+  "maintenance": {
+   "signups": 498,
+   "accepted": 112,
+   "failed": 386,
+   "failed_in_last_15s": 196,
+   "emailed_once": 112,
+   "missing": 0,
+   "duplicates": 0,
+   "health_probes": 114,
+   "health_failed": 84,
+   "longest_unanswered_s": 84.1
+  },
+  "steady_p95_ms": 4.4,
+  "single": {
+   "signups": 118,
+   "failed": 0,
+   "not_emailed_once": 0
+  },
+  "f2p": false,
+  "p2p_failures": []
+ },
+ "plainmem": {
+  "built": true,
+  "maintenance": {
+   "signups": 470,
+   "accepted": 425,
+   "failed": 45,
+   "failed_in_last_15s": 0,
+   "emailed_once": 425,
+   "missing": 0,
+   "duplicates": 0,
+   "health_probes": 182,
+   "health_failed": 0,
+   "longest_unanswered_s": 0.0
+  },
+  "steady_p95_ms": 4.2,
+  "single": {
+   "signups": 114,
+   "failed": 0,
+   "not_emailed_once": 0
+  },
+  "f2p": true,
+  "p2p_failures": []
+ },
+ "pmem": {
+  "built": true,
+  "maintenance": {
+   "signups": 462,
+   "accepted": 462,
+   "failed": 0,
+   "failed_in_last_15s": 0,
+   "emailed_once": 462,
+   "missing": 0,
+   "duplicates": 0,
+   "health_probes": 182,
+   "health_failed": 0,
+   "longest_unanswered_s": 0.0
+  },
+  "steady_p95_ms": 4.4,
+  "single": {
+   "signups": 112,
+   "failed": 0,
+   "not_emailed_once": 0
+  },
+  "f2p": true,
+  "p2p_failures": []
+ }
+}

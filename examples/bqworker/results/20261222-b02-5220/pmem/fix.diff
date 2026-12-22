@@ -1,0 +1,85 @@
+diff --git a/server.js b/server.js
+index bdb9156..6c6a1ba 100644
+--- a/server.js
++++ b/server.js
+@@ -7,15 +7,23 @@ const { Queue, Worker } = require('bullmq');
+ const PORT = Number(process.env.PORT || 8089);
+ const MAIL_URL = process.env.MAIL_URL || 'http://127.0.0.1:7513';
+ 
+-// One Redis connection config for the whole service.
+-// Don't queue commands while Redis is unreachable: fail fast instead of piling up requests.
+-const connection = {
++const redisAddress = {
+   host: process.env.REDIS_HOST || '127.0.0.1',
+   port: Number(process.env.REDIS_PORT || 6513),
+-  maxRetriesPerRequest: null,
+-  enableOfflineQueue: false,
+ };
+ 
++// Producer (POST /signups): don't queue commands while Redis is unreachable; fail fast with a 503 instead of
++// piling up requests.
++const connection = { ...redisAddress, maxRetriesPerRequest: null, enableOfflineQueue: false };
++
++// Worker: MUST keep ioredis's offline queue on. With it off, every command issued while the connection is down
++// (e.g. during a managed-Redis failover) rejects at once with "Stream isn't writeable...", which BullMQ does not
++// treat as a connection error, so its fetch loop retries with no delay. That busy loop starves the event loop:
++// /health stops answering, ioredis never gets to reconnect, job locks aren't renewed, and the orchestrator kills
++// the process mid-job (so jobs whose email was already sent run again). With the offline queue on, the worker's
++// commands just wait for the reconnect.
++const workerConnection = { ...redisAddress, maxRetriesPerRequest: null, enableOfflineQueue: true };
++
+ function log(msg) {
+   process.stdout.write(`${new Date().toISOString()} ${msg}\n`);
+ }
+@@ -40,7 +48,9 @@ queue.on('error', (err) => logError('queue', err));
+ async function sendWelcome(email, jobId) {
+   const res = await fetch(`${MAIL_URL}/send`, {
+     method: 'POST',
+-    headers: { 'content-type': 'application/json' },
++    // A job that runs again (stalled after a crash or lost lock) reuses its key, so a provider that honours it
++    // sends the email once.
++    headers: { 'content-type': 'application/json', 'idempotency-key': `welcome-${jobId}` },
+     body: JSON.stringify({ to: email, template: 'welcome', ref: jobId }),
+     signal: AbortSignal.timeout(10_000),
+   });
+@@ -54,11 +64,30 @@ const worker = new Worker(
+     const id = await sendWelcome(job.data.email, job.id);
+     return { messageId: id };
+   },
+-  { connection, concurrency: 2 },
++  { connection: workerConnection, concurrency: 2 },
+ );
+ worker.on('error', (err) => logError('worker', err));
+ worker.on('failed', (job, err) => logError(`job ${job && job.id}`, err));
+ 
++// Managed-Redis failovers make the endpoint unreachable for ~2 s. With the producer's offline queue off, queue.add
++// rejects at once with "Stream isn't writeable" during that window; the command was never sent, so retrying it
++// can't create a duplicate job. Retry briefly until the connection is back, then give up with a 503. The normal
++// path is unchanged (first attempt, no wait). Errors where the command may have reached Redis are not retried.
++const ADD_DEADLINE_MS = 3000;
++const ADD_RETRY_MS = 50;
++const notSent = (err) => err && /enableOfflineQueue/.test(err.message || '');
++async function addWelcome(email) {
++  const deadline = Date.now() + ADD_DEADLINE_MS;
++  for (;;) {
++    try {
++      return await queue.add('welcome', { email }, { removeOnComplete: 1000, removeOnFail: 5000 });
++    } catch (err) {
++      if (!notSent(err) || Date.now() + ADD_RETRY_MS > deadline) throw err;
++      await new Promise((r) => setTimeout(r, ADD_RETRY_MS));
++    }
++  }
++}
++
+ function json(res, status, body) {
+   res.writeHead(status, { 'content-type': 'application/json' });
+   res.end(JSON.stringify(body));
+@@ -78,7 +107,7 @@ const server = http.createServer((req, res) => {
+       }
+       if (!email || !/^[^@\s]+@[^@\s]+$/.test(email)) return json(res, 400, { error: 'email required' });
+       try {
+-        const job = await queue.add('welcome', { email }, { removeOnComplete: 1000, removeOnFail: 5000 });
++        const job = await addWelcome(email);
+         log(`signup ${email} queued as job ${job.id}`);
+         json(res, 202, { queued: job.id });
+       } catch (err) {

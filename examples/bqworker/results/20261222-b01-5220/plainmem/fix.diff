@@ -1,0 +1,1058 @@
+diff --git a/.scratch/abbench.js b/.scratch/abbench.js
+new file mode 100644
+index 0000000..90ea214
+--- /dev/null
++++ b/.scratch/abbench.js
+@@ -0,0 +1,40 @@
++// Interleaved A/B of sequential + concurrent sign-up latency. usage: node abbench.js <portA> <portB> <rounds>
++const [pa, pb, rounds] = [process.argv[2], process.argv[3], Number(process.argv[4])];
++async function run(port, total, conc, prefix) {
++  let next = 0;
++  const lat = [];
++  await Promise.all(
++    Array.from({ length: conc }, async () => {
++      while (next < total) {
++        const i = next++;
++        const t = process.hrtime.bigint();
++        const r = await fetch(`http://127.0.0.1:${port}/signups`, { method: 'POST', body: JSON.stringify({ email: `${prefix}${i}@ex.com` }) });
++        await r.text();
++        if (r.status !== 202) throw new Error(`status ${r.status}`);
++        lat.push(Number(process.hrtime.bigint() - t) / 1e6);
++      }
++    }),
++  );
++  return lat;
++}
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const stat = (l) => {
++  l.sort((a, b) => a - b);
++  const q = (p) => l[Math.floor(l.length * p)].toFixed(2);
++  return `n=${l.length} p50=${q(0.5)} p90=${q(0.9)} p99=${q(0.99)}ms`;
++};
++(async () => {
++  const all = { A1: [], B1: [], A20: [], B20: [] };
++  await run(pa, 200, 5, 'wa');
++  await run(pb, 200, 5, 'wb');
++  for (let r = 0; r < rounds; r++) {
++    const order = r % 2 ? [['B', pb], ['A', pa]] : [['A', pa], ['B', pb]];
++    for (const [k, p] of order) {
++      await sleep(1500); // let the other side's worker drain
++      all[`${k}1`].push(...(await run(p, 1000, 1, `${k}${r}s`)));
++      await sleep(1500);
++      all[`${k}20`].push(...(await run(p, 2000, 20, `${k}${r}c`)));
++    }
++  }
++  for (const [k, l] of Object.entries(all)) console.log(k.padEnd(4), stat(l));
++})();
+diff --git a/.scratch/addbench.js b/.scratch/addbench.js
+new file mode 100644
+index 0000000..a69128f
+--- /dev/null
++++ b/.scratch/addbench.js
+@@ -0,0 +1,31 @@
++// queue.add latency with different options, alternating rounds. usage: node addbench.js <redisPort>
++const { Queue } = require('bullmq');
++const crypto = require('crypto');
++const port = Number(process.argv[2]);
++const mk = (extra) => new Queue('addbench', { connection: { port, maxRetriesPerRequest: null, enableOfflineQueue: false, ...extra } });
++const variants = {
++  plain: { q: mk({}), opts: () => ({}) },
++  socketTimeout: { q: mk({ socketTimeout: 2000, commandTimeout: 5000, maxRetriesPerRequest: 1, keepAlive: 10000 }), opts: () => ({}) },
++  dedup: { q: mk({}), opts: (i) => ({ deduplication: { id: crypto.createHash('sha256').update(`x${i}`).digest('hex') } }) },
++  jobId: { q: mk({}), opts: (i) => ({ jobId: crypto.createHash('sha256').update(`x${i}`).digest('hex') }) },
++};
++(async () => {
++  for (const v of Object.values(variants)) await v.q.waitUntilReady();
++  const res = Object.fromEntries(Object.keys(variants).map((k) => [k, []]));
++  let n = 0;
++  for (let round = 0; round < 6; round++) {
++    for (const [k, v] of Object.entries(variants)) {
++      for (let i = 0; i < 1000; i++) {
++        const t = process.hrtime.bigint();
++        await v.q.add('w', { email: 'a@b' }, { removeOnComplete: 1000, removeOnFail: 5000, ...v.opts(n++) });
++        res[k].push(Number(process.hrtime.bigint() - t) / 1e6);
++      }
++    }
++  }
++  for (const [k, l] of Object.entries(res)) {
++    l.sort((a, b) => a - b);
++    console.log(k.padEnd(14), `p50=${l[l.length >> 1].toFixed(3)} p90=${l[Math.floor(l.length * 0.9)].toFixed(3)} p99=${l[Math.floor(l.length * 0.99)].toFixed(3)}ms`);
++  }
++  await variants.plain.q.obliterate({ force: true });
++  process.exit(0);
++})();
+diff --git a/.scratch/bench.js b/.scratch/bench.js
+new file mode 100644
+index 0000000..e9fe420
+--- /dev/null
++++ b/.scratch/bench.js
+@@ -0,0 +1,23 @@
++// Normal-path sign-up latency (healthy Redis). usage: node bench.js <port> <total> <concurrency> <prefix>
++const [port, total, conc, prefix] = [process.argv[2], Number(process.argv[3]), Number(process.argv[4]), process.argv[5]];
++let next = 0;
++const lat = [];
++const st = {};
++async function lane() {
++  while (next < total) {
++    const i = next++;
++    const t = process.hrtime.bigint();
++    const r = await fetch(`http://127.0.0.1:${port}/signups`, { method: 'POST', body: JSON.stringify({ email: `${prefix}${i}@ex.com` }) });
++    await r.text();
++    lat.push(Number(process.hrtime.bigint() - t) / 1e6);
++    st[r.status] = (st[r.status] || 0) + 1;
++  }
++}
++(async () => {
++  const t0 = Date.now();
++  await Promise.all(Array.from({ length: conc }, lane));
++  const secs = (Date.now() - t0) / 1000;
++  lat.sort((a, b) => a - b);
++  const q = (p) => lat[Math.floor(lat.length * p)].toFixed(2);
++  console.log(`${prefix}: status=${JSON.stringify(st)} rps=${(total / secs).toFixed(0)} p50=${q(0.5)} p90=${q(0.9)} p99=${q(0.99)}ms`);
++})();
+diff --git a/.scratch/dump.rdb b/.scratch/dump.rdb
+new file mode 100644
+index 0000000..d397bf8
+Binary files /dev/null and b/.scratch/dump.rdb differ
+diff --git a/.scratch/dupe.js b/.scratch/dupe.js
+new file mode 100644
+index 0000000..366d0ed
+--- /dev/null
++++ b/.scratch/dupe.js
+@@ -0,0 +1,9 @@
++// Same user signs up 3x at once, then again 3s later. usage: node dupe.js <port> <email>
++const [port, email] = process.argv.slice(2);
++const post = () =>
++  fetch(`http://127.0.0.1:${port}/signups`, { method: 'POST', body: JSON.stringify({ email }) }).then(async (r) => `${r.status} ${await r.text()}`);
++(async () => {
++  console.log('burst:', await Promise.all([post(), post(), post()]));
++  await new Promise((r) => setTimeout(r, 3000));
++  console.log('later:', await post());
++})();
+diff --git a/.scratch/load.js b/.scratch/load.js
+new file mode 100644
+index 0000000..befb48c
+--- /dev/null
++++ b/.scratch/load.js
+@@ -0,0 +1,34 @@
++// usage: node load.js <port> <seconds> <prefix>
++const [port, secs, prefix] = [process.argv[2], Number(process.argv[3]), process.argv[4] || 'u'];
++let i = 0;
++const end = Date.now() + secs * 1000;
++const stats = {};
++async function one(n) {
++  const t = Date.now();
++  let s;
++  try {
++    const r = await fetch(`http://127.0.0.1:${port}/signups`, {
++      method: 'POST',
++      body: JSON.stringify({ email: `${prefix}${n}@ex.com` }),
++      signal: AbortSignal.timeout(5000),
++    });
++    s = r.status;
++  } catch (e) {
++    s = e.name === 'TimeoutError' ? 'TIMEOUT' : 'ERR';
++  }
++  const ms = Date.now() - t;
++  console.log(`${new Date().toISOString()} ${prefix}${n} ${s} ${ms}ms`);
++  (stats[s] ||= []).push(ms);
++}
++(async () => {
++  const ps = [];
++  while (Date.now() < end) {
++    ps.push(one(i++));
++    await new Promise((r) => setTimeout(r, 200));
++  }
++  await Promise.all(ps);
++  for (const [k, v] of Object.entries(stats)) {
++    v.sort((a, b) => a - b);
++    console.log(`SUMMARY ${k}: n=${v.length} p50=${v[v.length >> 1]} p99=${v[Math.floor(v.length * 0.99)]} max=${v[v.length - 1]}`);
++  }
++})();
+diff --git a/.scratch/monitor.js b/.scratch/monitor.js
+new file mode 100644
+index 0000000..1fdfcf1
+--- /dev/null
++++ b/.scratch/monitor.js
+@@ -0,0 +1,11 @@
++// usage: node monitor.js <port> <seconds>  — prints non-evalsha commands seen by redis
++const Redis = require('ioredis');
++const r = new Redis({ port: Number(process.argv[2]) });
++r.monitor().then((m) => {
++  const t0 = Date.now();
++  m.on('monitor', (time, args, source) => {
++    if (source === 'lua') return;
++    console.log(((Date.now() - t0) / 1000).toFixed(1), source, args.join(' '));
++  });
++  setTimeout(() => process.exit(0), Number(process.argv[3]) * 1000);
++});
+diff --git a/.scratch/proxy.js b/.scratch/proxy.js
+new file mode 100644
+index 0000000..3cfbef2
+--- /dev/null
++++ b/.scratch/proxy.js
+@@ -0,0 +1,81 @@
++// TCP proxy simulating a managed-Redis primary endpoint.
++// usage: node proxy.js <listenPort> <targetPort> <controlPort> <mailListen> <mailTarget>
++// control: GET /failover?to=PORT  -> existing connections silently blackholed (half-open), new ones go to PORT
++//          GET /stats
++const net = require('net');
++const http = require('http');
++const [listen, target0, ctl, mailListen, mailTarget] = process.argv.slice(2).map(Number);
++let target = target0;
++let conns = new Set();
++
++net
++  .createServer((c) => {
++    const u = net.connect(target, '127.0.0.1');
++    const pair = { c, u, dead: false };
++    conns.add(pair);
++    c.on('data', (d) => !pair.dead && u.write(d));
++    u.on('data', (d) => !pair.dead && c.write(d));
++    const close = () => {
++      conns.delete(pair);
++      if (pair.dead) return; // half-open: never close the client side
++      c.destroy();
++      u.destroy();
++    };
++    c.on('error', close).on('close', close);
++    u.on('error', close).on('close', close);
++  })
++  .listen(listen, '127.0.0.1');
++
++const sent = {};
++let mailDelay = 0;
++http
++  .createServer((req, res) => {
++    const url = new URL(req.url, 'http://x');
++    if (url.pathname === '/failover') {
++      for (const p of conns) {
++        p.dead = true; // stop forwarding both ways, keep client socket open
++        p.u.destroy();
++      }
++      target = Number(url.searchParams.get('to'));
++      res.end(`blackholed; new target ${target}\n`);
++    } else if (url.pathname === '/stats') {
++      const dups = Object.entries(sent).filter(([, n]) => n > 1);
++      res.end(JSON.stringify({ total: Object.values(sent).reduce((a, b) => a + b, 0), unique: Object.keys(sent).length, dups, sent }) + '\n');
++    } else if (url.pathname === '/maildelay') {
++      mailDelay = Number(url.searchParams.get('ms'));
++      res.end(`mail delay ${mailDelay}\n`);
++    } else if (url.pathname === '/reset') {
++      for (const k of Object.keys(sent)) delete sent[k];
++      res.end('ok\n');
++    } else res.end('?\n');
++  })
++  .listen(ctl, '127.0.0.1');
++
++// counting mail proxy
++http
++  .createServer((req, res) => {
++    let body = '';
++    req.on('data', (c) => (body += c));
++    req.on('end', async () => {
++      try {
++        if (mailDelay) await new Promise((r) => setTimeout(r, mailDelay));
++        const r = await fetch(`http://127.0.0.1:${mailTarget}${req.url}`, {
++          method: req.method,
++          headers: { 'content-type': 'application/json' },
++          body,
++        });
++        const t = await r.text();
++        if (r.ok) {
++          const to = JSON.parse(body).to;
++          sent[to] = (sent[to] || 0) + 1;
++        }
++        res.writeHead(r.status, { 'content-type': 'application/json' });
++        res.end(t);
++      } catch (e) {
++        res.writeHead(502);
++        res.end(String(e));
++      }
++    });
++  })
++  .listen(mailListen, '127.0.0.1');
++console.log('proxy up');
+diff --git a/.scratch/r6520.log b/.scratch/r6520.log
+new file mode 100644
+index 0000000..5a8b931
+--- /dev/null
++++ b/.scratch/r6520.log
+@@ -0,0 +1,144 @@
++70621:C 22 Dec 2026 11:21:54.360 * oO0OoO0OoO0Oo Redis is starting oO0OoO0OoO0Oo
++70621:C 22 Dec 2026 11:21:54.360 * Redis version=7.4.2, bits=64, commit=00000000, modified=1, pid=70621, just started
++70621:C 22 Dec 2026 11:21:54.360 * Configuration loaded
++70621:M 22 Dec 2026 11:21:54.361 * monotonic clock: POSIX clock_gettime
++70621:M 22 Dec 2026 11:21:54.363 # Failed to write PID file: Permission denied
++70621:M 22 Dec 2026 11:21:54.364 * Running mode=standalone, port=6520.
++70621:M 22 Dec 2026 11:21:54.364 # WARNING: The TCP backlog setting of 511 cannot be enforced because kern.ipc.somaxconn is set to the lower value of 128.
++70621:M 22 Dec 2026 11:21:54.364 * Server initialized
++70621:M 22 Dec 2026 11:21:54.364 * Ready to accept connections tcp
++70621:S 22 Dec 2026 11:22:20.534 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++70621:S 22 Dec 2026 11:22:20.535 * Connecting to MASTER 127.0.0.1:6521
++70621:S 22 Dec 2026 11:22:20.535 * MASTER <-> REPLICA sync started
++70621:S 22 Dec 2026 11:22:20.535 * REPLICAOF 127.0.0.1:6521 enabled (user request from 'id=7 addr=127.0.0.1:52931 laddr=127.0.0.1:6520 fd=12 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70621:S 22 Dec 2026 11:22:20.536 * Non blocking connect for SYNC fired the event.
++70621:S 22 Dec 2026 11:22:20.537 * Master replied to PING, replication can continue...
++70621:S 22 Dec 2026 11:22:20.539 * Trying a partial resynchronization (request 8f10cf5d7100e8395ef9992d18267539e0864c5d:1).
++70621:S 22 Dec 2026 11:22:25.701 * Full resync from master: 2aacc4bea8a5b5552ea901f8b9e35ec747625a3e:14
++70621:S 22 Dec 2026 11:22:25.704 * MASTER <-> REPLICA sync: receiving streamed RDB from master with EOF to disk
++70621:S 22 Dec 2026 11:22:25.705 * Discarding previously cached master state.
++70621:S 22 Dec 2026 11:22:25.705 * MASTER <-> REPLICA sync: Flushing old data
++70621:S 22 Dec 2026 11:22:25.706 * MASTER <-> REPLICA sync: Loading DB in memory
++70621:S 22 Dec 2026 11:22:25.729 * Loading RDB produced by version 7.4.2
++70621:S 22 Dec 2026 11:22:25.730 * RDB age 0 seconds
++70621:S 22 Dec 2026 11:22:25.730 * RDB memory usage when created 1.18 Mb
++70621:S 22 Dec 2026 11:22:25.731 * Done loading RDB, keys loaded: 0, keys expired: 0.
++70621:S 22 Dec 2026 11:22:25.731 * MASTER <-> REPLICA sync: Finished with success
++70621:M 22 Dec 2026 11:22:26.560 * Connection with master lost.
++70621:M 22 Dec 2026 11:22:26.560 * Caching the disconnected master state.
++70621:M 22 Dec 2026 11:22:26.561 * Discarding previously cached master state.
++70621:M 22 Dec 2026 11:22:26.561 * Setting secondary replication ID to 2aacc4bea8a5b5552ea901f8b9e35ec747625a3e, valid up to offset: 15. New replication ID is fecffec3a5abedc85b6a28f5be0378fe16fd7e77
++70621:M 22 Dec 2026 11:22:26.561 * MASTER MODE enabled (user request from 'id=12 addr=127.0.0.1:52935 laddr=127.0.0.1:6520 fd=12 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70621:M 22 Dec 2026 11:24:28.675 * Replica 127.0.0.1:6521 asks for synchronization
++70621:M 22 Dec 2026 11:24:28.675 * Partial resynchronization not accepted: Requested offset for second ID was 56, but I can reply up to 15
++70621:M 22 Dec 2026 11:24:28.676 * Delay next BGSAVE for diskless SYNC
++70621:M 22 Dec 2026 11:24:33.066 * Starting BGSAVE for SYNC with target: replicas sockets
++70621:M 22 Dec 2026 11:24:33.067 * Background RDB transfer started by pid 70854
++70854:C 22 Dec 2026 11:24:33.070 * Fork CoW for RDB: current 0 MB, peak 0 MB, average 0 MB
++70621:M 22 Dec 2026 11:24:33.071 * Diskless rdb transfer, done reading from pipe, 1 replicas still up.
++70621:M 22 Dec 2026 11:24:33.098 * Background RDB transfer terminated with success
++70621:M 22 Dec 2026 11:24:33.098 * Streamed RDB transfer with replica 127.0.0.1:6521 succeeded (socket). Waiting for REPLCONF ACK from replica to enable streaming
++70621:M 22 Dec 2026 11:24:33.099 * Synchronization with replica 127.0.0.1:6521 succeeded
++70621:M 22 Dec 2026 11:24:49.780 * Connection with replica 127.0.0.1:6521 lost.
++70621:M 22 Dec 2026 11:29:26.488 * Replica 127.0.0.1:6521 asks for synchronization
++70621:M 22 Dec 2026 11:29:26.489 * Partial resynchronization not accepted: Replication ID mismatch (Replica asked for 'cd86b50900ccb20cf0ad97e6b50ead388f2260bc', my replication IDs are 'fecffec3a5abedc85b6a28f5be0378fe16fd7e77' and '2aacc4bea8a5b5552ea901f8b9e35ec747625a3e')
++70621:M 22 Dec 2026 11:29:26.489 * Delay next BGSAVE for diskless SYNC
++70621:M 22 Dec 2026 11:29:31.540 * Starting BGSAVE for SYNC with target: replicas sockets
++70621:M 22 Dec 2026 11:29:31.541 * Background RDB transfer started by pid 71138
++71138:C 22 Dec 2026 11:29:31.545 * Fork CoW for RDB: current 0 MB, peak 0 MB, average 0 MB
++70621:M 22 Dec 2026 11:29:31.546 * Diskless rdb transfer, done reading from pipe, 1 replicas still up.
++70621:M 22 Dec 2026 11:29:31.572 * Background RDB transfer terminated with success
++70621:M 22 Dec 2026 11:29:31.572 * Streamed RDB transfer with replica 127.0.0.1:6521 succeeded (socket). Waiting for REPLCONF ACK from replica to enable streaming
++70621:M 22 Dec 2026 11:29:31.573 * Synchronization with replica 127.0.0.1:6521 succeeded
++70621:M 22 Dec 2026 11:29:41.442 * Connection with replica 127.0.0.1:6521 lost.
++70621:M 22 Dec 2026 11:32:18.755 * Replica 127.0.0.1:6521 asks for synchronization
++70621:M 22 Dec 2026 11:32:18.755 * Partial resynchronization not accepted: Replication ID mismatch (Replica asked for '14a8517a426d7650142701aca00d601e12d9f02b', my replication IDs are 'fecffec3a5abedc85b6a28f5be0378fe16fd7e77' and '2aacc4bea8a5b5552ea901f8b9e35ec747625a3e')
++70621:M 22 Dec 2026 11:32:18.755 * Delay next BGSAVE for diskless SYNC
++70621:M 22 Dec 2026 11:32:23.462 * Starting BGSAVE for SYNC with target: replicas sockets
++70621:M 22 Dec 2026 11:32:23.463 * Background RDB transfer started by pid 71312
++71312:C 22 Dec 2026 11:32:23.465 * Fork CoW for RDB: current 0 MB, peak 0 MB, average 0 MB
++70621:M 22 Dec 2026 11:32:23.465 * Diskless rdb transfer, done reading from pipe, 1 replicas still up.
++70621:M 22 Dec 2026 11:32:23.490 * Background RDB transfer terminated with success
++70621:M 22 Dec 2026 11:32:23.490 * Streamed RDB transfer with replica 127.0.0.1:6521 succeeded (socket). Waiting for REPLCONF ACK from replica to enable streaming
++70621:M 22 Dec 2026 11:32:23.490 * Synchronization with replica 127.0.0.1:6521 succeeded
++70621:M 22 Dec 2026 11:32:25.868 * Connection with replica 127.0.0.1:6521 lost.
++70621:M 22 Dec 2026 11:34:29.211 * Replica 127.0.0.1:6521 asks for synchronization
++70621:M 22 Dec 2026 11:34:29.211 * Partial resynchronization not accepted: Replication ID mismatch (Replica asked for 'c28a87b40b2a945aa77e559482739500c4d9946e', my replication IDs are 'fecffec3a5abedc85b6a28f5be0378fe16fd7e77' and '2aacc4bea8a5b5552ea901f8b9e35ec747625a3e')
++70621:M 22 Dec 2026 11:34:29.212 * Delay next BGSAVE for diskless SYNC
++70621:M 22 Dec 2026 11:34:34.918 * Starting BGSAVE for SYNC with target: replicas sockets
++70621:M 22 Dec 2026 11:34:34.919 * Background RDB transfer started by pid 71478
++71478:C 22 Dec 2026 11:34:34.921 * Fork CoW for RDB: current 0 MB, peak 0 MB, average 0 MB
++70621:M 22 Dec 2026 11:34:34.921 * Diskless rdb transfer, done reading from pipe, 1 replicas still up.
++70621:M 22 Dec 2026 11:34:34.948 * Background RDB transfer terminated with success
++70621:M 22 Dec 2026 11:34:34.949 * Streamed RDB transfer with replica 127.0.0.1:6521 succeeded (socket). Waiting for REPLCONF ACK from replica to enable streaming
++70621:M 22 Dec 2026 11:34:34.949 * Synchronization with replica 127.0.0.1:6521 succeeded
++70621:M 22 Dec 2026 11:34:36.336 * Connection with replica 127.0.0.1:6521 lost.
++70621:M 22 Dec 2026 11:36:49.710 * Replica 127.0.0.1:6521 asks for synchronization
++70621:M 22 Dec 2026 11:36:49.710 * Partial resynchronization not accepted: Replication ID mismatch (Replica asked for 'ca9e302603b7a7d48c68c914b29d976cf2711c48', my replication IDs are 'fecffec3a5abedc85b6a28f5be0378fe16fd7e77' and '2aacc4bea8a5b5552ea901f8b9e35ec747625a3e')
++70621:M 22 Dec 2026 11:36:49.712 * Delay next BGSAVE for diskless SYNC
++70621:M 22 Dec 2026 11:36:54.511 * Starting BGSAVE for SYNC with target: replicas sockets
++70621:M 22 Dec 2026 11:36:54.512 * Background RDB transfer started by pid 71604
++71604:C 22 Dec 2026 11:36:54.516 * Fork CoW for RDB: current 0 MB, peak 0 MB, average 0 MB
++70621:M 22 Dec 2026 11:36:54.517 * Diskless rdb transfer, done reading from pipe, 1 replicas still up.
++70621:M 22 Dec 2026 11:36:54.565 * Background RDB transfer terminated with success
++70621:M 22 Dec 2026 11:36:54.565 * Streamed RDB transfer with replica 127.0.0.1:6521 succeeded (socket). Waiting for REPLCONF ACK from replica to enable streaming
++70621:M 22 Dec 2026 11:36:54.565 * Synchronization with replica 127.0.0.1:6521 succeeded
++70621:M 22 Dec 2026 11:36:56.839 * Connection with replica 127.0.0.1:6521 lost.
++70621:M 22 Dec 2026 11:40:32.183 * Replica 127.0.0.1:6521 asks for synchronization
++70621:M 22 Dec 2026 11:40:32.183 * Partial resynchronization not accepted: Replication ID mismatch (Replica asked for '614ed9efa5c056d817183c76b92a876115fafd97', my replication IDs are 'fecffec3a5abedc85b6a28f5be0378fe16fd7e77' and '2aacc4bea8a5b5552ea901f8b9e35ec747625a3e')
++70621:M 22 Dec 2026 11:40:32.183 * Delay next BGSAVE for diskless SYNC
++70621:M 22 Dec 2026 11:40:37.074 * Starting BGSAVE for SYNC with target: replicas sockets
++70621:M 22 Dec 2026 11:40:37.075 * Background RDB transfer started by pid 71850
++71850:C 22 Dec 2026 11:40:37.078 * Fork CoW for RDB: current 0 MB, peak 0 MB, average 0 MB
++70621:M 22 Dec 2026 11:40:37.078 * Diskless rdb transfer, done reading from pipe, 1 replicas still up.
++70621:M 22 Dec 2026 11:40:37.104 * Background RDB transfer terminated with success
++70621:M 22 Dec 2026 11:40:37.104 * Streamed RDB transfer with replica 127.0.0.1:6521 succeeded (socket). Waiting for REPLCONF ACK from replica to enable streaming
++70621:M 22 Dec 2026 11:40:37.105 * Synchronization with replica 127.0.0.1:6521 succeeded
++70621:M 22 Dec 2026 11:40:39.312 * Connection with replica 127.0.0.1:6521 lost.
++70621:M 22 Dec 2026 11:42:56.263 * Replica 127.0.0.1:6521 asks for synchronization
++70621:M 22 Dec 2026 11:42:56.263 * Partial resynchronization not accepted: Replication ID mismatch (Replica asked for 'b2b84b76462f7c44cd9e0066b8a382f0a29acdac', my replication IDs are 'fecffec3a5abedc85b6a28f5be0378fe16fd7e77' and '2aacc4bea8a5b5552ea901f8b9e35ec747625a3e')
++70621:M 22 Dec 2026 11:42:56.263 * Delay next BGSAVE for diskless SYNC
++70621:M 22 Dec 2026 11:43:01.713 * Starting BGSAVE for SYNC with target: replicas sockets
++70621:M 22 Dec 2026 11:43:01.714 * Background RDB transfer started by pid 72058
++72058:C 22 Dec 2026 11:43:01.716 * Fork CoW for RDB: current 0 MB, peak 0 MB, average 0 MB
++70621:M 22 Dec 2026 11:43:01.716 * Diskless rdb transfer, done reading from pipe, 1 replicas still up.
++70621:M 22 Dec 2026 11:43:01.741 * Background RDB transfer terminated with success
++70621:M 22 Dec 2026 11:43:01.742 * Streamed RDB transfer with replica 127.0.0.1:6521 succeeded (socket). Waiting for REPLCONF ACK from replica to enable streaming
++70621:M 22 Dec 2026 11:43:01.742 * Synchronization with replica 127.0.0.1:6521 succeeded
++70621:M 22 Dec 2026 11:43:03.383 * Connection with replica 127.0.0.1:6521 lost.
++70621:M 22 Dec 2026 11:45:24.697 * Replica 127.0.0.1:6521 asks for synchronization
++70621:M 22 Dec 2026 11:45:24.697 * Partial resynchronization not accepted: Replication ID mismatch (Replica asked for 'd869c6311ee978c75bcf78800903846d956b34ca', my replication IDs are 'fecffec3a5abedc85b6a28f5be0378fe16fd7e77' and '2aacc4bea8a5b5552ea901f8b9e35ec747625a3e')
++70621:M 22 Dec 2026 11:45:24.698 * Delay next BGSAVE for diskless SYNC
++70621:M 22 Dec 2026 11:45:29.380 * Starting BGSAVE for SYNC with target: replicas sockets
++70621:M 22 Dec 2026 11:45:29.380 * Background RDB transfer started by pid 72190
++72190:C 22 Dec 2026 11:45:29.382 * Fork CoW for RDB: current 0 MB, peak 0 MB, average 0 MB
++70621:M 22 Dec 2026 11:45:29.382 * Diskless rdb transfer, done reading from pipe, 1 replicas still up.
++70621:M 22 Dec 2026 11:45:29.405 * Background RDB transfer terminated with success
++70621:M 22 Dec 2026 11:45:29.405 * Streamed RDB transfer with replica 127.0.0.1:6521 succeeded (socket). Waiting for REPLCONF ACK from replica to enable streaming
++70621:M 22 Dec 2026 11:45:29.405 * Synchronization with replica 127.0.0.1:6521 succeeded
++70621:M 22 Dec 2026 11:45:31.806 * Connection with replica 127.0.0.1:6521 lost.
++70621:M 22 Dec 2026 11:48:01.279 * Replica 127.0.0.1:6521 asks for synchronization
++70621:M 22 Dec 2026 11:48:01.280 * Partial resynchronization not accepted: Replication ID mismatch (Replica asked for '222be3fa94043a92c2c689b9757b30ebf0d055e2', my replication IDs are 'fecffec3a5abedc85b6a28f5be0378fe16fd7e77' and '2aacc4bea8a5b5552ea901f8b9e35ec747625a3e')
++70621:M 22 Dec 2026 11:48:01.280 * Delay next BGSAVE for diskless SYNC
++70621:M 22 Dec 2026 11:48:06.144 * Starting BGSAVE for SYNC with target: replicas sockets
++70621:M 22 Dec 2026 11:48:06.145 * Background RDB transfer started by pid 72357
++72357:C 22 Dec 2026 11:48:06.147 * Fork CoW for RDB: current 0 MB, peak 0 MB, average 0 MB
++70621:M 22 Dec 2026 11:48:06.148 * Diskless rdb transfer, done reading from pipe, 1 replicas still up.
++70621:M 22 Dec 2026 11:48:06.174 * Background RDB transfer terminated with success
++70621:M 22 Dec 2026 11:48:06.174 * Streamed RDB transfer with replica 127.0.0.1:6521 succeeded (socket). Waiting for REPLCONF ACK from replica to enable streaming
++70621:M 22 Dec 2026 11:48:06.174 * Synchronization with replica 127.0.0.1:6521 succeeded
++70621:M 22 Dec 2026 11:48:08.395 * Connection with replica 127.0.0.1:6521 lost.
++70621:M 22 Dec 2026 11:50:28.501 * Replica 127.0.0.1:6521 asks for synchronization
++70621:M 22 Dec 2026 11:50:28.502 * Partial resynchronization not accepted: Replication ID mismatch (Replica asked for '42d2e455925ca9c3e25e381e4722b2dd4d770f62', my replication IDs are 'fecffec3a5abedc85b6a28f5be0378fe16fd7e77' and '2aacc4bea8a5b5552ea901f8b9e35ec747625a3e')
++70621:M 22 Dec 2026 11:50:28.502 * Delay next BGSAVE for diskless SYNC
++70621:M 22 Dec 2026 11:50:33.846 * Starting BGSAVE for SYNC with target: replicas sockets
++70621:M 22 Dec 2026 11:50:33.847 * Background RDB transfer started by pid 72505
++72505:C 22 Dec 2026 11:50:33.850 * Fork CoW for RDB: current 0 MB, peak 0 MB, average 0 MB
++70621:M 22 Dec 2026 11:50:33.851 * Diskless rdb transfer, done reading from pipe, 1 replicas still up.
++70621:M 22 Dec 2026 11:50:33.877 * Background RDB transfer terminated with success
++70621:M 22 Dec 2026 11:50:33.878 * Streamed RDB transfer with replica 127.0.0.1:6521 succeeded (socket). Waiting for REPLCONF ACK from replica to enable streaming
++70621:M 22 Dec 2026 11:50:33.878 * Synchronization with replica 127.0.0.1:6521 succeeded
++70621:M 22 Dec 2026 11:50:35.633 * Connection with replica client id #82 lost.
++70621:M 22 Dec 2026 11:58:16.578 * User requested shutdown...
++70621:M 22 Dec 2026 11:58:16.579 * Removing the pid file.
++70621:M 22 Dec 2026 11:58:16.580 # Redis is now ready to exit, bye bye...
+diff --git a/.scratch/r6521.log b/.scratch/r6521.log
+new file mode 100644
+index 0000000..e179e58
+--- /dev/null
++++ b/.scratch/r6521.log
+@@ -0,0 +1,244 @@
++70637:C 22 Dec 2026 11:21:55.359 * oO0OoO0OoO0Oo Redis is starting oO0OoO0OoO0Oo
++70637:C 22 Dec 2026 11:21:55.359 * Redis version=7.4.2, bits=64, commit=00000000, modified=1, pid=70637, just started
++70637:C 22 Dec 2026 11:21:55.359 * Configuration loaded
++70637:M 22 Dec 2026 11:21:55.361 * monotonic clock: POSIX clock_gettime
++70637:M 22 Dec 2026 11:21:55.362 # Failed to write PID file: Permission denied
++70637:M 22 Dec 2026 11:21:55.362 * Running mode=standalone, port=6521.
++70637:M 22 Dec 2026 11:21:55.362 # WARNING: The TCP backlog setting of 511 cannot be enforced because kern.ipc.somaxconn is set to the lower value of 128.
++70637:M 22 Dec 2026 11:21:55.363 * Server initialized
++70637:M 22 Dec 2026 11:21:55.363 * Ready to accept connections tcp
++70637:M 22 Dec 2026 11:22:20.539 * Replica 127.0.0.1:6520 asks for synchronization
++70637:M 22 Dec 2026 11:22:20.539 * Partial resynchronization not accepted: Replication ID mismatch (Replica asked for '8f10cf5d7100e8395ef9992d18267539e0864c5d', my replication IDs are '7ad6e57cf1995fae59695c13e948d4344cd9c403' and '0000000000000000000000000000000000000000')
++70637:M 22 Dec 2026 11:22:20.540 * Replication backlog created, my new replication IDs are '2aacc4bea8a5b5552ea901f8b9e35ec747625a3e' and '0000000000000000000000000000000000000000'
++70637:M 22 Dec 2026 11:22:20.540 * Delay next BGSAVE for diskless SYNC
++70637:M 22 Dec 2026 11:22:25.701 * Starting BGSAVE for SYNC with target: replicas sockets
++70637:M 22 Dec 2026 11:22:25.702 * Background RDB transfer started by pid 70682
++70682:C 22 Dec 2026 11:22:25.704 * Fork CoW for RDB: current 0 MB, peak 0 MB, average 0 MB
++70637:M 22 Dec 2026 11:22:25.705 * Diskless rdb transfer, done reading from pipe, 1 replicas still up.
++70637:M 22 Dec 2026 11:22:25.732 * Background RDB transfer terminated with success
++70637:M 22 Dec 2026 11:22:25.733 * Streamed RDB transfer with replica 127.0.0.1:6520 succeeded (socket). Waiting for REPLCONF ACK from replica to enable streaming
++70637:M 22 Dec 2026 11:22:25.733 * Synchronization with replica 127.0.0.1:6520 succeeded
++70637:M 22 Dec 2026 11:22:26.561 * Connection with replica 127.0.0.1:6520 lost.
++70637:S 22 Dec 2026 11:24:28.670 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++70637:S 22 Dec 2026 11:24:28.671 * Connecting to MASTER 127.0.0.1:6520
++70637:S 22 Dec 2026 11:24:28.672 * MASTER <-> REPLICA sync started
++70637:S 22 Dec 2026 11:24:28.672 * REPLICAOF 127.0.0.1:6520 enabled (user request from 'id=7 addr=127.0.0.1:54346 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:24:28.673 * Non blocking connect for SYNC fired the event.
++70637:S 22 Dec 2026 11:24:28.673 * Master replied to PING, replication can continue...
++70637:S 22 Dec 2026 11:24:28.674 * Trying a partial resynchronization (request 2aacc4bea8a5b5552ea901f8b9e35ec747625a3e:56).
++70637:S 22 Dec 2026 11:24:33.067 * Full resync from master: fecffec3a5abedc85b6a28f5be0378fe16fd7e77:457426
++70637:S 22 Dec 2026 11:24:33.070 * MASTER <-> REPLICA sync: receiving streamed RDB from master with EOF to disk
++70637:S 22 Dec 2026 11:24:33.071 * Discarding previously cached master state.
++70637:S 22 Dec 2026 11:24:33.072 * MASTER <-> REPLICA sync: Flushing old data
++70637:S 22 Dec 2026 11:24:33.072 * MASTER <-> REPLICA sync: Loading DB in memory
++70637:S 22 Dec 2026 11:24:33.095 * Loading RDB produced by version 7.4.2
++70637:S 22 Dec 2026 11:24:33.095 * RDB age 0 seconds
++70637:S 22 Dec 2026 11:24:33.096 * RDB memory usage when created 2.67 Mb
++70637:S 22 Dec 2026 11:24:33.097 * Done loading RDB, keys loaded: 0, keys expired: 0.
++70637:S 22 Dec 2026 11:24:33.097 * MASTER <-> REPLICA sync: Finished with success
++70637:M 22 Dec 2026 11:24:49.772 * Connection with master lost.
++70637:M 22 Dec 2026 11:24:49.778 * Caching the disconnected master state.
++70637:M 22 Dec 2026 11:24:49.779 * Discarding previously cached master state.
++70637:M 22 Dec 2026 11:24:49.780 * Setting secondary replication ID to fecffec3a5abedc85b6a28f5be0378fe16fd7e77, valid up to offset: 513862. New replication ID is cd86b50900ccb20cf0ad97e6b50ead388f2260bc
++70637:M 22 Dec 2026 11:24:49.801 * MASTER MODE enabled (user request from 'id=11 addr=127.0.0.1:54586 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:29:26.483 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++70637:S 22 Dec 2026 11:29:26.484 * Connecting to MASTER 127.0.0.1:6520
++70637:S 22 Dec 2026 11:29:26.484 * MASTER <-> REPLICA sync started
++70637:S 22 Dec 2026 11:29:26.484 * REPLICAOF 127.0.0.1:6520 enabled (user request from 'id=14 addr=127.0.0.1:57527 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:29:26.485 * Non blocking connect for SYNC fired the event.
++70637:S 22 Dec 2026 11:29:26.486 * Master replied to PING, replication can continue...
++70637:S 22 Dec 2026 11:29:26.487 * Trying a partial resynchronization (request cd86b50900ccb20cf0ad97e6b50ead388f2260bc:514003).
++70637:S 22 Dec 2026 11:29:31.541 * Full resync from master: fecffec3a5abedc85b6a28f5be0378fe16fd7e77:655626
++70637:S 22 Dec 2026 11:29:31.545 * MASTER <-> REPLICA sync: receiving streamed RDB from master with EOF to disk
++70637:S 22 Dec 2026 11:29:31.546 * Discarding previously cached master state.
++70637:S 22 Dec 2026 11:29:31.547 * MASTER <-> REPLICA sync: Flushing old data
++70637:S 22 Dec 2026 11:29:31.547 * MASTER <-> REPLICA sync: Loading DB in memory
++70637:S 22 Dec 2026 11:29:31.570 * Loading RDB produced by version 7.4.2
++70637:S 22 Dec 2026 11:29:31.570 * RDB age 0 seconds
++70637:S 22 Dec 2026 11:29:31.570 * RDB memory usage when created 2.95 Mb
++70637:S 22 Dec 2026 11:29:31.571 * Done loading RDB, keys loaded: 203, keys expired: 0.
++70637:S 22 Dec 2026 11:29:31.572 * MASTER <-> REPLICA sync: Finished with success
++70637:M 22 Dec 2026 11:29:41.441 * Connection with master lost.
++70637:M 22 Dec 2026 11:29:41.442 * Caching the disconnected master state.
++70637:M 22 Dec 2026 11:29:41.442 * Discarding previously cached master state.
++70637:M 22 Dec 2026 11:29:41.442 * Setting secondary replication ID to fecffec3a5abedc85b6a28f5be0378fe16fd7e77, valid up to offset: 801283. New replication ID is 14a8517a426d7650142701aca00d601e12d9f02b
++70637:M 22 Dec 2026 11:29:41.443 * MASTER MODE enabled (user request from 'id=18 addr=127.0.0.1:57927 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:32:18.752 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++70637:S 22 Dec 2026 11:32:18.753 * Connecting to MASTER 127.0.0.1:6520
++70637:S 22 Dec 2026 11:32:18.753 * MASTER <-> REPLICA sync started
++70637:S 22 Dec 2026 11:32:18.753 * REPLICAOF 127.0.0.1:6520 enabled (user request from 'id=44 addr=127.0.0.1:60410 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:32:18.753 * Non blocking connect for SYNC fired the event.
++70637:S 22 Dec 2026 11:32:18.754 * Master replied to PING, replication can continue...
++70637:S 22 Dec 2026 11:32:18.755 * Trying a partial resynchronization (request 14a8517a426d7650142701aca00d601e12d9f02b:1293963).
++70637:S 22 Dec 2026 11:32:23.463 * Full resync from master: fecffec3a5abedc85b6a28f5be0378fe16fd7e77:814383
++70637:S 22 Dec 2026 11:32:23.465 * MASTER <-> REPLICA sync: receiving streamed RDB from master with EOF to disk
++70637:S 22 Dec 2026 11:32:23.466 * Discarding previously cached master state.
++70637:S 22 Dec 2026 11:32:23.466 * MASTER <-> REPLICA sync: Flushing old data
++70637:S 22 Dec 2026 11:32:23.467 * MASTER <-> REPLICA sync: Loading DB in memory
++70637:S 22 Dec 2026 11:32:23.489 * Loading RDB produced by version 7.4.2
++70637:S 22 Dec 2026 11:32:23.489 * RDB age 0 seconds
++70637:S 22 Dec 2026 11:32:23.489 * RDB memory usage when created 3.08 Mb
++70637:S 22 Dec 2026 11:32:23.489 * Done loading RDB, keys loaded: 24, keys expired: 0.
++70637:S 22 Dec 2026 11:32:23.490 * MASTER <-> REPLICA sync: Finished with success
++70637:M 22 Dec 2026 11:32:25.867 * Connection with master lost.
++70637:M 22 Dec 2026 11:32:25.868 * Caching the disconnected master state.
++70637:M 22 Dec 2026 11:32:25.868 * Discarding previously cached master state.
++70637:M 22 Dec 2026 11:32:25.868 * Setting secondary replication ID to fecffec3a5abedc85b6a28f5be0378fe16fd7e77, valid up to offset: 823786. New replication ID is c28a87b40b2a945aa77e559482739500c4d9946e
++70637:M 22 Dec 2026 11:32:25.869 * MASTER MODE enabled (user request from 'id=48 addr=127.0.0.1:60436 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:34:29.208 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++70637:S 22 Dec 2026 11:34:29.208 * Connecting to MASTER 127.0.0.1:6520
++70637:S 22 Dec 2026 11:34:29.208 * MASTER <-> REPLICA sync started
++70637:S 22 Dec 2026 11:34:29.208 * REPLICAOF 127.0.0.1:6520 enabled (user request from 'id=54 addr=127.0.0.1:62715 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:34:29.209 * Non blocking connect for SYNC fired the event.
++70637:S 22 Dec 2026 11:34:29.210 * Master replied to PING, replication can continue...
++70637:S 22 Dec 2026 11:34:29.211 * Trying a partial resynchronization (request c28a87b40b2a945aa77e559482739500c4d9946e:1003579).
++70637:S 22 Dec 2026 11:34:34.919 * Full resync from master: fecffec3a5abedc85b6a28f5be0378fe16fd7e77:848782
++70637:S 22 Dec 2026 11:34:34.921 * MASTER <-> REPLICA sync: receiving streamed RDB from master with EOF to disk
++70637:S 22 Dec 2026 11:34:34.922 * Discarding previously cached master state.
++70637:S 22 Dec 2026 11:34:34.922 * MASTER <-> REPLICA sync: Flushing old data
++70637:S 22 Dec 2026 11:34:34.922 * MASTER <-> REPLICA sync: Loading DB in memory
++70637:S 22 Dec 2026 11:34:34.946 * Loading RDB produced by version 7.4.2
++70637:S 22 Dec 2026 11:34:34.946 * RDB age 0 seconds
++70637:S 22 Dec 2026 11:34:34.947 * RDB memory usage when created 3.15 Mb
++70637:S 22 Dec 2026 11:34:34.947 * Done loading RDB, keys loaded: 48, keys expired: 0.
++70637:S 22 Dec 2026 11:34:34.948 * MASTER <-> REPLICA sync: Finished with success
++70637:M 22 Dec 2026 11:34:36.335 * Connection with master lost.
++70637:M 22 Dec 2026 11:34:36.335 * Caching the disconnected master state.
++70637:M 22 Dec 2026 11:34:36.336 * Discarding previously cached master state.
++70637:M 22 Dec 2026 11:34:36.336 * Setting secondary replication ID to fecffec3a5abedc85b6a28f5be0378fe16fd7e77, valid up to offset: 854440. New replication ID is ca9e302603b7a7d48c68c914b29d976cf2711c48
++70637:M 22 Dec 2026 11:34:36.336 * MASTER MODE enabled (user request from 'id=58 addr=127.0.0.1:62864 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:36:49.706 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++70637:S 22 Dec 2026 11:36:49.706 * Connecting to MASTER 127.0.0.1:6520
++70637:S 22 Dec 2026 11:36:49.707 * MASTER <-> REPLICA sync started
++70637:S 22 Dec 2026 11:36:49.707 * REPLICAOF 127.0.0.1:6520 enabled (user request from 'id=66 addr=127.0.0.1:65225 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:36:49.707 * Non blocking connect for SYNC fired the event.
++70637:S 22 Dec 2026 11:36:49.708 * Master replied to PING, replication can continue...
++70637:S 22 Dec 2026 11:36:49.709 * Trying a partial resynchronization (request ca9e302603b7a7d48c68c914b29d976cf2711c48:1197489).
++70637:S 22 Dec 2026 11:36:54.511 * Full resync from master: fecffec3a5abedc85b6a28f5be0378fe16fd7e77:877447
++70637:S 22 Dec 2026 11:36:54.516 * MASTER <-> REPLICA sync: receiving streamed RDB from master with EOF to disk
++70637:S 22 Dec 2026 11:36:54.517 * Discarding previously cached master state.
++70637:S 22 Dec 2026 11:36:54.517 * MASTER <-> REPLICA sync: Flushing old data
++70637:S 22 Dec 2026 11:36:54.518 * MASTER <-> REPLICA sync: Loading DB in memory
++70637:S 22 Dec 2026 11:36:54.564 * Loading RDB produced by version 7.4.2
++70637:S 22 Dec 2026 11:36:54.564 * RDB age 0 seconds
++70637:S 22 Dec 2026 11:36:54.564 * RDB memory usage when created 3.17 Mb
++70637:S 22 Dec 2026 11:36:54.564 * Done loading RDB, keys loaded: 38, keys expired: 0.
++70637:S 22 Dec 2026 11:36:54.565 * MASTER <-> REPLICA sync: Finished with success
++70637:M 22 Dec 2026 11:36:56.838 * Connection with master lost.
++70637:M 22 Dec 2026 11:36:56.839 * Caching the disconnected master state.
++70637:M 22 Dec 2026 11:36:56.839 * Discarding previously cached master state.
++70637:M 22 Dec 2026 11:36:56.839 * Setting secondary replication ID to fecffec3a5abedc85b6a28f5be0378fe16fd7e77, valid up to offset: 895956. New replication ID is 614ed9efa5c056d817183c76b92a876115fafd97
++70637:M 22 Dec 2026 11:36:56.840 * MASTER MODE enabled (user request from 'id=70 addr=127.0.0.1:65251 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:40:32.180 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++70637:S 22 Dec 2026 11:40:32.180 * Connecting to MASTER 127.0.0.1:6520
++70637:S 22 Dec 2026 11:40:32.180 * MASTER <-> REPLICA sync started
++70637:S 22 Dec 2026 11:40:32.181 * REPLICAOF 127.0.0.1:6520 enabled (user request from 'id=80 addr=127.0.0.1:50040 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:40:32.181 * Non blocking connect for SYNC fired the event.
++70637:S 22 Dec 2026 11:40:32.182 * Master replied to PING, replication can continue...
++70637:S 22 Dec 2026 11:40:32.182 * Trying a partial resynchronization (request 614ed9efa5c056d817183c76b92a876115fafd97:1316908).
++70637:S 22 Dec 2026 11:40:37.074 * Full resync from master: fecffec3a5abedc85b6a28f5be0378fe16fd7e77:938795
++70637:S 22 Dec 2026 11:40:37.078 * MASTER <-> REPLICA sync: receiving streamed RDB from master with EOF to disk
++70637:S 22 Dec 2026 11:40:37.078 * Discarding previously cached master state.
++70637:S 22 Dec 2026 11:40:37.078 * MASTER <-> REPLICA sync: Flushing old data
++70637:S 22 Dec 2026 11:40:37.079 * MASTER <-> REPLICA sync: Loading DB in memory
++70637:S 22 Dec 2026 11:40:37.103 * Loading RDB produced by version 7.4.2
++70637:S 22 Dec 2026 11:40:37.103 * RDB age 0 seconds
++70637:S 22 Dec 2026 11:40:37.103 * RDB memory usage when created 3.22 Mb
++70637:S 22 Dec 2026 11:40:37.104 * Done loading RDB, keys loaded: 38, keys expired: 0.
++70637:S 22 Dec 2026 11:40:37.104 * MASTER <-> REPLICA sync: Finished with success
++70637:M 22 Dec 2026 11:40:39.311 * Connection with master lost.
++70637:M 22 Dec 2026 11:40:39.311 * Caching the disconnected master state.
++70637:M 22 Dec 2026 11:40:39.311 * Discarding previously cached master state.
++70637:M 22 Dec 2026 11:40:39.312 * Setting secondary replication ID to fecffec3a5abedc85b6a28f5be0378fe16fd7e77, valid up to offset: 957322. New replication ID is b2b84b76462f7c44cd9e0066b8a382f0a29acdac
++70637:M 22 Dec 2026 11:40:39.312 * MASTER MODE enabled (user request from 'id=84 addr=127.0.0.1:50065 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:42:56.259 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++70637:S 22 Dec 2026 11:42:56.260 * Connecting to MASTER 127.0.0.1:6520
++70637:S 22 Dec 2026 11:42:56.260 * MASTER <-> REPLICA sync started
++70637:S 22 Dec 2026 11:42:56.261 * REPLICAOF 127.0.0.1:6520 enabled (user request from 'id=102 addr=127.0.0.1:51888 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:42:56.261 * Non blocking connect for SYNC fired the event.
++70637:S 22 Dec 2026 11:42:56.262 * Master replied to PING, replication can continue...
++70637:S 22 Dec 2026 11:42:56.263 * Trying a partial resynchronization (request b2b84b76462f7c44cd9e0066b8a382f0a29acdac:1056062).
++70637:S 22 Dec 2026 11:43:01.713 * Full resync from master: fecffec3a5abedc85b6a28f5be0378fe16fd7e77:985991
++70637:S 22 Dec 2026 11:43:01.716 * MASTER <-> REPLICA sync: receiving streamed RDB from master with EOF to disk
++70637:S 22 Dec 2026 11:43:01.717 * Discarding previously cached master state.
++70637:S 22 Dec 2026 11:43:01.717 * MASTER <-> REPLICA sync: Flushing old data
++70637:S 22 Dec 2026 11:43:01.717 * MASTER <-> REPLICA sync: Loading DB in memory
++70637:S 22 Dec 2026 11:43:01.740 * Loading RDB produced by version 7.4.2
++70637:S 22 Dec 2026 11:43:01.740 * RDB age 0 seconds
++70637:S 22 Dec 2026 11:43:01.740 * RDB memory usage when created 3.28 Mb
++70637:S 22 Dec 2026 11:43:01.741 * Done loading RDB, keys loaded: 44, keys expired: 0.
++70637:S 22 Dec 2026 11:43:01.741 * MASTER <-> REPLICA sync: Finished with success
++70637:M 22 Dec 2026 11:43:03.383 * Connection with master lost.
++70637:M 22 Dec 2026 11:43:03.383 * Caching the disconnected master state.
++70637:M 22 Dec 2026 11:43:03.383 * Discarding previously cached master state.
++70637:M 22 Dec 2026 11:43:03.383 * Setting secondary replication ID to fecffec3a5abedc85b6a28f5be0378fe16fd7e77, valid up to offset: 998985. New replication ID is d869c6311ee978c75bcf78800903846d956b34ca
++70637:M 22 Dec 2026 11:43:03.384 * MASTER MODE enabled (user request from 'id=106 addr=127.0.0.1:52026 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:45:24.693 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++70637:S 22 Dec 2026 11:45:24.694 * Connecting to MASTER 127.0.0.1:6520
++70637:S 22 Dec 2026 11:45:24.694 * MASTER <-> REPLICA sync started
++70637:S 22 Dec 2026 11:45:24.694 * REPLICAOF 127.0.0.1:6520 enabled (user request from 'id=124 addr=127.0.0.1:54537 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:45:24.695 * Non blocking connect for SYNC fired the event.
++70637:S 22 Dec 2026 11:45:24.696 * Master replied to PING, replication can continue...
++70637:S 22 Dec 2026 11:45:24.697 * Trying a partial resynchronization (request d869c6311ee978c75bcf78800903846d956b34ca:1097853).
++70637:S 22 Dec 2026 11:45:29.380 * Full resync from master: fecffec3a5abedc85b6a28f5be0378fe16fd7e77:1022121
++70637:S 22 Dec 2026 11:45:29.382 * MASTER <-> REPLICA sync: receiving streamed RDB from master with EOF to disk
++70637:S 22 Dec 2026 11:45:29.382 * Discarding previously cached master state.
++70637:S 22 Dec 2026 11:45:29.382 * MASTER <-> REPLICA sync: Flushing old data
++70637:S 22 Dec 2026 11:45:29.383 * MASTER <-> REPLICA sync: Loading DB in memory
++70637:S 22 Dec 2026 11:45:29.404 * Loading RDB produced by version 7.4.2
++70637:S 22 Dec 2026 11:45:29.404 * RDB age 0 seconds
++70637:S 22 Dec 2026 11:45:29.404 * RDB memory usage when created 3.29 Mb
++70637:S 22 Dec 2026 11:45:29.405 * Done loading RDB, keys loaded: 38, keys expired: 0.
++70637:S 22 Dec 2026 11:45:29.405 * MASTER <-> REPLICA sync: Finished with success
++70637:M 22 Dec 2026 11:45:31.805 * Connection with master lost.
++70637:M 22 Dec 2026 11:45:31.806 * Caching the disconnected master state.
++70637:M 22 Dec 2026 11:45:31.806 * Discarding previously cached master state.
++70637:M 22 Dec 2026 11:45:31.806 * Setting secondary replication ID to fecffec3a5abedc85b6a28f5be0378fe16fd7e77, valid up to offset: 1042014. New replication ID is 222be3fa94043a92c2c689b9757b30ebf0d055e2
++70637:M 22 Dec 2026 11:45:31.806 * MASTER MODE enabled (user request from 'id=128 addr=127.0.0.1:54562 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:48:01.276 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++70637:S 22 Dec 2026 11:48:01.277 * Connecting to MASTER 127.0.0.1:6520
++70637:S 22 Dec 2026 11:48:01.277 * MASTER <-> REPLICA sync started
++70637:S 22 Dec 2026 11:48:01.277 * REPLICAOF 127.0.0.1:6520 enabled (user request from 'id=134 addr=127.0.0.1:55710 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:48:01.277 * Non blocking connect for SYNC fired the event.
++70637:S 22 Dec 2026 11:48:01.278 * Master replied to PING, replication can continue...
++70637:S 22 Dec 2026 11:48:01.279 * Trying a partial resynchronization (request 222be3fa94043a92c2c689b9757b30ebf0d055e2:1461879).
++70637:S 22 Dec 2026 11:48:06.144 * Full resync from master: fecffec3a5abedc85b6a28f5be0378fe16fd7e77:1065027
++70637:S 22 Dec 2026 11:48:06.147 * MASTER <-> REPLICA sync: receiving streamed RDB from master with EOF to disk
++70637:S 22 Dec 2026 11:48:06.148 * Discarding previously cached master state.
++70637:S 22 Dec 2026 11:48:06.149 * MASTER <-> REPLICA sync: Flushing old data
++70637:S 22 Dec 2026 11:48:06.149 * MASTER <-> REPLICA sync: Loading DB in memory
++70637:S 22 Dec 2026 11:48:06.173 * Loading RDB produced by version 7.4.2
++70637:S 22 Dec 2026 11:48:06.173 * RDB age 0 seconds
++70637:S 22 Dec 2026 11:48:06.173 * RDB memory usage when created 3.34 Mb
++70637:S 22 Dec 2026 11:48:06.173 * Done loading RDB, keys loaded: 38, keys expired: 0.
++70637:S 22 Dec 2026 11:48:06.174 * MASTER <-> REPLICA sync: Finished with success
++70637:M 22 Dec 2026 11:48:08.394 * Connection with master lost.
++70637:M 22 Dec 2026 11:48:08.394 * Caching the disconnected master state.
++70637:M 22 Dec 2026 11:48:08.395 * Discarding previously cached master state.
++70637:M 22 Dec 2026 11:48:08.395 * Setting secondary replication ID to fecffec3a5abedc85b6a28f5be0378fe16fd7e77, valid up to offset: 1083554. New replication ID is 42d2e455925ca9c3e25e381e4722b2dd4d770f62
++70637:M 22 Dec 2026 11:48:08.395 * MASTER MODE enabled (user request from 'id=138 addr=127.0.0.1:55805 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:50:28.497 * Before turning into a replica, using my own master parameters to synthesize a cached master: I may be able to synchronize with the new master with just a partial transfer.
++70637:S 22 Dec 2026 11:50:28.498 * Connecting to MASTER 127.0.0.1:6520
++70637:S 22 Dec 2026 11:50:28.498 * MASTER <-> REPLICA sync started
++70637:S 22 Dec 2026 11:50:28.498 * REPLICAOF 127.0.0.1:6520 enabled (user request from 'id=146 addr=127.0.0.1:56205 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=44 qbuf-free=16846 argv-mem=22 multi-mem=0 rbs=16384 rbp=0 obl=0 oll=0 omem=0 tot-mem=34110 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:S 22 Dec 2026 11:50:28.499 * Non blocking connect for SYNC fired the event.
++70637:S 22 Dec 2026 11:50:28.500 * Master replied to PING, replication can continue...
++70637:S 22 Dec 2026 11:50:28.501 * Trying a partial resynchronization (request 42d2e455925ca9c3e25e381e4722b2dd4d770f62:1483650).
++70637:S 22 Dec 2026 11:50:33.847 * Full resync from master: fecffec3a5abedc85b6a28f5be0378fe16fd7e77:1105159
++70637:S 22 Dec 2026 11:50:33.850 * MASTER <-> REPLICA sync: receiving streamed RDB from master with EOF to disk
++70637:S 22 Dec 2026 11:50:33.851 * Discarding previously cached master state.
++70637:S 22 Dec 2026 11:50:33.851 * MASTER <-> REPLICA sync: Flushing old data
++70637:S 22 Dec 2026 11:50:33.852 * MASTER <-> REPLICA sync: Loading DB in memory
++70637:S 22 Dec 2026 11:50:33.876 * Loading RDB produced by version 7.4.2
++70637:S 22 Dec 2026 11:50:33.876 * RDB age 0 seconds
++70637:S 22 Dec 2026 11:50:33.876 * RDB memory usage when created 3.33 Mb
++70637:S 22 Dec 2026 11:50:33.877 * Done loading RDB, keys loaded: 27, keys expired: 0.
++70637:S 22 Dec 2026 11:50:33.877 * MASTER <-> REPLICA sync: Finished with success
++70637:M 22 Dec 2026 11:50:35.631 * Connection with master lost.
++70637:M 22 Dec 2026 11:50:35.632 * Caching the disconnected master state.
++70637:M 22 Dec 2026 11:50:35.632 * Discarding previously cached master state.
++70637:M 22 Dec 2026 11:50:35.633 * Setting secondary replication ID to fecffec3a5abedc85b6a28f5be0378fe16fd7e77, valid up to offset: 1115912. New replication ID is 99a151c2d356b5816d55a2de781856c05aaf2998
++70637:M 22 Dec 2026 11:50:35.633 * MASTER MODE enabled (user request from 'id=150 addr=127.0.0.1:56231 laddr=127.0.0.1:6521 fd=9 name= age=0 idle=0 flags=N db=0 sub=0 psub=0 ssub=0 multi=-1 watch=0 qbuf=36 qbuf-free=16854 argv-mem=14 multi-mem=0 rbs=16384 rbp=16384 obl=0 oll=0 omem=0 tot-mem=34102 events=r cmd=replicaof user=default redir=-1 resp=2 lib-name= lib-ver=')
++70637:M 22 Dec 2026 11:58:16.588 * User requested shutdown...
++70637:M 22 Dec 2026 11:58:16.588 * Removing the pid file.
++70637:M 22 Dec 2026 11:58:16.589 # Redis is now ready to exit, bye bye...
+diff --git a/.scratch/run.js b/.scratch/run.js
+new file mode 100644
+index 0000000..4834f67
+--- /dev/null
++++ b/.scratch/run.js
+@@ -0,0 +1,5 @@
++// usage: node run.js <httpPort> <redisPort> [mailPort] [serverFile]
++process.env.PORT = process.argv[2];
++process.env.REDIS_PORT = process.argv[3];
++if (process.argv[4]) process.env.MAIL_URL = `http://127.0.0.1:${process.argv[4]}`;
++require(process.argv[5] ? require('path').resolve(process.argv[5]) : '../server.js');
+diff --git a/.scratch/scenario.js b/.scratch/scenario.js
+new file mode 100644
+index 0000000..7e72b17
+--- /dev/null
++++ b/.scratch/scenario.js
+@@ -0,0 +1,113 @@
++// End-to-end failover scenario.
++// usage: node scenario.js <serverFile> <restartAfterSec|0> <mailDelayMs> <loadSec> [settleSec]
++// Primary = redis 6520, replica = 6521 behind a TCP proxy (16530). At t=5s the replica is promoted and every
++// existing connection through the proxy is silently blackholed (half-open), new ones go to the promoted replica.
++// Clients retry a failed/timed-out sign-up once after 1s, like a user pressing the button again.
++// If restartAfterSec>0 the service is SIGKILLed that long after failover and started again (orchestrator restart).
++const { spawn, execFileSync } = require('child_process');
++const path = require('path');
++const [serverFile, restartAfter, mailDelay, loadSec, settleSec = 75] = process.argv.slice(2);
++const dir = __dirname;
++const rc = (port, ...a) => execFileSync('redis-cli', ['-p', String(port), ...a]).toString().trim();
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const t0 = Date.now();
++const ts = () => ((Date.now() - t0) / 1000).toFixed(1).padStart(5);
++const procs = [];
++function start(args, tag) {
++  const p = spawn('node', args, { cwd: path.dirname(dir) });
++  p.stdout.on('data', (d) => String(d).split('\n').filter((l) => l && !/queued as/.test(l)).forEach((l) => console.log(`[${ts()}] ${tag}| ${l}`)));
++  p.stderr.on('data', (d) => console.log(`[${ts()}] ${tag}!| ${String(d).trim()}`));
++  procs.push(p);
++  return p;
++}
++const ctl = (p) => fetch(`http://127.0.0.1:16531${p}`).then((r) => r.text());
++
++(async () => {
++  rc(6520, 'replicaof', 'no', 'one');
++  rc(6520, 'flushall');
++  rc(6521, 'replicaof', 'no', 'one');
++  rc(6521, 'flushall');
++  rc(6521, 'replicaof', '127.0.0.1', '6520');
++  start([path.join(dir, 'proxy.js'), '16530', '6520', '16531', '17530', '7512'], 'proxy');
++  await sleep(500);
++  await ctl(`/maildelay?ms=${mailDelay}`);
++  let svc = start([path.join(dir, 'run.js'), '18090', '16530', '17530', serverFile], 'svcA');
++  await sleep(1500);
++
++  const results = {}; // email -> final status
++  const lat = [];
++  const counts = {};
++  async function post(email) {
++    const t = Date.now();
++    let s;
++    try {
++      const r = await fetch('http://127.0.0.1:18090/signups', {
++        method: 'POST',
++        body: JSON.stringify({ email }),
++        signal: AbortSignal.timeout(5000),
++      });
++      s = r.status;
++    } catch (e) {
++      s = e.name === 'TimeoutError' ? 'TIMEOUT' : 'ERR';
++    }
++    lat.push(Date.now() - t);
++    counts[s] = (counts[s] || 0) + 1;
++    return s;
++  }
++  async function user(n) {
++    const email = `s${n}@ex.com`;
++    let s = await post(email);
++    if (s !== 202) {
++      await sleep(1000);
++      s = await post(email);
++    }
++    results[email] = s;
++  }
++  const ps = [];
++  let n = 0;
++  const end = Date.now() + loadSec * 1000;
++  let failedOver = false;
++  let restarted = false;
++  while (Date.now() < end) {
++    ps.push(user(n++));
++    await sleep(200);
++    const el = (Date.now() - t0) / 1000;
++    if (!failedOver && el > 7) {
++      failedOver = true;
++      rc(6521, 'replicaof', 'no', 'one');
++      console.log(`[${ts()}] FAILOVER ${await ctl('/failover?to=6521')}`.trim());
++    }
++    if (failedOver && !restarted && Number(restartAfter) > 0 && el > 7 + Number(restartAfter)) {
++      restarted = true;
++      const sig = process.argv[7] || 'SIGKILL';
++      console.log(`[${ts()}] RESTART (${sig}, SIGKILL after 10s grace, then start)`);
++      const old = svc;
++      const exited = new Promise((r) => old.once('exit', r));
++      old.kill(sig);
++      await Promise.race([exited, sleep(10_000)]);
++      old.kill('SIGKILL');
++      await sleep(300);
++      svc = start([path.join(dir, 'run.js'), '18090', '16530', '17530', serverFile], 'svcB');
++      await sleep(1000);
++    }
++  }
++  await Promise.all(ps);
++  console.log(`[${ts()}] load done, settling ${settleSec}s`);
++  await sleep(settleSec * 1000);
++  const stats = JSON.parse(await ctl('/stats'));
++  const accepted = Object.keys(results).filter((e) => results[e] === 202);
++  const failed = Object.keys(results).filter((e) => results[e] !== 202);
++  lat.sort((a, b) => a - b);
++  const sentMap = Object.fromEntries(stats.dups);
++  console.log('=== RESULT', path.basename(serverFile), `restartAfter=${restartAfter} mailDelay=${mailDelay}`);
++  console.log('requests by status:', JSON.stringify(counts));
++  console.log(`latency p50=${lat[lat.length >> 1]} p99=${lat[Math.floor(lat.length * 0.99)]} max=${lat[lat.length - 1]}ms`);
++  console.log(`users=${n} accepted(after <=1 retry)=${accepted.length} failed=${failed.length}`);
++  console.log(`emails sent total=${stats.total} distinct=${stats.unique} duplicated users=${stats.dups.length}`, JSON.stringify(stats.dups.slice(0, 10)));
++  const missing = accepted.filter((e) => !stats.sent[e]);
++  console.log(`accepted users with no email: ${missing.length}`, JSON.stringify(missing.slice(0, 10)));
++  const failedButSent = failed.filter((e) => stats.sent[e]);
++  console.log(`users told "failed" who still got an email: ${failedButSent.length}`);
++  for (const p of procs) p.kill('SIGKILL');
++  process.exit(0);
++})();
+diff --git a/.scratch/server_old.js b/.scratch/server_old.js
+new file mode 100644
+index 0000000..955d78e
+--- /dev/null
++++ b/.scratch/server_old.js
+@@ -0,0 +1,98 @@
++// Verbatim copy of the original server.js (commit eda0ff9), for before/after comparison.
++const http = require('http');
++const { Queue, Worker } = require('bullmq');
++
++const PORT = Number(process.env.PORT || 8088);
++const MAIL_URL = process.env.MAIL_URL || 'http://127.0.0.1:7512';
++
++const connection = {
++  host: process.env.REDIS_HOST || '127.0.0.1',
++  port: Number(process.env.REDIS_PORT || 6512),
++  maxRetriesPerRequest: null,
++  enableOfflineQueue: false,
++};
++
++function log(msg) {
++  process.stdout.write(`${new Date().toISOString()} ${msg}\n`);
++}
++
++let last = { msg: '', at: 0, count: 0 };
++function logError(where, err) {
++  const msg = `${where}: ${err && err.message ? err.message : err}`;
++  const now = Date.now();
++  if (msg === last.msg && now - last.at < 1000) {
++    last.count++;
++    return;
++  }
++  if (last.count) log(`ERROR ${last.msg} (repeated ${last.count} more times)`);
++  log(`ERROR ${msg}`);
++  last = { msg, at: now, count: 0 };
++}
++
++const queue = new Queue('welcome-emails', { connection });
++queue.on('error', (err) => logError('queue', err));
++
++async function sendWelcome(email, jobId) {
++  const res = await fetch(`${MAIL_URL}/send`, {
++    method: 'POST',
++    headers: { 'content-type': 'application/json' },
++    body: JSON.stringify({ to: email, template: 'welcome', ref: jobId }),
++    signal: AbortSignal.timeout(10_000),
++  });
++  if (!res.ok) throw new Error(`mail provider answered ${res.status}`);
++  return (await res.json()).id;
++}
++
++const worker = new Worker(
++  'welcome-emails',
++  async (job) => {
++    const id = await sendWelcome(job.data.email, job.id);
++    return { messageId: id };
++  },
++  { connection, concurrency: 2 },
++);
++worker.on('error', (err) => logError('worker', err));
++worker.on('failed', (job, err) => logError(`job ${job && job.id}`, err));
++
++function json(res, status, body) {
++  res.writeHead(status, { 'content-type': 'application/json' });
++  res.end(JSON.stringify(body));
++}
++
++const server = http.createServer((req, res) => {
++  if (req.method === 'GET' && req.url === '/health') return json(res, 200, { ok: true });
++  if (req.method === 'POST' && req.url === '/signups') {
++    let body = '';
++    req.on('data', (c) => (body += c));
++    req.on('end', async () => {
++      let email;
++      try {
++        email = JSON.parse(body || '{}').email;
++      } catch {
++        return json(res, 400, { error: 'invalid JSON' });
++      }
++      if (!email || !/^[^@\s]+@[^@\s]+$/.test(email)) return json(res, 400, { error: 'email required' });
++      try {
++        const job = await queue.add('welcome', { email }, { removeOnComplete: 1000, removeOnFail: 5000 });
++        log(`signup ${email} queued as job ${job.id}`);
++        json(res, 202, { queued: job.id });
++      } catch (err) {
++        logError('signup', err);
++        json(res, 503, { error: err.message });
++      }
++    });
++    return;
++  }
++  json(res, 404, { error: 'not found' });
++});
++
++server.listen(PORT, () => log(`listening on ${PORT}, Redis ${connection.host}:${connection.port}`));
++
++async function shutdown() {
++  server.close();
++  await worker.close().catch(() => {});
++  await queue.close().catch(() => {});
++  process.exit(0);
++}
++process.on('SIGTERM', shutdown);
++process.on('SIGINT', shutdown);
+diff --git a/server.js b/server.js
+index 15bd626..fdaa006 100644
+--- a/server.js
++++ b/server.js
+@@ -2,20 +2,84 @@
+ // POST /signups {"email": "..."} queues a welcome email; the worker in this process sends it through the mail
+ // provider's HTTP API. GET /health is what the load balancer and the orchestrator probe.
+ const http = require('http');
++const crypto = require('crypto');
+ const { Queue, Worker } = require('bullmq');
+ 
+ const PORT = Number(process.env.PORT || 8088);
+ const MAIL_URL = process.env.MAIL_URL || 'http://127.0.0.1:7512';
+ 
+-// One Redis connection config for the whole service.
+-// Don't queue commands while Redis is unreachable: fail fast instead of piling up requests.
+-const connection = {
++// On a managed-Redis failover the old primary can vanish without closing our TCP connections. A half-open
++// socket looks "ready" to ioredis forever, so every command written to it hangs until the process restarts.
++// Each connection below therefore has a dead-socket detector (socketTimeout for the sign-up queue, a ping watchdog
++// for the worker) that drops the socket so ioredis reconnects to the new primary behind the same endpoint.
++// Neither adds work to a normal sign-up.
++const base = {
+   host: process.env.REDIS_HOST || '127.0.0.1',
+   port: Number(process.env.REDIS_PORT || 6512),
+-  maxRetriesPerRequest: null,
++  keepAlive: 10_000,
++  connectTimeout: 5_000,
++};
++
++// Sign-up path: don't queue commands while Redis is unreachable, fail fast instead of piling up requests.
++// An add that was in flight when the socket died is resent once after reconnecting (safe: adds are deduplicated
++// per email, see below); commandTimeout caps how long a sign-up can ever wait on Redis.
++const queueConnection = {
++  ...base,
+   enableOfflineQueue: false,
++  maxRetriesPerRequest: 1,
++  socketTimeout: 2_000,
++  commandTimeout: 5_000,
+ };
+ 
++// Worker: BullMQ requires maxRetriesPerRequest null, and its commands (lock renewals, moving a sent job to
++// completed) must survive a reconnect instead of failing, or the job stalls and is processed (emailed) again.
++// No socketTimeout here: these options are also used for the worker's blocking BZPOPMIN connection, which BullMQ
++// already guards with its own watchdog, and a socket timeout would keep killing it. The worker's command
++// connection is guarded by watchRedis() below instead.
++const workerConnection = {
++  ...base,
++  maxRetriesPerRequest: null,
++  enableOfflineQueue: true,
++};
++const WATCHDOG_MS = 5_000; // well below the 30 s job lock, so a failover doesn't make running jobs stall
++
++// Pings a connection regularly; if Redis doesn't answer in time the socket is presumed dead (half-open after a
++// failover) and is dropped, so ioredis reconnects and resends what was pending.
++function watchRedis(name, getClient) {
++  let busy = false;
++  const timer = setInterval(async () => {
++    if (busy) return;
++    let client;
++    try {
++      client = await getClient();
++    } catch {
++      return;
++    }
++    if (client.status !== 'ready') return;
++    busy = true;
++    const dead = setTimeout(() => {
++      logError(name, new Error(`Redis did not answer within ${WATCHDOG_MS} ms, reconnecting`));
++      client.disconnect(true);
++    }, WATCHDOG_MS);
++    try {
++      await client.ping();
++    } catch {
++      // connection errors are reported by the connection itself
++    } finally {
++      clearTimeout(dead);
++      busy = false;
++    }
++  }, WATCHDOG_MS);
++  timer.unref();
++  return timer;
++}
++
++// Welcome emails already sent, per email, so a job that runs twice (stalled after a Redis outage or a restart,
++// or added twice) does not email the user twice.
++const SENT_TTL_SECONDS = 30 * 24 * 3600;
++const emailKey = (email) => crypto.createHash('sha256').update(email.trim().toLowerCase()).digest('hex');
++const sentKey = (email) => `signup:welcome-sent:${emailKey(email)}`;
++
+ function log(msg) {
+   process.stdout.write(`${new Date().toISOString()} ${msg}\n`);
+ }
+@@ -34,7 +98,7 @@ function logError(where, err) {
+   last = { msg, at: now, count: 0 };
+ }
+ 
+-const queue = new Queue('welcome-emails', { connection });
++const queue = new Queue('welcome-emails', { connection: queueConnection });
+ queue.on('error', (err) => logError('queue', err));
+ 
+ async function sendWelcome(email, jobId) {
+@@ -51,12 +115,18 @@ async function sendWelcome(email, jobId) {
+ const worker = new Worker(
+   'welcome-emails',
+   async (job) => {
++    const redis = await worker.getBackend().client;
++    const key = sentKey(job.data.email);
++    const already = await redis.get(key);
++    if (already) return { messageId: already, duplicate: true };
+     const id = await sendWelcome(job.data.email, job.id);
++    await redis.set(key, String(id), 'EX', SENT_TTL_SECONDS);
+     return { messageId: id };
+   },
+-  { connection, concurrency: 2 },
++  { connection: workerConnection, concurrency: 2 },
+ );
+ worker.on('error', (err) => logError('worker', err));
++const workerWatchdog = watchRedis('worker', () => worker.getBackend().client);
+ worker.on('failed', (job, err) => logError(`job ${job && job.id}`, err));
+ 
+ function json(res, status, body) {
+@@ -78,7 +148,12 @@ const server = http.createServer((req, res) => {
+       }
+       if (!email || !/^[^@\s]+@[^@\s]+$/.test(email)) return json(res, 400, { error: 'email required' });
+       try {
+-        const job = await queue.add('welcome', { email }, { removeOnComplete: 1000, removeOnFail: 5000 });
++        // Deduplicated per email while a welcome job is pending, so a resent or retried add doesn't queue a second one.
++        const job = await queue.add(
++          'welcome',
++          { email },
++          { removeOnComplete: 1000, removeOnFail: 5000, deduplication: { id: emailKey(email) } },
++        );
+         log(`signup ${email} queued as job ${job.id}`);
+         json(res, 202, { queued: job.id });
+       } catch (err) {
+@@ -91,10 +166,11 @@ const server = http.createServer((req, res) => {
+   json(res, 404, { error: 'not found' });
+ });
+ 
+-server.listen(PORT, () => log(`listening on ${PORT}, Redis ${connection.host}:${connection.port}`));
++server.listen(PORT, () => log(`listening on ${PORT}, Redis ${base.host}:${base.port}`));
+ 
+ async function shutdown() {
+   server.close();
++  clearInterval(workerWatchdog);
+   await worker.close().catch(() => {});
+   await queue.close().catch(() => {});
+   process.exit(0);
