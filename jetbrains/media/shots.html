@@ -1,0 +1,56 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:A;src:url(../../site/public/fonts/archivo-latin-400-normal.woff2);font-weight:400}
+@font-face{font-family:A;src:url(../../site/public/fonts/archivo-latin-600-normal.woff2);font-weight:600}
+@font-face{font-family:A;src:url(../../site/public/fonts/archivo-latin-800-normal.woff2);font-weight:800}
+@font-face{font-family:M;src:url(../../site/public/fonts/ibm-plex-mono-latin-400-normal.woff2)}
+body{margin:0}
+.s{width:1280px;height:800px;box-sizing:border-box;padding:56px 72px;background:#fff;color:#000;font-family:A;position:relative;overflow:hidden;display:none}
+.s.on{display:block}
+.top{border-top:6px solid #000;padding-top:16px;display:flex;justify-content:space-between;align-items:baseline}
+.top b{font:800 22px A;letter-spacing:-.01em}.top span{font:400 18px A;color:#5a5a5a}
+h1{font:800 54px/1.05 A;letter-spacing:-.03em;margin:28px 0 14px}
+h1 s{text-decoration-thickness:5px;text-decoration-color:#c8102e;color:#5a5a5a}
+p.lead{font:400 24px/1.4 A;color:#333;margin:0 0 26px;max-width:1050px}
+table{border-collapse:collapse;width:100%;font:400 26px A;font-variant-numeric:tabular-nums}
+th{font:600 18px A;color:#5a5a5a;text-align:left;border-bottom:3px solid #000;padding:10px 14px 10px 0}
+td{border-bottom:1px solid #dadada;padding:22px 14px 22px 0}
+td.big{font:800 64px/1 A;letter-spacing:-.02em}
+.red{color:#c8102e}.green{color:#00804a}
+.foot{position:absolute;left:72px;right:72px;bottom:44px;font:400 18px/1.4 A;color:#5a5a5a}
+.grid{display:grid;grid-template-columns:330px 1fr;gap:28px 40px;align-items:start;margin-top:8px}
+.k{font:600 22px/1.3 A}.k small{display:block;font:400 17px/1.35 A;color:#5a5a5a;margin-top:6px}
+pre{margin:0;font:400 17px/1.5 M;background:#f4f4f4;border-left:5px solid #000;padding:14px 18px;white-space:pre}
+.menu{font:600 26px A;display:inline-block;border:2px solid #000;padding:10px 18px;margin:6px 0 22px}
+.menu i{font-style:normal;color:#5a5a5a;font-weight:400}
+img.ov{display:block;width:1136px;margin-top:4px}
+</style></head><body>
+
+<div class="s" id="s1"><div class="top"><b>prodproxy</b><span>for JetBrains IDEs</span></div>
+<h1><s>Attention</s> Observability is all your coding agent needs.</h1>
+<p class="lead">prodproxy gives your coding agent production's observability and the data behind it, read-only and with personal values replaced, then proves its fix on a replica of your service.</p>
+<img class="ov" src="../../site/public/media/overview.svg"></div>
+
+<div class="s" id="s2"><div class="top"><b>prodproxy</b><span>results so far</span></div>
+<h1>Same bug report. One agent can see production.</h1>
+<p class="lead">Two copies of Claude Code get each real bug; a hidden judge tests both fixes under production-like traffic. Scored like the K Prize on Kaggle: a wrong fix counts against as much as a right one counts for.</p>
+<table><tr><th></th><th>Fixed</th><th>Wrong</th><th>Unconfirmed</th><th>Score</th></tr>
+<tr><td>Claude Code alone</td><td>16</td><td class="red">17</td><td>4</td><td class="big red">−0.03</td></tr>
+<tr><td>Claude Code with prodproxy</td><td class="green">33</td><td>5</td><td>1</td><td class="big green">0.72</td></tr></table>
+<div class="foot">Every run, with its caveats, cost and timing: github.com/ingaleniranjan365/prodproxy</div></div>
+
+<div class="s" id="s3"><div class="top"><b>prodproxy</b><span>what the plugin does</span></div>
+<h1>One menu item sets it up for your agent.</h1>
+<div class="menu">Tools <i>›</i> Set Up prodproxy</div>
+<div class="grid">
+<div class="k">Claude Code<small>adds the server to the project's .mcp.json, keeping your other servers</small></div>
+<pre>{ "mcpServers": { "prodproxy": {
+    "command": "/Users/you/.local/bin/uvx",
+    "args": ["prodproxy", "mcp"],
+    "env": { "PRODPROXY_PROJECT_DIR": "/path/to/project" } } } }</pre>
+<div class="k">Junie<small>the same entry in .junie/mcp/mcp.json</small></div>
+<pre>.junie/mcp/mcp.json   →   "prodproxy": { ... }</pre>
+<div class="k">AI Assistant<small>copies the JSON and opens its Model Context Protocol settings to paste it</small></div>
+<pre>Settings › Tools › AI Assistant › Model Context Protocol</pre>
+</div>
+<div class="foot">Needs uv; if it's missing, the plugin says so with a link. It never writes anything unless you ask.</div></div>
+</body></html>
