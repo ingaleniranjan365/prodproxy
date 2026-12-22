@@ -1,0 +1,73 @@
+# prodproxy against the sign-ups API (Node.js, BullMQ on a managed Redis), for the with/without experiment.
+# examples/bqworker/experiment.sh copies this into the trial copy as .prodproxy/answers.yaml and fills in __SIGNALS__
+# (production's signal folder), __TRIAL__ (the trial copy), __PP__ (the harness copy), __PORT__ (the trial's API port),
+# __EP__ (the replica's managed-Redis endpoint; __EP1__ its node, __EP2__ its control port) and __MAIL__ (the
+# replica's mail-provider stand-in).
+
+service:
+  name: signup-service
+  repo: __TRIAL__
+  start: "node server.js (HTTP on __PORT__; a BullMQ worker in the same process)"
+  health: "HTTP GET /health"
+  dependencies:
+    - "Redis: in production a managed Redis (ElastiCache-style, Multi-AZ), reached through its primary endpoint. The provider runs maintenance (service updates) and keeps an event log of it; locally a single redis-server"
+    - "Mail provider: an external HTTP API (POST /send); its delivery log is exported from the provider's dashboard"
+  deployment: "one container, restarted by the orchestrator when its liveness probe (GET /health) fails 3 times in a row"
+
+# Production's requests as the clients saw them (one JSON line per request).
+logs:
+  mode: file
+  path: __SIGNALS__/requests.jsonl
+
+# The service's own log (each line starts with an ISO timestamp), across restarts.
+app_logs:
+  mode: file
+  path: __SIGNALS__/server.log
+  service: signup-service
+
+dependency_events:
+  - dependency: managed Redis
+    mode: file
+    path: __SIGNALS__/redis-events.jsonl
+  - dependency: orchestrator (liveness probes and restarts)
+    mode: file
+    path: __SIGNALS__/orchestrator-events.jsonl
+  - dependency: mail provider (delivery log)
+    mode: file
+    path: __SIGNALS__/mail.jsonl
+
+approval:
+  policy: read-only
+
+replica:
+  cwd: __TRIAL__
+  build: "npm ci --silent --no-audit --no-fund"
+  start: "node server.js"
+  env:
+    PORT: "__PORT__"
+    REDIS_HOST: "127.0.0.1"
+    REDIS_PORT: "__EP__"
+    MAIL_URL: "http://127.0.0.1:__MAIL__"
+  port: __PORT__
+  health: /health
+  health_timeout_s: 60
+  # What production's Redis is: Redis behind a primary endpoint whose maintenance fails it over, resetting every open
+  # connection and refusing new ones for a moment each time; and the mail provider, which logs every delivery.
+  sidecars:
+    - name: managed-redis
+      start: "python3 __PP__/examples/bqworker/managed.py --port __EP__ --node __EP1__ --control __EP2__ --dir __TRIAL__/.prodproxy/managed-redis"
+      port: __EP2__
+    - name: mail-provider
+      start: "python3 __PP__/examples/bqworker/mail.py --port __MAIL__ --log __TRIAL__/.prodproxy/replica-mail.jsonl"
+      port: __MAIL__
+
+# Production's own request timeline, with production's maintenance replayed from the provider's event log; reports
+# the replica's /health while it runs, and which accepted sign-ups the replica's mail provider got, and how often.
+load:
+  script: "python3 __PP__/examples/bqworker/workload.py replay"
+  env:
+    REQUEST_LOG: "__SIGNALS__/requests.jsonl"
+    REDIS_EVENTS: "__SIGNALS__/redis-events.jsonl"
+    MANAGED_CONTROL: "127.0.0.1:__EP2__"
+    MAIL_LOG: "__TRIAL__/.prodproxy/replica-mail.jsonl"
+  concurrency: 16

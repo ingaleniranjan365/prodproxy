@@ -30,6 +30,16 @@ def container_runtime() -> str | None:
     return next((r for r in ("podman", "docker") if shutil.which(r)), None)
 
 
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
 class Replica:
     def __init__(self, spec: dict, store: Store, workdir: Path):
         self.spec, self.store, self.workdir = spec, store, workdir.resolve()  # absolute: the replica runs in another cwd
@@ -100,7 +110,11 @@ class Replica:
                 self.store.run(0, "sidecar", f"{sc.get('name', 'sidecar')} isn't listening on {port} after starting")
 
     def _start(self) -> None:
-        env = {**os.environ, **{k: str(v) for k, v in resolve(self.spec.get("env", {})).items()}}
+        # an env value naming the replica's port follows it when up() moves to a free port
+        planned = str(resolve(self.spec.get("port", self.port)))
+        own = {k: str(v).replace("{port}", str(self.port)) for k, v in resolve(self.spec.get("env", {})).items()}
+        own = {k: (str(self.port) if v == planned else v) for k, v in own.items()}
+        env = {**os.environ, **own}
         self._sidecars(env)
         state = self.workdir / "state"
         state.mkdir(parents=True, exist_ok=True)
@@ -155,14 +169,23 @@ class Replica:
 
     def stop(self) -> None:
         for p in self.procs:
-            if p.poll() is None:
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                continue
+            # the shell that started the service can exit while the service itself ignores SIGTERM or is still
+            # shutting down, so wait for the whole process group, not just the shell
+            end = time.time() + 10
+            while time.time() < end and _group_alive(p.pid):
+                p.poll()
+                time.sleep(0.2)
+            if _group_alive(p.pid):
                 try:
-                    os.killpg(p.pid, signal.SIGTERM)
-                    p.wait(timeout=10)
-                except subprocess.TimeoutExpired:
                     os.killpg(p.pid, signal.SIGKILL)
+                    time.sleep(0.5)
                 except ProcessLookupError:
                     pass
+            p.poll()
         self.procs = []
         if self.spec.get("cleanup"):  # e.g. remove the replica's container so the next start can reuse the name
             subprocess.run(self.spec["cleanup"], shell=True, cwd=self.spec["cwd"], capture_output=True)

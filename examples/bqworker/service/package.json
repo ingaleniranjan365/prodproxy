@@ -1,0 +1,14 @@
+{
+  "name": "signup-service",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sign-ups API and its welcome-email worker (BullMQ on Redis)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "bullmq": "6.9.0",
+    "ioredis": "5.11.1"
+  }
+}

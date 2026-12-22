@@ -54,3 +54,5 @@ u03,0,oss-node-postgres-3884,pgorders,phantom-library,plainmem pmem,reuse,empty,
 u04,0,oss-node-postgres-3884,pgorders,phantom-library,plainmem pmem,reuse,empty,"library mode, run 2 of 2; starts empty like u03"
 u05,0,oss-ioredis-1907,rdfailover,1907-library,plainmem pmem,reuse,empty,"library mode again after u01/u02: those tickets forbade turning on the library's new opt-in option in the service, so both arms fixed the library but couldn't enable it (both said unconfirmed); now the service may change a few lines to turn the option on; run 1 of 2"
 u06,0,oss-ioredis-1907,rdfailover,1907-library,plainmem pmem,reuse,empty,"library mode, run 2 of 2 after the ticket fix; starts empty like u05"
+b01,0,oss-bullmq-5220,bqworker,5220,plainmem pmem,reuse,empty,"new case (BullMQ #5220, a widely used job queue): the worker freezes after a managed Redis's maintenance; records production; run 1 of 2"
+b02,0,oss-bullmq-5220,bqworker,5220,plainmem pmem,reuse,empty,run 2 of 2; reuses b01's recorded production; starts empty like b01
