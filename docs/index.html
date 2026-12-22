@@ -163,21 +163,39 @@
   <div class="wrap">
     <header>
       <h2>Install</h2>
-      <p>You need <a href="https://docs.astral.sh/uv/">uv</a>, and Docker or Podman if your service runs in containers.
-        prodproxy runs on your machine and keeps its files there.</p>
+      <p>prodproxy runs on your machine and keeps its files there. Install uv and git first: without them it can't
+        start. For the rest, your agent tells you what's missing, with a link, before it builds anything.</p>
     </header>
-    <div class="install">
+    <div class="scroll">
+    <table class="table prereq">
+      <thead><tr><th scope="col">You need</th><th scope="col">Why</th><th scope="col">Check</th></tr></thead>
+      <tbody>
+        <tr><td><a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a></td><td>Runs prodproxy, and fetches Python 3.11 or later if you don't have it</td><td><code>uv --version</code></td></tr>
+        <tr><td><a href="https://git-scm.com/downloads">git</a></td><td>uv fetches prodproxy from GitHub</td><td><code>git --version</code></td></tr>
+        <tr><td><a href="https://docs.docker.com/get-started/get-docker/">Docker</a> or <a href="https://podman.io/docs/installation">Podman</a>, running</td><td>Only if your service builds or runs in containers</td><td><code>docker ps</code></td></tr>
+        <tr><td>Your service's toolchain</td><td>The replica is your service, built from your working copy: Node, a JDK, Go, whatever its build uses</td><td>Your README's build command</td></tr>
+        <tr><td>Read-only access to observability</td><td>Jaeger, OpenSearch, Prometheus, log files, a provider's event log. Without them, prodproxy works from facts you state</td><td></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="install" style="margin-top:40px">
       <div>
         <h3>Claude Code</h3>
+        <p>In a Claude Code session in your project:</p>
         <pre class="cmd">/plugin marketplace add ingaleniranjan365/prodproxy
 /plugin install prodproxy@prodproxy</pre>
-        <p>Then describe the bug like a ticket: <code>/prodproxy:fix-production-bug Orders fail after the payment
-          provider's outage</code>. On a new project, <code>/prodproxy:setup</code> drafts the config from the repository.</p>
+        <p>If Claude Code says <code>Run /reload-plugins to apply</code>, run it. Type <code>/prodproxy:</code> to check:
+          <code>setup</code> and <code>fix-production-bug</code> should appear.</p>
+        <p>Then run <code>/prodproxy:setup</code> once per project, and describe a bug like a ticket:
+          <code>/prodproxy:fix-production-bug Orders fail after the payment provider's outage</code>.</p>
       </div>
       <div>
         <h3>VS Code, Cursor or any MCP client</h3>
+        <p>Add prodproxy as a stdio MCP server with this command:</p>
         <pre class="cmd">uvx --from git+https://github.com/ingaleniranjan365/prodproxy prodproxy-mcp</pre>
-        <p>Add that as a stdio MCP server. Setup for each editor:
+        <p>In VS Code, one line does it:</p>
+        <pre class="cmd">code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["--from","git+https://github.com/ingaleniranjan365/prodproxy","prodproxy-mcp"]}'</pre>
+        <p>Then give your agent the ticket and ask it to use prodproxy. Setup for each editor:
           <a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/docs/MCP.md">MCP.md</a>.</p>
       </div>
     </div>

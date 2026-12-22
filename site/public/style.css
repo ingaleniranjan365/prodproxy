@@ -109,3 +109,4 @@ h1 .struck{display:block;color:var(--graphite);font-weight:600}
 h1 s{text-decoration-color:var(--fault);text-decoration-thickness:.09em}
 .lede strong{font-weight:600}
 @media (max-width:1100px) and (min-width:901px){.steps{grid-template-columns:repeat(3,1fr);gap:24px 20px}}
+.prereq td:first-child{width:24%;font-weight:600}.prereq td:last-child{width:18%}

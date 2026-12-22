@@ -17,18 +17,41 @@ same outage again:
 
 ![Checkout p95 latency in the replica, same replayed outage and load: 8,034 ms before the fix, 478 ms after](docs/img/before-after.svg)
 
+## Before you install
+
+| You need | Why | Check |
+|---|---|---|
+| [uv](https://docs.astral.sh/uv/getting-started/installation/) | runs prodproxy; it fetches Python 3.11+ itself if you don't have it | `uv --version` |
+| [git](https://git-scm.com/downloads) | uv fetches prodproxy from GitHub | `git --version` |
+| [Docker](https://docs.docker.com/get-started/get-docker/) or [Podman](https://podman.io/docs/installation), running | only if your service builds or runs in containers | `docker ps` or `podman ps` |
+| What your service needs to build and run (Node, a JDK, Go...) | the replica is your service, built from your working copy | the build command in your README |
+| Read-only access to your observability, if you have it (Jaeger, OpenSearch, Prometheus, log files, a provider's event log) | the evidence. Without it, prodproxy works from facts you state ([how](docs/WITHOUT_PRODUCTION.md)) | |
+
+You don't have to get the last three right up front. `/prodproxy:setup` reads your repository, and if a tool the
+replica needs is missing, your agent tells you what to install, with a link, before it builds anything. It never
+installs anything itself. Without uv or git the server can't start at all, so install those two first.
+
 ## Install in Claude Code
 
-You need [uv](https://docs.astral.sh/uv/), and Docker or Podman if your service runs in containers. In Claude Code:
+In a Claude Code session in your project:
 
 ```
 /plugin marketplace add ingaleniranjan365/prodproxy
 /plugin install prodproxy@prodproxy
 ```
 
-Then describe the bug like a ticket: `/prodproxy:fix-production-bug Orders fail after the payment provider's outage`.
-On a new project, `/prodproxy:setup` drafts prodproxy's config from the repository first. The plugin is in
-[`plugins/prodproxy`](plugins/prodproxy/README.md); VS Code and other agents use the [MCP server](docs/MCP.md) directly.
+If Claude Code says `Run /reload-plugins to apply`, do that. To check it worked, type `/prodproxy:` and you should see
+`fix-production-bug` and `setup`; `/mcp` should list `prodproxy` as connected. From your shell instead:
+`claude plugin install prodproxy --marketplace ingaleniranjan365/prodproxy`.
+
+Then:
+
+1. `/prodproxy:setup` drafts prodproxy's config (`.prodproxy/answers.yaml`) from the repository and asks you only what
+   it couldn't find.
+2. Describe the bug like a ticket: `/prodproxy:fix-production-bug Orders fail after the payment provider's outage`.
+
+The plugin is in [`plugins/prodproxy`](plugins/prodproxy/README.md); VS Code and other agents use the
+[MCP server](docs/MCP.md) directly (below).
 
 ## How it works
 
@@ -94,9 +117,9 @@ prodproxy's loop takes longer and uses more tokens than a normal fix. So at the 
 whether to go ahead with prodproxy or try a normal fix first, and the choice is yours. It pays off when the fix has to
 hold under real traffic, restarts or outages. Why: [PLAIN_FIRST.md](docs/PLAIN_FIRST.md).
 
-## Quick start
+## Other agents: VS Code, Cursor, any MCP client
 
-No clone needed; [uv](https://docs.astral.sh/uv/) fetches prodproxy from GitHub:
+Same prerequisites. No clone needed; uv fetches prodproxy from GitHub:
 
 ```bash
 claude mcp add prodproxy -- uvx --from git+https://github.com/ingaleniranjan365/prodproxy prodproxy-mcp                                                   # Claude Code

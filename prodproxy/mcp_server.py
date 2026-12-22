@@ -37,7 +37,9 @@ PLAYBOOK = """You are fixing a production problem with prodproxy, a production-l
 
 0. No answers file yet (start_task says so)? Call discover_project: it reads this repository and drafts
    .prodproxy/answers.yaml. Ask the developer its open questions, one at a time, edit the file with their answers
-   (and anything you can work out from the code, such as a load script), then continue.
+   (and anything you can work out from the code, such as a load script), then continue. If it lists
+   prerequisites_missing (Docker or Podman, Node, a JDK...), tell the developer what to install, with the link it gives;
+   don't install it yourself. start_replica checks again and says the same if they're still missing.
 1. start_task: record the task (what the customer sees, the objective: reproduce, root-cause, fix) and the answers file.
    The answers file says where production's signals are, how to build and run the service, and how to load it.
    start_task also returns past fixes on this project that look related (past_fixes). Read them first: how the bug was
@@ -75,7 +77,8 @@ raw files, prodproxy's privacy key or a review decision yourself: use the tools.
 # production evidence already explain costs seconds, not a replica build and replays.
 LADDER_PLAYBOOK = """You are fixing a production problem with prodproxy. Climb only as far as you need; each rung costs more time.
 
-0. No answers file yet (start_task says so)? Call discover_project and fill in .prodproxy/answers.yaml with the developer.
+0. No answers file yet (start_task says so)? Call discover_project and fill in .prodproxy/answers.yaml with the developer;
+   if it lists prerequisites_missing, ask the developer to install them first.
 Rung 1, evidence (seconds): start_task, then collect_production_signals: production's traffic shape, per-dependency
    latency, slow spans and log templates (which lines spiked during an incident and which stayed elevated after it).
    Read the code those signals point at. If the code and the evidence together explain every symptom in the ticket, fix
@@ -516,6 +519,11 @@ async def start_replica(answers_path: str = "", out_dir: str = "") -> str:
         faultproxy.ensure(s.answers, s.store)  # dependencies with a recorded incident go through a fault proxy
         from .knowledge import code_fingerprint
         code = code_fingerprint(_repo(s))  # the code this replica is built from, for record_fix's proof
+        from . import prereqs
+        gap = prereqs.report(rspec)
+        if gap:
+            s.store.run(0, "prerequisites", {"missing": prereqs.missing(rspec)})
+            return _j({"healthy": False, "prerequisites_missing": prereqs.missing(rspec), "message": gap})
         rep = Replica(rspec, s.store, s.out)
         ok = rep.up()
         if ok:

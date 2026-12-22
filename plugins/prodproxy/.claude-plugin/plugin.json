@@ -2,7 +2,7 @@
   "name": "prodproxy",
   "displayName": "prodproxy",
   "version": "0.1.0",
-  "description": "Your coding agent has never seen production. prodproxy shows it: it reads production's observability read-only, builds a replica of the service on your laptop, replays production-shaped traffic and recorded incidents, and proves each fix the same way.",
+  "description": "Observability is all your coding agent needs. prodproxy gives it production's observability (traces, logs, metrics, a provider's incident log) and the data behind it (staging databases and pipelines), read-only with personal values replaced; builds a replica of the service on your laptop; replays production-shaped traffic and recorded incidents; and proves each fix the same way.",
   "author": {
     "name": "Niranjan Ingale",
     "url": "https://github.com/ingaleniranjan365"

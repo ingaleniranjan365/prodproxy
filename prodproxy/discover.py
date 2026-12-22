@@ -345,4 +345,14 @@ def write_draft(project: Path, service: str = "") -> dict:
               "# Lines with TODO need you. Open questions:\n" + "".join(f"#  - {x}\n" for x in questions) + "\n")
     target.write_text(header + yaml.safe_dump(answers, sort_keys=False, width=140))
     return {"answers_file": str(target), "found": {k: info[k] for k in ("languages", "app_services", "observability", "service", "tracing") if k in info},
-            "service_detail": info.get("service_detail"), "questions": questions}
+            "service_detail": info.get("service_detail"), "questions": questions,
+            "prerequisites_missing": _prereqs(answers)}
+
+
+def _prereqs(answers: dict) -> list[dict]:
+    """Tools the drafted replica commands need that this machine lacks; the agent asks the developer to install them."""
+    from .prereqs import missing
+    try:
+        return missing(answers.get("replica") or {})
+    except Exception:
+        return []
