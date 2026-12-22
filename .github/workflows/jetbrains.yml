@@ -1,0 +1,44 @@
+name: JetBrains plugin
+
+# Builds and verifies the JetBrains plugin in jetbrains/. With the JETBRAINS_MARKETPLACE_TOKEN secret set, a
+# manual run with "publish" ticked uploads it to the JetBrains Marketplace (the first upload is made by hand).
+on:
+  push:
+    paths: ["jetbrains/**", ".github/workflows/jetbrains.yml"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish to the JetBrains Marketplace"
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: jetbrains
+    steps:
+      - uses: actions/checkout@v5
+      - uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          large-packages: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Build
+        run: ./gradlew buildPlugin
+      - name: Verify against recommended IDEs
+        run: ./gradlew verifyPlugin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prodproxy-jetbrains
+          path: jetbrains/build/distributions/*.zip
+      - name: Publish
+        if: ${{ inputs.publish }}
+        env:
+          JETBRAINS_MARKETPLACE_TOKEN: ${{ secrets.JETBRAINS_MARKETPLACE_TOKEN }}
+        run: ./gradlew publishPlugin
