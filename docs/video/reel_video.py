@@ -12,8 +12,9 @@ import cairocffi as cairo
 import numpy as np
 
 W, H, FPS = 1920, 1080, 30
-BPM = 100
+BPM = 100  # the pace of the shots and captions
 BEAT = 60 / BPM
+MUSIC_BPM = 120  # the music runs a little faster than the cuts
 PAPER, INK, GREY, RULE = (1, 1, 1), (0, 0, 0), (0.36, 0.36, 0.36), (0.86, 0.86, 0.86)
 RED, REDBG, GREEN, GREENBG = (0.784, 0.063, 0.180), (0.985, 0.925, 0.93), (0.0, 0.50, 0.29), (0.90, 0.965, 0.93)
 L = 150
@@ -334,16 +335,17 @@ def music(path):
     hat = np.diff(rng.standard_normal(len(th) + 1)).astype(np.float32) * np.exp(-th * 90)
     tick = np.diff(rng.standard_normal(int(0.03 * sr) + 1)).astype(np.float32) * np.exp(-np.arange(int(0.03 * sr)) / sr * 150)
     roots = [55.0, 43.65, 65.41, 49.0]  # A1 F1 C2 G1, one bar each
-    tb = np.arange(int(BEAT * sr)) / sr
+    mb = 60 / MUSIC_BPM
+    tb = np.arange(int(mb * sr)) / sr
     s = starts()
     quiet = (s["broke"], s["broke"] + 3 * BEAT)  # the beat drops out under "Production still broke."
-    beats = int(TOTAL / BEAT)
+    beats = int(TOTAL / mb)
     for b in range(beats):
-        at = b * BEAT
+        at = b * mb
         if quiet[0] <= at < quiet[1]:
             continue
         add(at, kick, 0.9)
-        add(at + BEAT / 2, hat, 0.12)
+        add(at + mb / 2, hat, 0.12)
         f = roots[(b // 4) % 4]
         bass = (np.sin(2 * np.pi * f * tb) + 0.3 * np.sin(2 * np.pi * 2 * f * tb)) * np.exp(-tb * 2.5)
         add(at, bass, 0.35)
