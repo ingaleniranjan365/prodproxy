@@ -40,6 +40,15 @@ fi
 free_gb=$(df -Pk "$HOME" | awk 'NR==2 {print int($4 / 1048576)}')
 [ "$free_gb" -ge "${SWEREB_MIN_FREE_GB:-12}" ] || fail "only ${free_gb} GB free; each task's image needs a few GB"
 [[ "$SCENARIO" =~ ^t[0-9]+$ ]] || fail "SCENARIO must look like t01, not $SCENARIO"
+export CLAUDE_CODE_OAUTH_TOKEN CLAUDE_FORCE_OAUTH=1
+CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")"
+# fail fast on a token Claude won't accept, before any container is built
+case "$CLAUDE_CODE_OAUTH_TOKEN" in sk-ant-oat*) ;; *) fail "the token in $TOKEN_FILE does not look like one from 'claude setup-token' (it should start with sk-ant-oat)";; esac
+if command -v claude >/dev/null; then
+  probe=$(cd "${TMPDIR:-/tmp}" && claude -p "Reply with the word ok" --max-turns 1 --output-format json 2>&1 || true)
+  echo "$probe" | grep -q '"is_error":false' || fail "Claude does not accept the token in $TOKEN_FILE: $(echo "$probe" | grep -o '"result":"[^"]*"' | head -1)"
+  log "token accepted"
+fi
 
 mkdir -p "$RUN/judge" "$CACHE"
 if [ ! -f "$CACHE/.downloaded" ]; then
@@ -68,8 +77,6 @@ if [ -n "$img" ]; then
   podman run --rm "$img" sh -c 'id; head -2 /etc/os-release; command -v apt-get apk yum curl node npm; (apt-get update >/tmp/u.log 2>&1 && echo apt-update-ok || { echo apt-update-FAIL; tail -5 /tmp/u.log; }); (curl -fsSI https://downloads.claude.ai >/dev/null 2>&1 && echo net-ok || echo net-FAIL-or-no-curl)' > "$RUN/preflight.txt" 2>&1 || true
   log "preflight: $(tr '\n' ' ' < "$RUN/preflight.txt" | cut -c1-300)"
 fi
-export CLAUDE_CODE_OAUTH_TOKEN CLAUDE_FORCE_OAUTH=1
-CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")"
 
 for arm in $ARMS; do
   OUT="$RUN/$arm"
