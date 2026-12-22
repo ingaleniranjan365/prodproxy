@@ -105,11 +105,19 @@ scaling event does to pooled connections) the agent alone guesses, passes its ow
 The last row is a loss for both, and the harness was changed because of it. Every run, with its caveats, cost and
 timing, is in [the experiments](docs/EXPERIMENTS.md); more cases are queued ([status](suite/STATUS.md)).
 
-**On a well-known open bug:** prodproxy reproduced node-postgres
-[#2112](https://github.com/brianc/node-postgres/issues/2112), "Connection terminated unexpectedly" after idle (open
-since 2020, 69 comments), by replaying production's traffic gaps through a network that forgets idle connections, as
-cloud load balancers do. Its fix in `pg-pool` took failed requests from 2.3% and 1.7% to 0 in two runs. Production was
-simulated on one machine, and the fix hasn't been reviewed upstream ([the example](examples/pgidle/README.md)).
+### The open-source issues
+
+Every fix below was written entirely by Claude Code (Opus 5.5) with prodproxy; no person edited the code. Where the
+fix belongs in the library, it goes upstream as a **draft** pull request that says so, and I review each one before
+marking it ready for the maintainers.
+
+| Issue | prodproxy's fix | Upstream |
+|---|---|---|
+| [node-postgres #2112](https://github.com/brianc/node-postgres/issues/2112): "Connection terminated unexpectedly" after idle, behind a load balancer (open since 2020) | An opt-in pool option that checks a long-idle client with `SELECT 1` before handing it out; failed requests went from 2.3% and 1.7% to 0 in two runs ([details](examples/pgidle/README.md)) | Draft pull request: being opened |
+| [node-postgres #3884](https://github.com/brianc/node-postgres/issues/3884): orders committed after the API said they failed | In the application: a server-side `statement_timeout`, and a connection goes back to the pool only after a successful ROLLBACK ([run 8](examples/pgorders/results/20261220-run8-phantom/README.md)) | Application code, so no library change |
+| [ioredis #1907](https://github.com/redis/ioredis/issues/1907): writes fail with READONLY for minutes during a managed Redis upgrade | In the application: on READONLY, ask the node for its primary and write there ([runs n10, n11](examples/rdfailover/results/20261221-n10-1907-memory/README.md)) | Application code; a library change isn't drafted yet |
+| [clickhouse-go #1464](https://github.com/ClickHouse/clickhouse-go/issues/1464): EOF and 10 s hangs while managed ClickHouse scales | In the application: replace the whole pool on a connection error and retry with a deadline ([run c01](examples/chscale/results/20261221-c01-1464-memory/README.md)) | Application code; a library change isn't drafted yet |
+| [mysqljs #2556](https://github.com/mysqljs/mysql/issues/2556): read-only errors after an Aurora failover | Not fixed: both arms, 4 runs each ([the case](examples/pgfailover/README.md)) | None |
 
 ## When to use it
 

@@ -89,6 +89,22 @@
       </tbody>
     </table>
     </div>
+    <h3 style="margin-top:56px">The open-source issues</h3>
+    <p>Every fix here was written entirely by Claude Code with prodproxy; no person edited the code. Where the fix
+      belongs in the library, it goes upstream as a draft pull request that says so, and Niranjan reviews each one
+      before marking it ready for the maintainers.</p>
+    <div class="scroll">
+    <table class="table bugs">
+      <thead><tr><th scope="col">Issue</th><th scope="col">prodproxy's fix</th><th scope="col">Upstream</th></tr></thead>
+      <tbody>
+        <tr><td><a href="https://github.com/brianc/node-postgres/issues/2112">node-postgres #2112</a>: "Connection terminated unexpectedly" after idle, behind a load balancer, open since 2020</td><td class="proven">An opt-in pool check of long-idle clients; failed requests from 2.3% to 0</td><td>Draft pull request: being opened</td></tr>
+        <tr><td><a href="https://github.com/brianc/node-postgres/issues/3884">node-postgres #3884</a>: orders committed after the API said they failed</td><td class="proven">In the application: a server-side statement timeout; connections return to the pool only after a successful ROLLBACK</td><td>Application code</td></tr>
+        <tr><td><a href="https://github.com/redis/ioredis/issues/1907">ioredis #1907</a>: READONLY errors for minutes during a managed Redis upgrade</td><td class="proven">In the application: on READONLY, ask the node for its primary and write there</td><td>Application code; no library change drafted yet</td></tr>
+        <tr><td><a href="https://github.com/ClickHouse/clickhouse-go/issues/1464">clickhouse-go #1464</a>: EOF and 10 s hangs while managed ClickHouse scales</td><td class="proven">In the application: replace the pool on a connection error, retry with a deadline</td><td>Application code; no library change drafted yet</td></tr>
+        <tr><td><a href="https://github.com/mysqljs/mysql/issues/2556">mysqljs #2556</a>: read-only errors after an Aurora failover</td><td class="fault">Not fixed, by either side</td><td>None</td></tr>
+      </tbody>
+    </table>
+    </div>
     <p class="note">Every run, with its cost, timing and caveats, is published:
       <a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/docs/EXPERIMENTS.md">the experiments</a>.</p>
   </div>
