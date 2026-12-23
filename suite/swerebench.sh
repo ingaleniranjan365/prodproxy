@@ -18,6 +18,9 @@ ARMS="${ARMS:-plain prodproxy}"
 CACHE="${SWEREB_CACHE:-$HOME/.cache/prodproxy/swereb}"
 TOKEN_FILE="${CLAUDE_OAUTH_TOKEN_FILE:-$HOME/.config/prodproxy/claude-oauth-token}"
 # prodproxy from this commit on GitHub (an archive, so no git is needed in the task container)
+# both arms get the same agent time limit: the task's own (usually 50 minutes) times this. Doubled on 23 Dec 2026 so
+# that proving a fix (reproduce, replay before and after) has room; minutes and cost per arm are recorded either way.
+AGENT_TIME_X="${AGENT_TIME_X:-2}"
 PRODPROXY_REF="${PRODPROXY_REF:-3e70c61460b8b16bbb00315b87085c2d936b8b91}"
 SCENARIO="${SCENARIO:?SCENARIO=tNN is required}"
 RUN="${RUN:?RUN is required}"
@@ -122,7 +125,7 @@ for arm in $ARMS; do
     log "$arm: running${try:+ (try $try)}"
     rm -rf "$OUT/harbor"
     t0=$(date +%s)
-    harbor run --debug --agent-setup-timeout-multiplier 5 -p "$ARM_TASK" -a claude-code -m "$MODEL" -e podman -n 1 -y -o "$OUT/harbor" --job-name job ${extra[@]+"${extra[@]}"} \
+    harbor run --debug --agent-setup-timeout-multiplier 5 --agent-timeout-multiplier "$AGENT_TIME_X" -p "$ARM_TASK" -a claude-code -m "$MODEL" -e podman -n 1 -y -o "$OUT/harbor" --job-name job ${extra[@]+"${extra[@]}"} \
       > "$OUT/harbor.log" 2>&1 || log "$arm: harbor exited with an error (see $OUT/harbor.log)"
     echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
     # the Podman machine sometimes starts failing every container with an input/output error on its overlay

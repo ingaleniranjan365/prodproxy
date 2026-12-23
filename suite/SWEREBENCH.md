@@ -13,6 +13,9 @@ will ask: on ordinary bugs, the kind SWE-bench and the K Prize use, does having 
   the agent writes from the issue, and OpenTelemetry attached to the local run (see docs/WITHOUT_PRODUCTION.md).
   prodproxy comes from a pinned commit on GitHub (`PRODPROXY_REF`). The first runs (to `20261223-0629-t17`) gave the
   prodproxy arm no note at all and the agent never called prodproxy; they don't count and are being rerun.
+- **Time limit:** both arms get the same agent time limit, twice the task's own (usually 100 minutes instead of 50),
+  from 23 Dec 2026 12:30 (`AGENT_TIME_X`). A fix that is proven takes longer than one that isn't; the limit leaves
+  room for that, and minutes and cost per arm are in every result.
 - **Grading:** [Harbor](https://github.com/harbor-framework/harbor) runs each arm in the task's container under
   Podman, then its verifier runs the task's own tests. A run that changes no file is a skip (unconfirmed), as in the
   K Prize. Scored on its own line by `suite/verdict.py --score`, never mixed into the main score. A task where the
