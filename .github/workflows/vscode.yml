@@ -1,0 +1,45 @@
+name: VS Code extension
+
+# Builds, tests and packages the VS Code extension in vscode/. A manual run with "publish" ticked publishes it to
+# the Visual Studio Marketplace (VSCE_PAT secret) and Open VSX (OVSX_PAT secret).
+on:
+  push:
+    paths: ["vscode/**", ".github/workflows/vscode.yml"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish to the Visual Studio Marketplace and Open VSX"
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: vscode
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: vscode/package-lock.json
+      - run: npm ci
+      - run: npm run compile
+      - run: npm test
+      - run: npm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prodproxy-vscode
+          path: vscode/*.vsix
+      - name: Publish to the Visual Studio Marketplace
+        if: ${{ inputs.publish }}
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx vsce publish --no-dependencies --packagePath *.vsix
+      - name: Publish to Open VSX
+        if: ${{ inputs.publish }}
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: npx --yes ovsx publish *.vsix -p "$OVSX_PAT"

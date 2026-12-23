@@ -1,0 +1,70 @@
+{
+  "name": "prodproxy",
+  "displayName": "prodproxy",
+  "description": "Observability is all your AI agent needs: gives coding agents production's observability and data, read-only, and proves each fix by replaying the outage on a local replica.",
+  "version": "0.1.0",
+  "publisher": "ingaleniranjan365",
+  "license": "Apache-2.0",
+  "icon": "media/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ingaleniranjan365/prodproxy",
+    "directory": "vscode"
+  },
+  "homepage": "https://ingaleniranjan365.github.io/prodproxy/",
+  "bugs": {
+    "url": "https://github.com/ingaleniranjan365/prodproxy/issues"
+  },
+  "engines": {
+    "vscode": "^1.101.0"
+  },
+  "categories": [
+    "AI",
+    "Debuggers",
+    "Other"
+  ],
+  "keywords": [
+    "mcp",
+    "observability",
+    "coding agent",
+    "copilot",
+    "claude code",
+    "opentelemetry",
+    "replay",
+    "reliability"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "prodproxy",
+        "label": "prodproxy"
+      }
+    ],
+    "commands": [
+      {
+        "command": "prodproxy.setUpClaudeCode",
+        "title": "Set Up for Claude Code",
+        "category": "prodproxy"
+      },
+      {
+        "command": "prodproxy.openGuide",
+        "title": "Open the Guide",
+        "category": "prodproxy"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "test": "node --test out/test/config.test.js",
+    "package": "vsce package --no-dependencies",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/vscode": "^1.101.0",
+    "@vscode/vsce": "^4.1.1",
+    "typescript": "^5.9.3"
+  }
+}
