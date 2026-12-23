@@ -10,6 +10,8 @@ fail() { log "FAILED: $*"; exit 1; }
 repo="${SCENARIO%%.*}"; exp="${SCENARIO#*.}"
 [[ "$repo" =~ ^[a-z0-9-]+$ && "$exp" =~ ^[a-z0-9_]+$ ]] || fail "SCENARIO must look like repo.experiment, got $SCENARIO"
 command -v uv >/dev/null || fail "uv is not installed (https://docs.astral.sh/uv/)"
+free_gb=$(df -Pk "$HOME" | awk 'NR==2{print int($4/1048576)}')
+[ "$free_gb" -ge "${RESEARCH_MIN_FREE_GB:-8}" ] || fail "only ${free_gb} GB free on this disk; free some space first (need ${RESEARCH_MIN_FREE_GB:-8})"
 dir="${RESEARCH_HOME:-$HOME/portfolio}/$repo"
 if [ ! -d "$dir/.git" ]; then git clone -q "https://github.com/ingaleniranjan365/$repo" "$dir" || fail "could not clone $repo"; fi
 git -C "$dir" pull -q --ff-only || fail "could not update $dir"
