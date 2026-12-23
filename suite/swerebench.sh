@@ -17,7 +17,8 @@ MODEL="${MODEL:-anthropic/claude-opus-5-5}"
 ARMS="${ARMS:-plain prodproxy}"
 CACHE="${SWEREB_CACHE:-$HOME/.cache/prodproxy/swereb}"
 TOKEN_FILE="${CLAUDE_OAUTH_TOKEN_FILE:-$HOME/.config/prodproxy/claude-oauth-token}"
-PRODPROXY_VERSION="${PRODPROXY_VERSION:-0.2.1}"
+# prodproxy from this commit on GitHub (an archive, so no git is needed in the task container)
+PRODPROXY_REF="${PRODPROXY_REF:-3e70c61460b8b16bbb00315b87085c2d936b8b91}"
 SCENARIO="${SCENARIO:?SCENARIO=tNN is required}"
 RUN="${RUN:?RUN is required}"
 
@@ -92,17 +93,17 @@ for arm in $ARMS; do
     # own Python environment is untouched.
     cat > "$OUT/mcp.json" <<EOF
 {"mcpServers": {"prodproxy": {"type": "stdio", "command": "sh", "args": ["-c",
-  "export PATH=/tmp/uvpkg/bin:\$PATH; command -v uvx >/dev/null 2>&1 || python3 -m pip install -q --target /tmp/uvpkg uv >/dev/null 2>&1; PRODPROXY_PROJECT_DIR=\$PWD PRODPROXY_PLAIN_FIRST=off exec uvx -q --from prodproxy==$PRODPROXY_VERSION prodproxy-mcp"]}}}
+  "export PATH=/tmp/uvpkg/bin:\$PATH; command -v uvx >/dev/null 2>&1 || python3 -m pip install -q --target /tmp/uvpkg uv >/dev/null 2>&1 || (curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/tmp/uvpkg/bin UV_NO_MODIFY_PATH=1 sh >/dev/null 2>&1); PRODPROXY_PROJECT_DIR=\$PWD PRODPROXY_PLAIN_FIRST=off exec uvx -q --from https://github.com/ingaleniranjan365/prodproxy/archive/$PRODPROXY_REF.zip prodproxy-mcp"]}}}
 EOF
     extra=(--mcp-config "$OUT/mcp.json")
-    # brief the agent as the suite's own cases do: the same line those cases add for their prodproxy arm, on a copy
+    # brief the agent to use prodproxy (with no production signals here, prodproxy works from local evidence), on a copy
     # of the task so the plain arm's instruction stays untouched
     mkdir -p "$OUT/task"
     rm -rf "$OUT/task/$(basename "$TASK")"
     cp -R "$TASK" "$OUT/task/"
     ARM_TASK="$OUT/task/$(basename "$TASK")"
     [ -f "$ARM_TASK/instruction.md" ] || fail "$TASK has no instruction.md to brief the agent in"
-    printf '\n\nYou also have prodproxy (MCP tools), already set up for this project.\n' >> "$ARM_TASK/instruction.md"
+    printf '\n\nUse prodproxy (MCP tools) to reproduce the issue and prove your fix. It is set up for this project; its tools can take a minute to appear.\n' >> "$ARM_TASK/instruction.md"
   else
     ARM_TASK="$TASK"
   fi
