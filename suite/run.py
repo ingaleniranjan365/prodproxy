@@ -468,7 +468,8 @@ def work(n: int) -> None:
                 st.pop(it["queue_id"])
                 save(st)
         # read the queue again every time, so items added while the runner works are picked up
-        item = next((it for it in queue() if it["queue_id"] not in tried and it["queue_id"] not in waiting
+        # research (modeltrace) comes first: Niranjan's priority; everything else runs when no research is waiting
+        item = next((it for it in sorted(queue(), key=lambda it: it["runner"] != "research") if it["queue_id"] not in tried and it["queue_id"] not in waiting
                      and it.get("stage") != "hold" and st.get(it["queue_id"], {}).get("status") not in FINISHED), None)
         if item is None:
             if not keep:
