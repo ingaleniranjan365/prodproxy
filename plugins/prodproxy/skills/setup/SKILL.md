@@ -20,6 +20,9 @@ description: Use when setting prodproxy up on a project for the first time, or w
 5. Check it works: `start_task` with a short description, `collect_production_signals`, `start_replica`, a short
    `replay_load`, then `stop_replica`. Tell the developer what prodproxy can see in production and what it can't.
 
-prodproxy needs [uv](https://docs.astral.sh/uv/) and git on the machine (without them this server doesn't start), and
+A project with no observability at all doesn't need this: `start_task` sets up local evidence on its own
+(`mode: local`), and the developer can connect production later with `discover_project`.
+
+prodproxy needs [uv](https://docs.astral.sh/uv/) on the machine (without it this server doesn't start), and
 Docker or Podman if the service runs in containers. Where the bug turns on what records look like, also ask whether
 there is a staging database or pipeline prodproxy may read, read-only.

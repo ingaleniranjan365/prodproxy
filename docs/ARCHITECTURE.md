@@ -42,7 +42,7 @@ Eight parts. Production's data enters at the readers and goes through the privac
 | Part | What it does | Files |
 |---|---|---|
 | **Front door** | One pipeline, two ways in: MCP tools for agents, a command for people | `mcp_server.py`, `cli.py` |
-| **Questions and consent** | Drafts the config from the repo, asks what only you know, records a yes before any read | `discover.py`, `interview.py`, `approve.py`, `resolve.py` |
+| **Questions and consent** | Drafts the config from the repo, asks what only you know, records a yes before any read | `discover.py`, `local.py` (no signals: local evidence), `interview.py`, `approve.py`, `resolve.py` |
 | **Production readers** | Read-only adapters: traces, logs, metrics, a provider's event log, database shape | `sources/*.py`, `logtemplates.py` |
 | **Privacy and review** | Personal values become consistent stand-ins, secrets are removed; optionally you approve each source first; sandbox settings keep the agent off the raw files | `privacy.py`, `review.py`, `secure.py` |
 | **Staging** | Read-only, capped reads of staging databases and pipelines | `staging.py` |

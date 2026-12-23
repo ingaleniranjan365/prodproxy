@@ -5,6 +5,9 @@ logs, metrics, a provider's incident log) and the data behind it (staging databa
 with personal values replaced. It runs a copy of your service on your machine, so the agent can reproduce a
 production bug, fix it, and prove the fix by replaying the same traffic and the same outage.
 
+No observability yet? prodproxy works anyway: it attaches OpenTelemetry to a local run of your service, with no code
+changes, and proves the fix on a scenario written from the issue, labelled as local evidence.
+
 ## What this extension does
 
 - **Registers prodproxy's MCP server with VS Code.** Copilot's agent mode lists it under MCP servers for every

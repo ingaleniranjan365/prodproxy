@@ -29,6 +29,10 @@ a new project it drafts this file itself from the repository (`discover_project`
 | [`examples/lsmdb/lsmdb.answers.yaml`](../examples/lsmdb/lsmdb.answers.yaml) | Java process with a log file, restarts and a metrics scrape |
 | [`examples/slm-lab.answers.yaml`](../examples/slm-lab.answers.yaml) | HTTP service: logs file, metrics scrape, SQLite shape |
 
+With no production or staging signals, the answers file is `mode: local` and `start_task` writes it on its own; the
+load is `.prodproxy/scenario.yaml` (requests and commands that reproduce the issue). Format and behaviour:
+[WITHOUT_PRODUCTION.md](WITHOUT_PRODUCTION.md#local-evidence).
+
 ## Replicas, load and traces
 
 - **Replicas:** a process or a container on the production stack's network. Health checks can be HTTP, TCP, gRPC or a

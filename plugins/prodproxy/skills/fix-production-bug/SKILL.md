@@ -18,6 +18,10 @@ theirs to decide (see "Ask only for what's theirs").
 1. **`start_task`** with the ticket. If it says there's no answers file, call **`discover_project`**, which drafts
    `.prodproxy/answers.yaml` from the repository. Work out what you can from the code; ask the developer only the open
    questions that the code and the signals can't answer, one at a time.
+   - If it says **`mode: local`**, the project has no production or staging signals and prodproxy has set itself up.
+     Skip step 3. Write `.prodproxy/scenario.yaml` from the ticket: the requests that show the bug, with what the
+     response should be, and/or the commands that show it, such as the failing test. Then go on with step 4. In your
+     report, say the proof is local evidence, not production data.
 2. Read **past fixes** that `start_task` returns, and `recall` anything related. A lesson there may already tell you how
    to make this bug show up.
 3. **`collect_production_signals`**: production's traffic shape, latency per dependency, recorded incidents, and log

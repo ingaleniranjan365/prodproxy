@@ -12,7 +12,9 @@ Your IDE starts it; you don't run it by hand.
 Requirements: [uv](https://docs.astral.sh/uv/). No clone: `uvx` fetches prodproxy from [PyPI](https://pypi.org/project/prodproxy/) the first time and caches it. It is also in the MCP Registry as `io.github.ingaleniranjan365/prodproxy`.
 The server starts in the project your IDE opened, so prodproxy's files go in that project's `.prodproxy/` folder. If the
 project has no answers file yet, the agent calls `discover_project`, which drafts one from the repository and lists the
-questions to ask you. Trying it on your own project: [VSCODE.md](VSCODE.md).
+questions to ask you. A project with no observability at all needs no questions: `start_task` drafts a local-evidence
+setup itself and the agent works from a local run with OpenTelemetry attached ([how](WITHOUT_PRODUCTION.md#local-evidence)).
+Trying it on your own project: [VSCODE.md](VSCODE.md).
 
 ### VS Code
 
@@ -76,7 +78,10 @@ To pick up a newer prodproxy, add `--refresh` after `uvx` once. Working on prodp
 
 Optional environment variables: `PRODPROXY_ANSWERS` (answers file; default `.prodproxy/answers.yaml` in the project),
 `PRODPROXY_OUT` (default `.prodproxy/mcp`), `PRODPROXY_PORT` (trace store port, default 4318),
-`PRODPROXY_PLAIN_FIRST` (`ask`, the default; `advise`; or `off`), `PRODPROXY_LADDER` (`1` for the laddered playbook).
+`PRODPROXY_PLAIN_FIRST` (`ask`, the default; `advise`; or `off`), `PRODPROXY_LADDER` (`1` for the laddered playbook),
+`PRODPROXY_LOCAL` (`auto`, the default: a project with no signals works from local evidence; `off`: ask for
+`discover_project` first), `PRODPROXY_OTEL_ATTACH` (the otel-attach command), `PRODPROXY_CACHE` (where OpenTelemetry for
+Python and Node is installed, default `~/.cache/prodproxy`).
 
 ## Services without a log store
 
@@ -98,16 +103,16 @@ wording, and how the same idea picks the bugs prodproxy is tested on: [PLAIN_FIR
 | Tool | What it does |
 |---|---|
 | `discover_project` | Reads the repository (compose files, Dockerfiles, languages, OpenTelemetry, the observability stack, proto and OpenAPI files) and drafts `.prodproxy/answers.yaml`, with the questions only you can answer. Never reads the network or copies secrets |
-| `start_task` | Records the task (what users see, the objective), the answers file and `go_ahead`, the developer's choice of prodproxy over a normal fix; the task goes at the top of CONTEXT.md |
+| `start_task` | Records the task (what users see, the objective), the answers file and `go_ahead`, the developer's choice of prodproxy over a normal fix; the task goes at the top of CONTEXT.md. With no answers file and no signals in the repository, drafts a local-evidence setup (`mode: local`) from otel-attach's detection |
 | `collect_production_signals` | Reads production's traffic shape and per-dependency latency (Jaeger), application logs (OpenSearch), metrics and DB shape; personal values come back as synthetic stand-ins, and with `privacy.review` on the developer approves each source first. Read-only; every read is recorded. Logs come back as templates: errors first, and the lines that spiked around each recorded incident |
 | `production_logs` | Follow-up search of production's logs by text, level and time window, through the read-only login (proven before each search). Returns masked templates, counts and trace ids |
 | `staging_data` | Rows from a staging database or pipeline named in the answers file, to see what the data looks like: one read-only SELECT, capped, through the privacy layer. With no arguments it lists what's configured. With `privacy.review` on, the developer approves each read ([security](SECURITY.md)) |
-| `start_replica` | Builds the service from the working copy and runs it next to its real dependencies, with tracing. Call again after editing code: it rebuilds |
+| `start_replica` | Builds the service from the working copy and runs it next to its real dependencies, with tracing (OpenTelemetry attached with no code changes where the service has none). Call again after editing code: it rebuilds |
 | `stop_replica` | Stops the replica and removes its container |
-| `replay_load` | Production-shaped load against the replica for a while, under a label such as `before` or `after` |
+| `replay_load` | Production-shaped load against the replica for a while, under a label such as `before` or `after`. In local evidence, runs `.prodproxy/scenario.yaml` instead: the requests and commands that reproduce the issue, each judged against what the scenario expects |
 | `replica_traces` | The slowest traces, spans laid out in time, waits before the first downstream call, background spans that overlapped, and the log lines each trace wrote |
 | `replica_logs` | The replica's own log lines (full text: it is your replica): by trace, text, level, or replay label |
-| `compare_with_production` | Production vs every labelled replay, side by side, including each replay's log lines by level and top templates |
+| `compare_with_production` | Production vs every labelled replay, side by side, including each replay's log lines by level and top templates. In local evidence, "production" says none, and each replay shows its failed requests and commands |
 | `read_context` | CONTEXT.md: task, production shape, replica traces, replays, harness log, approvals |
 | `recall` | Past fixes on this project that match a symptom, a log line or the files in play ([project memory](KNOWLEDGE.md)) |
 | `knowledge_map` | prodproxy's memory of the project as a graph: the index, or one node (a fix, lesson, file, log line, kind of bug) and its links |

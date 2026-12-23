@@ -28,7 +28,7 @@ same outage again:
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | runs prodproxy; it fetches Python 3.11+ itself if you don't have it | `uv --version` |
 | [Docker](https://docs.docker.com/get-started/get-docker/) or [Podman](https://podman.io/docs/installation), running | only if your service builds or runs in containers | `docker ps` or `podman ps` |
 | What your service needs to build and run (Node, a JDK, Go...) | the replica is your service, built from your working copy | the build command in your README |
-| Read-only access to your observability, if you have it (Jaeger, OpenSearch, Prometheus, log files, a provider's event log) | the evidence. Without it, prodproxy works from facts you state ([how](docs/WITHOUT_PRODUCTION.md)) | |
+| Read-only access to your observability, if you have it (Jaeger, OpenSearch, Prometheus, log files, a provider's event log) | the evidence. Without it, prodproxy attaches OpenTelemetry to a local run and works from that ([what it supports](#what-it-works-with)) | |
 
 You don't have to get the last three right up front. `/prodproxy:setup` reads your repository, and if a tool the
 replica needs is missing, your agent tells you what to install, with a link, before it builds anything. It never
@@ -123,6 +123,28 @@ marking it ready for the maintainers.
 | [clickhouse-go #1464](https://github.com/ClickHouse/clickhouse-go/issues/1464): EOF and 10 s hangs while managed ClickHouse scales | In the application: replace the whole pool on a connection error and retry with a deadline ([run c01](examples/chscale/results/20261221-c01-1464-memory/README.md)) | Application code; a library change isn't drafted yet |
 | [mysqljs #2556](https://github.com/mysqljs/mysql/issues/2556): read-only errors after a managed PostgreSQL or Aurora failover | Not fixed in the first 4 runs; after the harness changes, fixed 2 of 2 in the application: on a read-only error, find the writer the reader replicates from and write there until the endpoint follows ([p06, p07](examples/pgfailover/results/20261222-p06-aurora-memory/README.md)). Suits streaming replication, not Aurora's shared storage | Application code |
 
+## What it works with
+
+prodproxy runs the same loop (reproduce, diagnose, fix, prove) at three levels of evidence, and says which one each
+result rests on:
+
+| What your project has | Where the evidence comes from | How it's labelled |
+|---|---|---|
+| **Production observability**: Jaeger traces, logs (OpenSearch, OpenObserve, JSON log files), Prometheus metrics, a provider's incident log; staging databases and pipelines | Measured: traffic shape, payload sizes, per-dependency latency, log templates and recorded incidents, replayed against the replica | Production data, read-only, with personal values replaced |
+| **Facts you know, nothing connected** | What you state in the answers file: rate, sizes, latency, symptoms, incidents | "Stated by the developer, not measured" |
+| **Nothing at all** | Automatic, no questions: [otel-attach](https://github.com/ingaleniranjan365/otel-attach) works out how to run the service, OpenTelemetry is attached to a local run, and the agent writes a scenario from the issue (requests and/or the failing test) that runs before and after the fix | "Local evidence, not production data" |
+
+Without production, prodproxy can reproduce and prove a fix on the conditions it's given, but it can't discover a
+trigger nobody described ([why](docs/WITHOUT_PRODUCTION.md)).
+
+| | Supported |
+|---|---|
+| **Tracing with no code changes** | Java and Kotlin (the OpenTelemetry Java agent, through otel-attach); Python and Node/TypeScript (auto-instrumentation installed in prodproxy's cache, never in your project or its dependencies) |
+| **Tracing through your own SDK** | Go, .NET, Rust and others: prodproxy points the SDK at its trace store. Without an SDK these run untraced; requests and commands still run and are judged |
+| **Services** | HTTP (built-in load generator); gRPC, queues and anything else through a load script; libraries, CLIs and compilers through commands, such as the failing test |
+| **Where the replica runs** | Your machine: as a process, or in Docker or Podman when the service runs in containers |
+| **Agents** | Claude Code (plugin), VS Code, JetBrains IDEs, Cursor, any MCP client |
+
 ## When to use it
 
 prodproxy's loop takes longer and uses more tokens than a normal fix. So at the start of a task your agent asks
@@ -171,7 +193,9 @@ asks you only what it couldn't find.
 **Works today:** end to end with Claude Code on the Astronomy Shop (Go, gRPC, containers), LSM-DB (Java), and Node
 and Go services against PostgreSQL, Redis and ClickHouse failures; from the CLI on a FastAPI + LLM service. Production's
 personal values are replaced before the agent sees them, with an optional review step ([security](docs/SECURITY.md)). It installs straight from GitHub and drafts its own
-config on a new project.
+config on a new project. A project with no observability at all works with no questions, from local evidence
+(23 Dec 2026: tested end to end on a Python service, Node tracing checked on its own; being measured on the
+SWE-rebench control).
 
 **Next:** listing the Claude Code plugin in Anthropic's plugin directory; the autonomy gaps in the
 [harness backlog](docs/HARNESS_BACKLOG.md); more open-source cases from the [backlog](suite/BACKLOG.md); a run in VS Code on an unrelated project; keep incidents in prodproxy's own store so short trace retention can't lose

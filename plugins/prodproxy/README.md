@@ -47,10 +47,15 @@ More: [how it works](https://github.com/ingaleniranjan365/prodproxy#how-it-works
 - **Personal values** in what it reads (emails, user IDs, IP addresses, card numbers) are replaced with consistent
   synthetic stand-ins before they reach Claude, prodproxy's store or the replica; secrets are dropped.
 - **It runs your service** as a replica on your laptop, using the build and start commands in the answers file, and
-  sends it production-shaped load. If the service has no OpenTelemetry, it can add it with
-  [otel-attach](https://github.com/ingaleniranjan365/otel-attach), also fetched by `uvx` from GitHub.
+  sends it production-shaped load. If the service has no OpenTelemetry, it adds it with no code changes:
+  [otel-attach](https://github.com/ingaleniranjan365/otel-attach) (fetched by `uvx` from GitHub) for Java, and for Python
+  and Node, OpenTelemetry's auto-instrumentation installed in prodproxy's own cache, `~/.cache/prodproxy/otel`.
+- **With no observability at all**, it needs no setup questions: it drafts a local setup on its own, and Claude proves
+  the fix on a scenario written from the issue, labelled as local evidence rather than production data
+  ([how](../../docs/WITHOUT_PRODUCTION.md#local-evidence)).
 - **It stores** what it learns in `.prodproxy/` in your project and in its project memory on your machine (`~/.prodproxy/knowledge`). Nothing is
   sent anywhere else: no telemetry, no analytics.
-- **It never writes** to production, and never installs anything on your machine; if a tool is missing, Claude tells
-  you what to install.
+- **It never writes** to production, and installs nothing into your project or its environment. The only installs are
+  OpenTelemetry packages into `~/.cache/prodproxy/otel`, for tracing a service that has none. If a tool the service
+  itself needs is missing, Claude tells you what to install.
 
