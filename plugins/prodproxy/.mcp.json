@@ -3,7 +3,7 @@
     "prodproxy": {
       "command": "uvx",
       "args": [
-        "prodproxy==0.2.0",
+        "prodproxy==0.3.0",
         "mcp"
       ],
       "env": {
