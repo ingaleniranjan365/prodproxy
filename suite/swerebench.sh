@@ -95,12 +95,22 @@ for arm in $ARMS; do
   "export PATH=/tmp/uvpkg/bin:\$PATH; command -v uvx >/dev/null 2>&1 || python3 -m pip install -q --target /tmp/uvpkg uv >/dev/null 2>&1; PRODPROXY_PROJECT_DIR=\$PWD PRODPROXY_PLAIN_FIRST=off exec uvx -q --from prodproxy==$PRODPROXY_VERSION prodproxy-mcp"]}}}
 EOF
     extra=(--mcp-config "$OUT/mcp.json")
+    # brief the agent as the suite's own cases do: the same line those cases add for their prodproxy arm, on a copy
+    # of the task so the plain arm's instruction stays untouched
+    mkdir -p "$OUT/task"
+    rm -rf "$OUT/task/$(basename "$TASK")"
+    cp -R "$TASK" "$OUT/task/"
+    ARM_TASK="$OUT/task/$(basename "$TASK")"
+    [ -f "$ARM_TASK/instruction.md" ] || fail "$TASK has no instruction.md to brief the agent in"
+    printf '\n\nYou also have prodproxy (MCP tools), already set up for this project.\n' >> "$ARM_TASK/instruction.md"
+  else
+    ARM_TASK="$TASK"
   fi
   for try in 1 2; do
     log "$arm: running${try:+ (try $try)}"
     rm -rf "$OUT/harbor"
     t0=$(date +%s)
-    harbor run --debug --agent-setup-timeout-multiplier 5 -p "$TASK" -a claude-code -m "$MODEL" -e podman -n 1 -y -o "$OUT/harbor" --job-name job ${extra[@]+"${extra[@]}"} \
+    harbor run --debug --agent-setup-timeout-multiplier 5 -p "$ARM_TASK" -a claude-code -m "$MODEL" -e podman -n 1 -y -o "$OUT/harbor" --job-name job ${extra[@]+"${extra[@]}"} \
       > "$OUT/harbor.log" 2>&1 || log "$arm: harbor exited with an error (see $OUT/harbor.log)"
     echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
     # the Podman machine sometimes starts failing every container with an input/output error on its overlay
