@@ -1,6 +1,6 @@
 [project]
 name = "prodproxy"
-version = "0.2.1"
+version = "0.2.2"
 description = "Observability is all your AI agent needs: an MCP server that gives coding agents production's observability and data, read-only, and proves each fix by replaying the outage on a local replica."
 dynamic = ["readme"]
 license = "Apache-2.0"
