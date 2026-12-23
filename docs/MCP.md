@@ -57,6 +57,17 @@ Or the server alone:
 claude mcp add prodproxy -- uvx prodproxy mcp
 ```
 
+### JetBrains IDEs
+
+Install the [prodproxy plugin](https://plugins.jetbrains.com/plugin/37600-prodproxy) from Settings > Plugins >
+Marketplace (IntelliJ IDEA, PyCharm, GoLand, WebStorm and the others, 2025.2 and later), then run
+*Tools > Set Up prodproxy* in the project. It writes the server for Claude Code and Junie and copies the JSON for AI
+Assistant ([plugin](../jetbrains/README.md)). Without the plugin, in AI Assistant: Settings > Tools > AI Assistant >
+Model Context Protocol > Add, then paste
+`{"mcpServers": {"prodproxy": {"command": "uvx", "args": ["prodproxy", "mcp"]}}}`.
+
+### Settings for every editor
+
 Read-only passwords can go in the project's `.prodproxy/.env` as `KEY=VALUE` lines; prodproxy reads it at start.
 `PRODPROXY_PROJECT_DIR` sets the folder prodproxy works in (the plugin sets it to the open project).
 

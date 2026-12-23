@@ -143,9 +143,10 @@ code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["prod
 
 JetBrains AI Assistant: Settings > Tools > AI Assistant > Model Context Protocol > Add, then paste
 `{"mcpServers": {"prodproxy": {"command": "uvx", "args": ["prodproxy", "mcp"]}}}`. GitHub Copilot in VS Code and
-JetBrains can also install it from the MCP Registry. A JetBrains IDE plugin ([`jetbrains/`](jetbrains/)) adds
-*Tools > Set Up prodproxy*, which writes the server into the project for Claude Code and Junie and readies it for AI
-Assistant; it isn't on the JetBrains Marketplace yet.
+JetBrains can also install it from the MCP Registry. The [prodproxy plugin on the JetBrains Marketplace](https://plugins.jetbrains.com/plugin/37600-prodproxy)
+(source in [`jetbrains/`](jetbrains/)) adds *Tools > Set Up prodproxy*, which writes the server into the project for
+Claude Code and Junie and readies it for AI Assistant. Install it from Settings > Plugins > Marketplace, searching
+for prodproxy.
 
 Then give your agent the ticket, for example *"Checkout hangs after a payment outage. Use prodproxy to reproduce it,
 fix it and prove the fix."* On a new project prodproxy reads the repository and drafts its own config, and the agent

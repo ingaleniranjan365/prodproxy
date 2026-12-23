@@ -25,6 +25,9 @@ every change (`.github/workflows/jetbrains.yml`); the zip is attached to each ru
 
 ## Publishing
 
-The first upload to the [JetBrains Marketplace](https://plugins.jetbrains.com/) is made by hand from the zip. After
+The plugin is on the JetBrains Marketplace: [https://plugins.jetbrains.com/plugin/37600-prodproxy](https://plugins.jetbrains.com/plugin/37600-prodproxy). Install it from Settings > Plugins > Marketplace,
+searching for prodproxy.
+
+The first upload to the Marketplace was made by hand from the zip. After
 that, with a Marketplace token saved as the `JETBRAINS_MARKETPLACE_TOKEN` secret, run the *JetBrains plugin* workflow
 by hand with *publish* ticked.
