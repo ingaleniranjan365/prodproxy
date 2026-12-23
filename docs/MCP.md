@@ -16,7 +16,7 @@ questions to ask you. Trying it on your own project: [VSCODE.md](VSCODE.md).
 
 ### VS Code
 
-One command (adds it to your VS Code profile, for every project):
+One click: [Install in VS Code](https://insiders.vscode.dev/redirect/mcp/install?name=prodproxy&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22prodproxy%22%2C%22mcp%22%5D%7D). Or one command (adds it to your VS Code profile, for every project):
 
 ```bash
 code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["prodproxy","mcp"]}'

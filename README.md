@@ -141,6 +141,8 @@ claude mcp add prodproxy -- uvx prodproxy mcp                                   
 code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["prodproxy","mcp"]}'   # VS Code
 ```
 
+VS Code in one click: [Install in VS Code](https://insiders.vscode.dev/redirect/mcp/install?name=prodproxy&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22prodproxy%22%2C%22mcp%22%5D%7D).
+
 JetBrains AI Assistant: Settings > Tools > AI Assistant > Model Context Protocol > Add, then paste
 `{"mcpServers": {"prodproxy": {"command": "uvx", "args": ["prodproxy", "mcp"]}}}`. GitHub Copilot in VS Code and
 JetBrains can also install it from the MCP Registry. The [prodproxy plugin on the JetBrains Marketplace](https://plugins.jetbrains.com/plugin/37600-prodproxy)
