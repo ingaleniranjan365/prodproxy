@@ -49,6 +49,7 @@ assert any("start the service locally" in q for q in r2["questions"])
 # 3. over MCP, the way VS Code runs it: the server starts in the opened project, with no answers file yet
 from prodproxy import mcp_server as m
 os.chdir(n.parent / "svc"); (n / ".prodproxy" / "answers.yaml").unlink()
+os.environ["PRODPROXY_LOCAL"] = "off"  # without it, a project with no signals goes to local evidence (tests/test_local.py)
 async def go():
     try:
         await m.mcp.call_tool("start_task", {"task": "slow"}); raise SystemExit("start_task should ask for discovery first")

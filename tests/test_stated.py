@@ -65,16 +65,16 @@ fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
 os.environ["PRODPROXY_OTEL_ATTACH"] = str(fake)
 svc = tmp / "svc"
 svc.mkdir()
-rep = Replica({"cwd": str(svc), "start": "node server.js", "port": 9, "tracing": {"agent": "otel-attach"}}, store, tmp)
+rep = Replica({"cwd": str(svc), "start": "java -jar app.jar", "port": 9, "tracing": {"agent": "otel-attach", "language": "java"}}, store, tmp)
 env: dict = {}
-cmd = rep._traced("node server.js", env)
-assert cmd == f"bash {svc / '.observability' / 'run-with-otel.sh'} node server.js", cmd
+cmd = rep._traced("java -jar app.jar", env)
+assert cmd == f"bash {svc / '.observability' / 'run-with-otel.sh'} java -jar app.jar", cmd
 assert env["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://127.0.0.1:4318"
 # otel-attach failing leaves the replica running without traces, and says so
 os.environ["PRODPROXY_OTEL_ATTACH"] = "false"
 svc2 = tmp / "svc2"
 svc2.mkdir()
-rep2 = Replica({"cwd": str(svc2), "start": "node server.js", "port": 9, "tracing": {"agent": "otel-attach"}}, store, tmp)
-assert rep2._traced("node server.js", {}) == "node server.js"
+rep2 = Replica({"cwd": str(svc2), "start": "java -jar app.jar", "port": 9, "tracing": {"agent": "otel-attach", "language": "java"}}, store, tmp)
+assert rep2._traced("java -jar app.jar", {}) == "java -jar app.jar"
 assert any(o == "otel-attach" for _, _, o, _ in store.rows("select ts, attempt, outcome, detail from runs"))
 print("ALL OK (stated)")

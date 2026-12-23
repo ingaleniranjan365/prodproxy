@@ -71,7 +71,16 @@ PLAYBOOK = """You are fixing a production problem with prodproxy, a production-l
    next task on this project. Record it even when the fix did not hold (outcome "not_fixed"): failures teach too.
    It stays on this machine, outside the repository.
 Never change production. prodproxy only reads production signals, and every read is recorded. Never read production's
-raw files, prodproxy's privacy key or a review decision yourself: use the tools."""
+raw files, prodproxy's privacy key or a review decision yourself: use the tools.
+
+No production or staging signals (start_task says mode "local")? Same loop, on local evidence:
+- start_task drafts the answers file itself; there is nothing to collect. Check the replica's start command it guessed.
+- Write .prodproxy/scenario.yaml from the issue: the HTTP requests that show the problem (with what the response should
+  be) and/or the commands that show it, such as the test that fails. A scenario that passes before your fix doesn't
+  reproduce the issue: change it until "before" shows the problem.
+- start_replica (OpenTelemetry is attached without code changes), replay_load "before", replica_traces and replica_logs
+  to see why, fix, start_replica again, replay_load "after", compare_with_production. Say in your answer that the proof
+  is local evidence, not production data."""
 
 # The laddered playbook (PRODPROXY_LADDER=1): climb only as far as the problem needs, so a bug the code and the
 # production evidence already explain costs seconds, not a replica build and replays.
@@ -137,10 +146,25 @@ class Session:
 
 
 _sessions: dict[str, Session] = {}
+_drafted: dict[str, dict] = {}  # what start_task drafted on its own (local evidence), reported once
+
+
+class _NoService:
+    """replica.kind none (a library, a CLI): nothing to start; the scenario's commands are what runs."""
+    port = None
+    code = None
+
+    def stop(self) -> None:
+        pass
 
 
 def _session(answers_path: str, out_dir: str) -> Session:
     answers_path = answers_path or DEFAULT_ANSWERS or (PROJECT_ANSWERS if Path(PROJECT_ANSWERS).exists() else "")
+    if not answers_path and os.environ.get("PRODPROXY_LOCAL", "auto").strip().lower() != "off":
+        from . import local
+        if not local.signals_in(Path(".")):  # nothing to connect to: work from local evidence, no questions
+            _drafted["local"] = local.write(Path("."))
+            answers_path = PROJECT_ANSWERS
     if not answers_path:
         raise ToolError("No answers file yet. Call discover_project: it reads this repository and drafts .prodproxy/answers.yaml "
                          "(where production's signals are, how to build, run and load the service), with the questions to ask the developer.")
@@ -237,6 +261,21 @@ async def start_task(task: str, go_ahead: bool = False, answers_path: str = "", 
         plain = ({"status": "off (PRODPROXY_PLAIN_FIRST=off)"} if PLAIN_FIRST == "off" else
                  {"status": "developer chose prodproxy"} if s.go_ahead else
                  {"status": "ask the developer", "blocking": PLAIN_FIRST == "ask", "message": PLAIN_FIRST_MESSAGE})
+        from . import local
+        if local.is_local(a):
+            s.store.finding("task", "evidence", local.EVIDENCE)
+            _write(s)
+            return _j({
+                "service": a.get("service", {}).get("name"), "mode": "local",
+                "why": "no production or staging signals in this repository: prodproxy observes a local run instead",
+                "drafted": _drafted.pop("local", None) or "answers file already there",
+                "plain_first": plain,
+                "replica": {k: a.get("replica", {}).get(k) for k in ("cwd", "kind", "build", "start", "port")},
+                "scenario_file": str(Path(a.get("load", {}).get("scenario") or local.SCENARIO)),
+                "past_fixes": past or ("none recorded for this project yet" if knowledge.enabled() else "memory off"),
+                "next": ("ask the developer the plain_first question first" if locked else
+                         "write the scenario that reproduces the issue, then start_replica and replay_load(label='before')"),
+            })
         return _j({
             "service": a.get("service", {}).get("name"), "repo": a.get("service", {}).get("repo"),
             "plain_first": plain,
@@ -262,6 +301,10 @@ async def collect_production_signals(answers_path: str = "", out_dir: str = "", 
     spiked around each recorded incident) and where to look first."""
     s = await anyio.to_thread.run_sync(lambda: _session(answers_path, out_dir))
     _require_plain(s)
+    from . import local
+    if local.is_local(s.answers):
+        return _j({"mode": "local", "production_signals": "none: this project has no production or staging signals to read",
+                   "next": "write .prodproxy/scenario.yaml from the issue, then start_replica and replay_load(label='before')"})
     if review.needs_review(s.privacy, s.answers):
         pending_path = s.out / "pending" / "context.db"
         decisions = await anyio.to_thread.run_sync(lambda: review.read_decision(s.out, s.privacy.key, pending_path))
@@ -511,7 +554,9 @@ async def start_replica(answers_path: str = "", out_dir: str = "") -> str:
             s.replica.stop()
             s.replica = None
         rspec = s.answers["replica"]
-        if rspec.get("tracing"):
+        if rspec.get("kind") == "none" and rspec.get("tracing") is None:
+            rspec["tracing"] = {}
+        if rspec.get("tracing") is not None:
             rspec["tracing"].setdefault("store", f"http://127.0.0.1:{TRACE_PORT}")
             if s.trace_server is None:
                 s.trace_server = serve_traces(s.out / "traces.db", TRACE_PORT, load_defaults(s.answers, None), background=True,
@@ -524,6 +569,15 @@ async def start_replica(answers_path: str = "", out_dir: str = "") -> str:
         if gap:
             s.store.run(0, "prerequisites", {"missing": prereqs.missing(rspec)})
             return _j({"healthy": False, "prerequisites_missing": prereqs.missing(rspec), "message": gap})
+        if rspec.get("kind") == "none":
+            rep = _NoService()
+            rep.code = code
+            s.replica = rep
+            s.store.run(0, "replica", "no long-running service: replays run the scenario's commands")
+            _write(s)
+            return _j({"healthy": True, "port": None, "mode": "local",
+                       "note": "no service to start (replica.kind none): replay_load runs the scenario's commands with "
+                               "OpenTelemetry where the language allows"})
         rep = Replica(rspec, s.store, s.out)
         ok = rep.up()
         if ok:
@@ -565,7 +619,17 @@ async def replay_load(label: str = "before", duration_s: int = 60, scale: float 
         if not s.replica:
             raise ToolError("no replica running: call start_replica first")
         t0 = time.time_ns()
-        res = replay(s.replica, s.answers, s.store, s.out, int(duration_s), float(scale) if scale else None, s.privacy)
+        from . import local
+        if local.is_local(s.answers):
+            from .cli import replica_log_summary, trace_summary
+            res = local.run_scenario(_repo(s), s.answers, s.replica.port, f"http://127.0.0.1:{TRACE_PORT}")
+            time.sleep(2.5)  # let the last batch of spans arrive
+            s.store.finding("traces", "summary", trace_summary(s.out / "traces.db"))
+            logs = replica_log_summary(s.out / "traces.db", t0)
+            if logs.get("lines"):
+                res["logs"] = logs
+        else:
+            res = replay(s.replica, s.answers, s.store, s.out, int(duration_s), float(scale) if scale else None, s.privacy)
         res = {**res, "window_ns": [t0, time.time_ns()], "code": getattr(s.replica, "code", None)}
         s.replays[label] = res
         s.store.finding("replica", f"replay:{label}", res)
@@ -640,7 +704,12 @@ async def compare_with_production(answers_path: str = "", out_dir: str = "") -> 
         replays = {k.split(":", 1)[1]: v for k, v in s.store.latest("replica").items() if k.startswith("replay:")}
         prod = {"requests": shape.get("events"), "error_rate": shape.get("error_rate"), "latency_ms": shape.get("latency_ms"),
                 "rate_rps": shape.get("mean_rps")}
+        from . import local
+        if local.is_local(s.answers):
+            prod = {"evidence": "none: no production signals; the runs below are local evidence"}
         out = {"production": prod, **{f"replica:{k}": {"requests": v.get("requests"), "ok": v.get("ok"), "error_rate": v.get("error_rate"),
+                                                         "failures": v.get("failures"),
+                                                         "commands": [{x: c.get(x) for x in ("run", "ok", "why", "exit")} for c in v.get("commands") or []] or None,
                                                          "latency_ms": v.get("latency_ms"), "rate_rps": v.get("target_rps"),
                                                          "errors": v.get("errors"),
                                                          "logs": v.get("logs") and {"by_level": v["logs"].get("by_level"),

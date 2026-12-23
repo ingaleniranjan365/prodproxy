@@ -75,23 +75,20 @@ class Replica:
         return "opentelemetry-instrument " + rest
 
     def _otel_attach(self, cmd: str, env: dict, t: dict) -> str:
-        """Run otel-attach (github.com/ingaleniranjan365/otel-attach) on the replica's copy in host mode: it detects the
-        language and writes .observability/ with otel.env and run-with-otel.sh, which starts the usual command with
-        OpenTelemetry attached (Java agent, opentelemetry-instrument, Node's auto-instrumentations). Its default OTLP
-        endpoint, localhost:4318, is prodproxy's trace store. PRODPROXY_OTEL_ATTACH overrides the command."""
-        tool = os.environ.get("PRODPROXY_OTEL_ATTACH") or "uvx --from git+https://github.com/ingaleniranjan365/otel-attach otel-attach"
-        cwd = Path(self.spec["cwd"])
-        svc = f" --service {t['service']}" if t.get("service") else ""
-        r = subprocess.run(f"{tool} attach . --mode host --without jaeger,prometheus,opensearch,grafana --force{svc}",
-                           shell=True, cwd=cwd, capture_output=True, text=True, timeout=300)
-        wrappers = sorted(cwd.glob(".observability/**/run-with-otel.sh"))
-        wrapper = next((w for w in wrappers if t.get("service") and w.parent.name == t["service"]), wrappers[0] if wrappers else None)
-        if r.returncode != 0 or wrapper is None:
-            self.store.run(0, "otel-attach", {"ok": False, "detail": (r.stderr or r.stdout)[-600:]})
-            return cmd  # the replica still runs, without traces
-        self.store.run(0, "otel-attach", {"ok": True, "wrapper": str(wrapper.relative_to(cwd))})
-        env.setdefault("OTEL_SERVICE_NAME", t.get("service_name", "replica"))
-        return f"bash {wrapper} {cmd}"
+        """A project with no OpenTelemetry: attach it without code changes (prodproxy.local.traced). Java gets
+        otel-attach's wrapper (the OpenTelemetry Java agent); Python and Node get their auto-instrumentation from
+        prodproxy's cache, never from the project's own dependencies. The endpoint is prodproxy's trace store."""
+        from .local import traced
+        cwd = Path(self.spec["cwd"]).resolve()
+        lang = t.get("language")
+        if not lang:  # older answers files name only the agent: ask otel-attach which language this is
+            from .local import detect
+            svcs = (detect(cwd) or {}).get("services") or []
+            lang = next((x.get("language") for x in svcs if not t.get("service") or x.get("name") == t["service"]),
+                        svcs[0].get("language") if svcs else None)
+        new, note = traced(cwd, lang, cmd, env, t.get("service_name", "replica"))
+        self.store.run(0, "otel-attach", {"ok": new != cmd or "installed outside" in note, "detail": note})
+        return new
 
     def _sidecars(self, env: dict) -> None:
         """replica.sidecars: what production puts between the service and its dependencies (a connection pooler such as
