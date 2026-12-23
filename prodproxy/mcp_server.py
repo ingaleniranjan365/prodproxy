@@ -70,6 +70,9 @@ PLAYBOOK = """You are fixing a production problem with prodproxy, a production-l
 10. record_fix: what was wrong, how you reproduced it, the cause, the fix, what didn't work, and short lessons for the
    next task on this project. Record it even when the fix did not hold (outcome "not_fixed"): failures teach too.
    It stays on this machine, outside the repository.
+start_task also says whether the bug fits prodproxy (fit). prodproxy is for bugs that depend on how the service runs:
+traffic, timing, load, a failing dependency, production data. When fit is "poor" (a bug the code and a unit test show,
+like most issue-tracker bugs), tell the developer, and fix it the normal way unless they still want prodproxy.
 Never change production. prodproxy only reads production signals, and every read is recorded. Never read production's
 raw files, prodproxy's privacy key or a review decision yourself: use the tools.
 
@@ -261,23 +264,29 @@ async def start_task(task: str, go_ahead: bool = False, answers_path: str = "", 
         plain = ({"status": "off (PRODPROXY_PLAIN_FIRST=off)"} if PLAIN_FIRST == "off" else
                  {"status": "developer chose prodproxy"} if s.go_ahead else
                  {"status": "ask the developer", "blocking": PLAIN_FIRST == "ask", "message": PLAIN_FIRST_MESSAGE})
-        from . import local
+        from . import fit, local
+        f = fit.assess(task, a, local.is_local(a))
+        s.store.finding("task", "fit", f["verdict"])
         if local.is_local(a):
             s.store.finding("task", "evidence", local.EVIDENCE)
             _write(s)
             return _j({
                 "service": a.get("service", {}).get("name"), "mode": "local",
+                "fit": f,
                 "why": "no production or staging signals in this repository: prodproxy observes a local run instead",
                 "drafted": _drafted.pop("local", None) or "answers file already there",
                 "plain_first": plain,
                 "replica": {k: a.get("replica", {}).get(k) for k in ("cwd", "kind", "build", "start", "port")},
                 "scenario_file": str(Path(a.get("load", {}).get("scenario") or local.SCENARIO)),
                 "past_fixes": past or ("none recorded for this project yet" if knowledge.enabled() else "memory off"),
-                "next": ("ask the developer the plain_first question first" if locked else
+                "next": ("tell the developer this doesn't look like a bug prodproxy helps with (fit.advice), and fix it the "
+                         "normal way unless they still want prodproxy" if f["verdict"] == "poor" else
+                         "ask the developer the plain_first question first" if locked else
                          "write the scenario that reproduces the issue, then start_replica and replay_load(label='before')"),
             })
         return _j({
             "service": a.get("service", {}).get("name"), "repo": a.get("service", {}).get("repo"),
+            "fit": f,
             "plain_first": plain,
             "production_signals": [k for k in ("logs", "app_logs", "dependency_events", "production_traces", "metrics", "db") if a.get(k)],
             "replica": {k: a.get("replica", {}).get(k) for k in ("cwd", "build", "port", "health")},
