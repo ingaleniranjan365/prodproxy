@@ -76,12 +76,26 @@ EOF
 log "task $SCENARIO: $(basename "$TASK")"
 echo "$TASK" > "$RUN/task.txt"
 
+# prodproxy as a user would have it: its MCP server run by uv. uv goes into /tmp, and the server starts from /tmp with
+# no uv config, so the project's own Python environment, uv settings and .python-version are untouched and unused.
+cat > "$RUN/mcp.json" <<EOF
+{"mcpServers": {"prodproxy": {"type": "stdio", "command": "sh", "args": ["-c",
+  "export PATH=/tmp/uvpkg/bin:\$PATH; command -v uvx >/dev/null 2>&1 || python3 -m pip install -q --target /tmp/uvpkg uv >/dev/null 2>&1 || (curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/tmp/uvpkg/bin UV_NO_MODIFY_PATH=1 sh >/dev/null 2>&1); export PRODPROXY_PROJECT_DIR=\$PWD PRODPROXY_PLAIN_FIRST=off UV_NO_CONFIG=1; cd /tmp; exec uvx -q --from https://github.com/ingaleniranjan365/prodproxy/archive/$PRODPROXY_REF.zip prodproxy-mcp 2>>/tmp/prodproxy-mcp.log"]}}}
+EOF
 before=$(podman images -q | sort -u)
 # preflight: what the agent install inside the task's container will meet (package manager, network, user)
 img=$(awk 'toupper($1)=="FROM" {print $2; exit}' "$TASK/environment/Dockerfile" 2>/dev/null || true)
 if [ -n "$img" ]; then
   podman run --rm "$img" sh -c 'id; head -2 /etc/os-release; command -v apt-get apk yum curl node npm; (apt-get update >/tmp/u.log 2>&1 && echo apt-update-ok || { echo apt-update-FAIL; tail -5 /tmp/u.log; }); (curl -fsSI https://downloads.claude.ai >/dev/null 2>&1 && echo net-ok || echo net-FAIL-or-no-curl)' > "$RUN/preflight.txt" 2>&1 || true
   log "preflight: $(tr '\n' ' ' < "$RUN/preflight.txt" | cut -c1-300)"
+  # does prodproxy's MCP server start in this image, from the project's directory, and answer initialize?
+  workdir=$(awk 'toupper($1)=="WORKDIR" {w=$2} END {print w}' "$TASK/environment/Dockerfile" 2>/dev/null)
+  mcpcmd=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["mcpServers"]["prodproxy"]["args"][1])' "$RUN/mcp.json" 2>/dev/null || true)
+  if [ -n "$mcpcmd" ]; then
+    podman run --rm ${workdir:+-w "$workdir"} "$img" sh -c "( printf '%s\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"preflight\",\"version\":\"1\"}}}'; sleep 240 ) | timeout 300 sh -c '$mcpcmd' | head -c 300; echo; echo '--- server log'; tail -20 /tmp/prodproxy-mcp.log 2>/dev/null" > "$RUN/preflight-mcp.txt" 2>&1 || true
+    if grep -q '"result"' "$RUN/preflight-mcp.txt"; then log "preflight: prodproxy's MCP server answers in this image"
+    else log "preflight: prodproxy's MCP server did NOT answer in this image: $(tail -5 "$RUN/preflight-mcp.txt" | tr '\n' ' ' | cut -c1-300)"; fi
+  fi
 fi
 
 for arm in $ARMS; do
@@ -89,12 +103,7 @@ for arm in $ARMS; do
   mkdir -p "$OUT"
   extra=()
   if [ "$arm" = prodproxy ]; then
-    # prodproxy as a user would have it: its MCP server from PyPI, run by uv. uv goes into /tmp, so the project's
-    # own Python environment is untouched.
-    cat > "$OUT/mcp.json" <<EOF
-{"mcpServers": {"prodproxy": {"type": "stdio", "command": "sh", "args": ["-c",
-  "export PATH=/tmp/uvpkg/bin:\$PATH; command -v uvx >/dev/null 2>&1 || python3 -m pip install -q --target /tmp/uvpkg uv >/dev/null 2>&1 || (curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/tmp/uvpkg/bin UV_NO_MODIFY_PATH=1 sh >/dev/null 2>&1); PRODPROXY_PROJECT_DIR=\$PWD PRODPROXY_PLAIN_FIRST=off exec uvx -q --from https://github.com/ingaleniranjan365/prodproxy/archive/$PRODPROXY_REF.zip prodproxy-mcp"]}}}
-EOF
+    cp "$RUN/mcp.json" "$OUT/mcp.json"
     extra=(--mcp-config "$OUT/mcp.json")
     # brief the agent to use prodproxy (with no production signals here, prodproxy works from local evidence), on a copy
     # of the task so the plain arm's instruction stays untouched

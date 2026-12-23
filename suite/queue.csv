@@ -102,3 +102,4 @@ s34,hold,swereb-07-2026,swereb,t15,plain prodproxy,live,off,"SWE-rebench control
 s35,hold,swereb-07-2026,swereb,t16,plain prodproxy,live,off,"SWE-rebench control, task 16 of 20, again: the prodproxy arm is now briefed like the suite's own cases"
 s36,hold,swereb-07-2026,swereb,t17,plain prodproxy,live,off,"SWE-rebench control, task 17 of 20, again: the prodproxy arm is now briefed like the suite's own cases"
 s40,0,swereb-07-2026,swereb,t16,plain prodproxy,live,off,"Check: one task with prodproxy's local-evidence mode and the new note, before rerunning the rest"
+s41,0,swereb-07-2026,swereb,t16,plain prodproxy,live,off,"Check again: s40's prodproxy server closed before connecting; the preflight now starts it in the image and records why"
