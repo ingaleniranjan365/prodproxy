@@ -120,7 +120,7 @@ s56,0,swereb-07-2026,swereb,t07,plain prodproxy,live,off,"SWE-rebench control, t
 s57,0,swereb-07-2026,swereb,t08,plain prodproxy,live,off,"SWE-rebench control, task 8 of 20, with prodproxy's local evidence and the Use prodproxy note"
 s58,0,swereb-07-2026,swereb,t09,plain prodproxy,live,off,"SWE-rebench control, task 9 of 20, with prodproxy's local evidence and the Use prodproxy note"
 s59,0,swereb-07-2026,swereb,t10,plain prodproxy,live,off,"SWE-rebench control, task 10 of 20, with prodproxy's local evidence and the Use prodproxy note"
-s60,0,swereb-07-2026,swereb,t11,plain prodproxy,live,off,"SWE-rebench control, task 11 of 20, with prodproxy's local evidence and the Use prodproxy note"
+s60,hold,swereb-07-2026,swereb,t11,plain prodproxy,live,off,"SWE-rebench task 11 (ruff): held. Compiling it filled the disk; the prodproxy arm was stopped"
 s61,0,swereb-07-2026,swereb,t12,plain prodproxy,live,off,"SWE-rebench control, task 12 of 20, with prodproxy's local evidence and the Use prodproxy note"
 s62,0,swereb-07-2026,swereb,t13,plain prodproxy,live,off,"SWE-rebench control, task 13 of 20, with prodproxy's local evidence and the Use prodproxy note"
 s63,0,swereb-07-2026,swereb,t14,plain prodproxy,live,off,"SWE-rebench control, task 14 of 20, with prodproxy's local evidence and the Use prodproxy note"
