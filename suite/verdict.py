@@ -121,6 +121,9 @@ def score(fixed: int, wrong: int, unconfirmed: int) -> float:
     return (fixed - wrong - unconfirmed / 10_000) / (fixed + wrong + unconfirmed)
 
 
+SWEREB_SINCE = "20261223-0855"
+
+
 def _prodproxy_unused(row: dict) -> bool:
     r = row.get("reproduced", "")
     return r == "no CONTEXT.md" or r == "prodproxy calls: 0"
@@ -130,6 +133,8 @@ def score_tracker(path: Path) -> None:
     rows = list(csv.DictReader(path.open()))
     # a run where the prodproxy arm never called prodproxy says nothing about prodproxy: drop every arm of that run
     unused = {r["run_id"] for r in rows if not r.get("arm", "").startswith("plain") and _prodproxy_unused(r)}
+    # SWE-rebench runs before prodproxy's local evidence and the "Use prodproxy" note measured a different setup
+    unused |= {r["run_id"] for r in rows if r.get("case_id", "").startswith("swereb") and r["run_id"] < SWEREB_SINCE}
     by_arm: dict[str, dict[str, int]] = {}
     for row in rows:
         if row.get("verdict") in ("", None) or row["run_id"] in unused:

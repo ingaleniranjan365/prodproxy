@@ -78,9 +78,11 @@ echo "$TASK" > "$RUN/task.txt"
 
 # prodproxy as a user would have it: its MCP server run by uv. uv goes into /tmp, and the server starts from /tmp with
 # no uv config, so the project's own Python environment, uv settings and .python-version are untouched and unused.
+# Some task images set UV_OFFLINE (the tests run offline); prodproxy's own install needs the network, so the server
+# unsets it for itself only.
 cat > "$RUN/mcp.json" <<EOF
 {"mcpServers": {"prodproxy": {"type": "stdio", "command": "sh", "args": ["-c",
-  "export PATH=/tmp/uvpkg/bin:\$PATH; command -v uvx >/dev/null 2>&1 || python3 -m pip install -q --target /tmp/uvpkg uv >/dev/null 2>&1 || (curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/tmp/uvpkg/bin UV_NO_MODIFY_PATH=1 sh >/dev/null 2>&1); export PRODPROXY_PROJECT_DIR=\$PWD PRODPROXY_PLAIN_FIRST=off UV_NO_CONFIG=1; cd /tmp; exec uvx -q --from https://github.com/ingaleniranjan365/prodproxy/archive/$PRODPROXY_REF.zip prodproxy-mcp 2>>/tmp/prodproxy-mcp.log"]}}}
+  "export PATH=/tmp/uvpkg/bin:\$PATH; command -v uvx >/dev/null 2>&1 || python3 -m pip install -q --target /tmp/uvpkg uv >/dev/null 2>&1 || (curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/tmp/uvpkg/bin UV_NO_MODIFY_PATH=1 sh >/dev/null 2>&1); export PRODPROXY_PROJECT_DIR=\$PWD PRODPROXY_PLAIN_FIRST=off UV_NO_CONFIG=1; unset UV_OFFLINE UV_NO_INDEX UV_PYTHON_DOWNLOADS PIP_NO_INDEX; cd /tmp; exec uvx -q --from https://github.com/ingaleniranjan365/prodproxy/archive/$PRODPROXY_REF.zip prodproxy-mcp 2>>/tmp/prodproxy-mcp.log"]}}}
 EOF
 before=$(podman images -q | sort -u)
 # preflight: what the agent install inside the task's container will meet (package manager, network, user)
