@@ -123,3 +123,4 @@ s65,0,swereb-07-2026,swereb,t17,plain prodproxy,live,off,"SWE-rebench control, t
 s66,0,swereb-07-2026,swereb,t18,plain prodproxy,live,off,"SWE-rebench control, task 18 of 20, with prodproxy's local evidence and the Use prodproxy note"
 s67,0,swereb-07-2026,swereb,t19,plain prodproxy,live,off,"SWE-rebench control, task 19 of 20, with prodproxy's local evidence and the Use prodproxy note"
 s68,0,swereb-07-2026,swereb,t20,plain prodproxy,live,off,"SWE-rebench control, task 20 of 20, with prodproxy's local evidence and the Use prodproxy note"
+s70,0,swereb-07-2026,swereb,t03,plain prodproxy,live,off,"Task 3 again: its plain arm hit the old 50-minute limit; both arms now get 100"

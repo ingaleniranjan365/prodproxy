@@ -122,6 +122,8 @@ def score(fixed: int, wrong: int, unconfirmed: int) -> float:
 
 
 SWEREB_SINCE = "20261223-0855"
+# runs where an arm hit the old 50-minute agent limit (before it was doubled for both arms): run again, not counted
+SWEREB_RERUN = {"20261223-1058-t03"}
 
 
 def _prodproxy_unused(row: dict) -> bool:
@@ -135,6 +137,7 @@ def score_tracker(path: Path) -> None:
     unused = {r["run_id"] for r in rows if not r.get("arm", "").startswith("plain") and _prodproxy_unused(r)}
     # SWE-rebench runs before prodproxy's local evidence and the "Use prodproxy" note measured a different setup
     unused |= {r["run_id"] for r in rows if r.get("case_id", "").startswith("swereb") and r["run_id"] < SWEREB_SINCE}
+    unused |= {r["run_id"] for r in rows if r["run_id"] in SWEREB_RERUN}
     by_arm: dict[str, dict[str, int]] = {}
     for row in rows:
         if row.get("verdict") in ("", None) or row["run_id"] in unused:
