@@ -121,10 +121,18 @@ def score(fixed: int, wrong: int, unconfirmed: int) -> float:
     return (fixed - wrong - unconfirmed / 10_000) / (fixed + wrong + unconfirmed)
 
 
+def _prodproxy_unused(row: dict) -> bool:
+    r = row.get("reproduced", "")
+    return r == "no CONTEXT.md" or r == "prodproxy calls: 0"
+
+
 def score_tracker(path: Path) -> None:
+    rows = list(csv.DictReader(path.open()))
+    # a run where the prodproxy arm never called prodproxy says nothing about prodproxy: drop every arm of that run
+    unused = {r["run_id"] for r in rows if not r.get("arm", "").startswith("plain") and _prodproxy_unused(r)}
     by_arm: dict[str, dict[str, int]] = {}
-    for row in csv.DictReader(path.open()):
-        if row.get("verdict") in ("", None):
+    for row in rows:
+        if row.get("verdict") in ("", None) or row["run_id"] in unused:
             continue
         # the SWE-rebench control (ordinary, code-visible bugs) is scored on its own line, never mixed into the main score
         arm = ("SWE-rebench control, " + row["arm"]) if row.get("case_id", "").startswith("swereb") else row["arm"]
@@ -138,6 +146,8 @@ def score_tracker(path: Path) -> None:
     for arm, n in by_arm.items():
         print(f"{arm}: fixed {n['fixed']}, wrong {n['wrong']}, unconfirmed {n['unconfirmed']}, "
               f"score {score(n['fixed'], n['wrong'], n['unconfirmed']):.3f}")
+    if unused:
+        print(f"left out: {len(unused)} run(s) where prodproxy was never called")
 
 
 def main() -> None:

@@ -244,7 +244,9 @@ def rows_for(item: dict, run: Path) -> list[dict]:
             "run_id": f"{run.name}", "case_id": item["case_id"], "arm": arm, "date": run.name[:4] + "-" + run.name[4:6] + "-" + run.name[6:8],
             "minutes": secs // 60, "cost_usd": "" if res.get("total_cost_usd") is None else round(res["total_cost_usd"], 2),
             "blind_audit": audit, "f2p": "pass" if x.get("f2p") else "fail", "p2p_failures": "; ".join(x.get("p2p_failures", [])),
-            "reproduced": "n/a (plain)" if arm.startswith("plain") else reproduced(run / arm / "CONTEXT.md"),
+            "reproduced": "n/a (plain)" if arm.startswith("plain") else (
+                f"prodproxy calls: {judged[arm].get('prodproxy_calls', 0)}" if "prodproxy_calls" in judged.get(arm, {})
+                else reproduced(run / arm / "CONTEXT.md")),
             "claim": x.get("claim", ""), "verdict": x.get("verdict", "no verdict"),
             "requests_per_s": (verdict._rps(judged.get(arm, {})) if orig_rps else "") or "", "original_requests_per_s": orig_rps or "",
             "result_dir": f"{item['queue_id']}: {run}"})
