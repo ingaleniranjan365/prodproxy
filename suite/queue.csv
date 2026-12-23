@@ -1,4 +1,5 @@
 queue_id,stage,case_id,runner,scenario,arms,signals_from,memory,purpose
+r01,0,research-modeltrace,research,modeltrace.first_traces,none,live,off,"modeltrace: first real traces and causal proofs on GPT-2 small with its open SAEs (runs before the remaining SWE-rebench tasks)"
 q001,0,lsmdb-merge-stale,lsmdb,merge-stale,plain prodproxy,reuse,,repeat of run 3; records production for later runs of this case
 q011,0,lsmdb-big-values-20kb,lsmdb,big-values-20kb,plain prodproxy,reuse,,big values of 20-58 KB: well past the competition's 1 KB limit; records production for later runs
 q008,0,oss-node-postgres-3884,pgorders,phantom,plain prodproxy,reuse,,first open-source case: phantom orders from a query timeout; trigger is the warehouse API's production latency

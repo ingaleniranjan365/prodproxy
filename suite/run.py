@@ -77,11 +77,16 @@ RUNNERS = {
     "swereb": (os.environ.get("SUITE_EXPERIMENT") or str(PP / "suite/swerebench.sh"),
                Path(os.environ.get("SUITE_EXPERIMENTS_DIR") or PP / ".prodproxy" / "swereb-experiments"),
                lambda sc: f"swereb-{sc}"),
+    # research experiments from other repositories (modeltrace...): no agents, no judge; done when RESULTS.md exists
+    "research": (os.environ.get("SUITE_EXPERIMENT") or str(PP / "suite/research.sh"),
+                 Path(os.environ.get("SUITE_EXPERIMENTS_DIR") or PP / ".prodproxy" / "research-runs"),
+                 lambda sc: f"research-{sc}"),
 }
 # Programs a case needs on this machine beyond what every harness checks. An item whose runner lacks one waits (it
 # isn't counted as a failure) and is tried again later, so installing the program is enough to let it run.
 PREREQS = {"pgpooler": ["pgbouncer"], "rdfailover": ["redis-server"], "chscale": ["go", "clickhouse"],
-           "pgfailover": ["initdb", "pg_ctl", "pg_basebackup", "postgres"], "bqworker": ["redis-server"], "swereb": ["podman"]}
+           "pgfailover": ["initdb", "pg_ctl", "pg_basebackup", "postgres"], "bqworker": ["redis-server"], "swereb": ["podman"],
+           "research": ["uv", "git"]}
 INSTALL = {"pgfailover": "brew install postgresql@17 && brew link --force postgresql@17"}
 sys.path.insert(0, str(PP / "suite"))
 import verdict  # noqa: E402
@@ -107,7 +112,7 @@ def save(st: dict) -> None:
 
 
 def busy() -> bool:
-    r = subprocess.run(["pgrep", "-f", "(examples/(lsmdb|pgorders|pgidle|pgpooler|rdfailover|chscale|pgfailover|bqworker)/(batch|experiment)|suite/swerebench).sh --foreground"], capture_output=True)
+    r = subprocess.run(["pgrep", "-f", "(examples/(lsmdb|pgorders|pgidle|pgpooler|rdfailover|chscale|pgfailover|bqworker)/(batch|experiment)|suite/swerebench|suite/research).sh --foreground"], capture_output=True)
     return r.returncode == 0
 
 
@@ -324,6 +329,13 @@ def run_item(item: dict, st: dict) -> bool:
         rc = subprocess.run(["bash", experiment, "--foreground"], env=env,
                             stdout=out, stderr=subprocess.STDOUT).returncode
     st[qid]["finished"] = datetime.now().isoformat(timespec="seconds")
+    if item["runner"] == "research":
+        ok = rc == 0 and (run / "RESULTS.md").exists()
+        st[qid].update(status="done" if ok else "failed",
+                       why="" if ok else " | ".join((run / "run.log").read_text(errors="ignore").splitlines()[-3:]))
+        save(st)
+        log(f"{qid}: {'done' if ok else 'FAILED'}: {run / 'RESULTS.md' if ok else st[qid]['why']}")
+        return ok
     if rc != 0 or not (run / "judge" / "judge.json").exists():
         tail = (run / "run.log").read_text(errors="ignore").splitlines()[-3:]
         st[qid].update(status="failed", why=" | ".join(tail))
