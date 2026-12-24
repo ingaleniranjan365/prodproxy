@@ -750,7 +750,6 @@ def _gate_record() -> dict | None:
         return None
 
 
-@mcp.tool()
 async def assess_fit(cause_visible_in_code: bool | None = None, unit_test_shows_it: bool | None = None,
                      crosses_components: bool | None = None, depends_on_runtime: bool | None = None,
                      local_run_reproduces: bool | None = None, flow: str = "", why: str = "") -> str:
@@ -780,6 +779,10 @@ async def assess_fit(cause_visible_in_code: bool | None = None, unit_test_shows_
             fh.write(json.dumps(d) + "\n")
         return _j(d)
     return await anyio.to_thread.run_sync(run)
+
+
+if _gate_on():  # with the gate off (PRODPROXY_GATE=off), the agent isn't offered the choice
+    mcp.tool()(assess_fit)
 
 
 @mcp.tool()

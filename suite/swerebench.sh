@@ -133,9 +133,14 @@ for arm in $ARMS; do
     cp -R "$TASK" "$OUT/task/"
     ARM_TASK="$OUT/task/$(basename "$TASK")"
   elif [ "$arm" = available ]; then
+    # as a plugin's hook would: say prodproxy is there and that its gate comes first, not that it must be used
     cp "$RUN/mcp-available.json" "$OUT/mcp.json"
     extra=(--mcp-config "$OUT/mcp.json")
-    ARM_TASK="$TASK"
+    mkdir -p "$OUT/task"
+    rm -rf "$OUT/task/$(basename "$TASK")"
+    cp -R "$TASK" "$OUT/task/"
+    ARM_TASK="$OUT/task/$(basename "$TASK")"
+    printf '\n\nprodproxy (MCP tools) is installed for this project. Before you fix anything, call its assess_fit tool to decide whether its loop is worth using here, and follow what it says. Its tools can take a minute to appear.\n' >> "$ARM_TASK/instruction.md"
   else
     ARM_TASK="$TASK"
   fi
