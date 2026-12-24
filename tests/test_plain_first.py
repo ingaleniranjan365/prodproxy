@@ -33,7 +33,7 @@ def refused(m, call) -> str:
 def main() -> None:
     m = load(None)
     assert m.PLAIN_FIRST == "ask"
-    assert m.PLAYBOOK.startswith("Before you start, ask the developer"), m.PLAYBOOK[:80]
+    assert "Before you start, ask the developer" in m.PLAYBOOK, m.PLAYBOOK[:80]
     assert "prodproxy is the heavy option" in m.PLAIN_FIRST_MESSAGE
     out = tempfile.mkdtemp()
 

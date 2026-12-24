@@ -102,6 +102,8 @@ def write(store: Store, answers: dict, out: Path) -> Path:
         "Use it to build features, optimise, or reproduce and fix bugs against a local replica that behaves like production.",
         "",
         *(["## Task", task, ""] if task else []),
+        *_gate_lines(store),
+        *_projtests_lines(store),
         "## Run it locally",
         f"- Repo: `{svc['repo']}`",
         f"- Start: `{svc.get('start') or answers.get('replica', {}).get('start', '?')}` (the replica ran on port {replica.get('port', '?')})",
@@ -174,4 +176,40 @@ def write(store: Store, answers: dict, out: Path) -> Path:
             "## Logs: learned OpenObserve link pattern", _j(logs["openobserve_template"]),
             "Example generated link (approve before opening):", f"`{logs.get('openobserve_example_link')}`", ""]
     out.write_text("\n".join(lines))
+    return out
+
+
+def _gate_lines(store: Store) -> list[str]:
+    """CONTEXT.md sections: whether the bug was judged worth prodproxy's loop, and the user-facing flow it sits in."""
+    g = store.latest("gate").get("decision") or {}
+    if not g:
+        return []
+    out = ["## Fit decision", f"- {g.get('verdict')}" + (f" ({g.get('mode')} evidence)" if g.get("mode") else "")
+           + (": " + "; ".join(g.get("reasons") or []) if g.get("reasons") else "")]
+    out += [f"- {k.replace('_', ' ')}: {'unsure' if v is None else 'yes' if v else 'no'}" for k, v in (g.get("answers") or {}).items()]
+    if store.latest("gate").get("escalated"):
+        out.append("- Escalated: the normal fix was judged enough at first, then prodproxy was called in.")
+    if g.get("why"):
+        out.append(f"- Why: {g['why']}")
+    out.append("")
+    if g.get("flow"):
+        out += ["## User-facing flow", g["flow"], ""]
+    return out
+
+
+def _projtests_lines(store: Store) -> list[str]:
+    """CONTEXT.md section: the project's own tests before and after the fix."""
+    t = store.latest("projtests")
+    if not t:
+        return []
+    out = ["## Project tests"]
+    for label in ("before", "after"):
+        for r in t.get(label) or []:
+            out.append(f"- {label}: `{r['run']}` ({r['kind']}): " + ("passed" if r["ok"] else
+                       f"failed ({len(r['failing'])} failing" + (": " + ", ".join(r["failing"][:5]) if r["failing"] else "") + ")"))
+    reg = t.get("regressions")
+    if reg:
+        out.append("- Regressions: " + (", ".join((reg.get("new_failures") or reg.get("suites_now_failing"))[:10])
+                                        if reg.get("regressed") else "none"))
+    out.append("")
     return out

@@ -4,7 +4,8 @@
 # Harbor runs each arm in the task's container under Podman; its verifier applies the task's tests and writes a reward.
 #
 #   SCENARIO=t01 RUN=<run folder> [ARMS="plain prodproxy"] bash suite/swerebench.sh --foreground
-#   ARMS may also include "available": prodproxy installed at AVAILABLE_REF with no instruction to use it
+#   ARMS may also include "available": prodproxy installed at AVAILABLE_REF with no instruction to use it (the gate on);
+#   "forced": the same version, told to use it, gate off; "plain3": plain with up to 3 attempts
 #
 # SCENARIO tNN picks the NN-th task of the split in a fixed shuffled order, so every machine picks the same tasks.
 # Writes what the suite runner reads: judge/judge.json, <arm>/{session.jsonl,report.md,seconds}, verdict.json, RESULTS.md.
@@ -92,6 +93,8 @@ EOF
 # no instruction to use it, so the agent decides; the "prodproxy" arm above is told to use it
 AVAILABLE_REF="${AVAILABLE_REF:-093785f3341a395bd94dfe65279a0289f3c8e6bb}"
 sed "s#archive/$PRODPROXY_REF.zip#archive/$AVAILABLE_REF.zip#" "$RUN/mcp.json" > "$RUN/mcp-available.json"
+# the "forced" arm: the same new version, told to use prodproxy, with the gate off (the old "prodproxy" arm, updated)
+sed "s#archive/$PRODPROXY_REF.zip#archive/$AVAILABLE_REF.zip#; s#PRODPROXY_PLAIN_FIRST=off#PRODPROXY_PLAIN_FIRST=off PRODPROXY_GATE=off#" "$RUN/mcp.json" > "$RUN/mcp-forced.json"
 before=$(podman images -q | sort -u)
 # preflight: what the agent install inside the task's container will meet (package manager, network, user)
 img=$(awk 'toupper($1)=="FROM" {print $2; exit}' "$TASK/environment/Dockerfile" 2>/dev/null || true)
@@ -112,8 +115,8 @@ for arm in $ARMS; do
   OUT="$RUN/$arm"
   mkdir -p "$OUT"
   extra=()
-  if [ "$arm" = prodproxy ]; then
-    cp "$RUN/mcp.json" "$OUT/mcp.json"
+  if [ "$arm" = prodproxy ] || [ "$arm" = forced ]; then
+    if [ "$arm" = forced ]; then cp "$RUN/mcp-forced.json" "$OUT/mcp.json"; else cp "$RUN/mcp.json" "$OUT/mcp.json"; fi
     extra=(--mcp-config "$OUT/mcp.json")
     # brief the agent to use prodproxy (with no production signals here, prodproxy works from local evidence), on a copy
     # of the task so the plain arm's instruction stays untouched
@@ -123,6 +126,12 @@ for arm in $ARMS; do
     ARM_TASK="$OUT/task/$(basename "$TASK")"
     [ -f "$ARM_TASK/instruction.md" ] || fail "$TASK has no instruction.md to brief the agent in"
     printf '\n\nUse prodproxy (MCP tools) to reproduce the issue and prove your fix. It is set up for this project; its tools can take a minute to appear.\n' >> "$ARM_TASK/instruction.md"
+  elif [ "$arm" = plain3 ]; then
+    # plain with retries: up to 3 attempts, each told only that an earlier attempt didn't pass the issue's tests
+    mkdir -p "$OUT/task"
+    rm -rf "$OUT/task/$(basename "$TASK")"
+    cp -R "$TASK" "$OUT/task/"
+    ARM_TASK="$OUT/task/$(basename "$TASK")"
   elif [ "$arm" = available ]; then
     cp "$RUN/mcp-available.json" "$OUT/mcp.json"
     extra=(--mcp-config "$OUT/mcp.json")
@@ -130,6 +139,8 @@ for arm in $ARMS; do
   else
     ARM_TASK="$TASK"
   fi
+  attempt=1
+  while :; do
   for try in 1 2; do
     log "$arm: running${try:+ (try $try)}"
     rm -rf "$OUT/harbor"
@@ -158,6 +169,23 @@ for arm in $ARMS; do
       continue
     fi
     break
+  done
+  # plain3: another attempt if this one didn't pass, up to 3, keeping each attempt's results
+  if [ "$arm" = plain3 ]; then
+    reward=$(find "$OUT/harbor" -path '*verifier/reward.txt' -exec cat {} \; 2>/dev/null | tail -1)
+    mkdir -p "$OUT/attempt-$attempt"
+    cp -R "$OUT/harbor" "$OUT/attempt-$attempt/harbor" 2>/dev/null || true
+    cp "$OUT/seconds" "$OUT/attempt-$attempt/seconds" 2>/dev/null || true
+    log "plain3: attempt $attempt reward ${reward:-none}"
+    if [ "$attempt" -lt 3 ] && ! python3 -c "import sys; sys.exit(0 if float(sys.argv[1] or 0) >= 1 else 1)" "${reward:-0}" 2>/dev/null; then
+      if [ "$attempt" = 1 ]; then
+        printf '\n\nNote: an earlier attempt at this issue was submitted and did not pass the issue'"'"'s tests. Try again.\n' >> "$ARM_TASK/instruction.md"
+      fi
+      attempt=$((attempt + 1))
+      continue
+    fi
+  fi
+  break
   done
 done
 
@@ -220,7 +248,23 @@ for arm in arms:
     (out / "report.md").write_text(f"{result_text}\n\nFIX_STATUS: {status}\n")
     judged[arm] = {"built": reward is not None, "f2p": bool(reward and reward >= 1), "p2p_failures": [],
                    "reward": reward, "edits": edits, "prodproxy_calls": calls}
-    rows.append((arm, reward, edits, calls, cost, int((out / "seconds").read_text()) if (out / "seconds").exists() else 0))
+    secs = int((out / "seconds").read_text()) if (out / "seconds").exists() else 0
+    attempts = sorted(out.glob("attempt-*"), key=lambda p: int(p.name.split("-")[1]))
+    if attempts:  # plain3: time and cost add up over every attempt; the reward is the last attempt's
+        total_cost, total_secs = 0.0, 0
+        for a in attempts:
+            total_secs += int((a / "seconds").read_text()) if (a / "seconds").exists() else 0
+            for st in a.rglob("claude-code.txt"):
+                for line in st.read_text(errors="ignore").splitlines():
+                    try:
+                        e = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if e.get("type") == "result" and e.get("total_cost_usd"):
+                        total_cost += float(e["total_cost_usd"])
+        cost, secs = round(total_cost, 4), total_secs
+        judged[arm]["attempts"] = len(attempts)
+    rows.append((arm + (f" ({len(attempts)} attempts)" if attempts else ""), reward, edits, calls, cost, secs))
 (run / "judge" / "judge.json").write_text(json.dumps(judged, indent=1))
 for p in run.rglob("*"):  # the token must never land in a result file
     if p.is_file() and p.stat().st_size < 50_000_000 and token and token in p.read_text(errors="ignore"):
@@ -229,7 +273,7 @@ lines = [f"# SWE-rebench control: {task.name}", "", f"Dataset {dataset} (issues 
          "Graded by the task's own tests in its container (Harbor verifier). A run that changes nothing counts as a skip.", "",
          "| Arm | Reward | Edits | prodproxy calls | Minutes | Cost (USD) |", "|---|---|---|---|---|---|"]
 for arm, reward, edits, calls, cost, secs in rows:
-    lines.append(f"| {arm} | {'no result' if reward is None else reward} | {edits} | {calls if arm != 'plain' else 'n/a'} | {secs // 60} | {'' if cost is None else round(cost, 2)} |")
+    lines.append(f"| {arm} | {'no result' if reward is None else reward} | {edits} | {calls if not arm.startswith('plain') else 'n/a'} | {secs // 60} | {'' if cost is None else round(cost, 2)} |")
 (run / "RESULTS.md").write_text("\n".join(lines) + "\n")
 print("\n".join(lines))
 if missing:

@@ -78,7 +78,8 @@ To pick up a newer prodproxy, add `--refresh` after `uvx` once. Working on prodp
 
 Optional environment variables: `PRODPROXY_ANSWERS` (answers file; default `.prodproxy/answers.yaml` in the project),
 `PRODPROXY_OUT` (default `.prodproxy/mcp`), `PRODPROXY_PORT` (trace store port, default 4318),
-`PRODPROXY_PLAIN_FIRST` (`ask`, the default; `advise`; or `off`), `PRODPROXY_LADDER` (`1` for the laddered playbook),
+`PRODPROXY_GATE` (`on`, the default: the agent calls `assess_fit` first; `off`: no gate, as in the forced-prodproxy
+experiments), `PRODPROXY_PLAIN_FIRST` (`ask`, the default; `advise`; or `off`), `PRODPROXY_LADDER` (`1` for the laddered playbook),
 `PRODPROXY_LOCAL` (`auto`, the default: a project with no signals works from local evidence; `off`: ask for
 `discover_project` first), `PRODPROXY_OTEL_ATTACH` (the otel-attach command), `PRODPROXY_CACHE` (where OpenTelemetry for
 Python and Node is installed, default `~/.cache/prodproxy`).
@@ -102,6 +103,7 @@ wording, and how the same idea picks the bugs prodproxy is tested on: [PLAIN_FIR
 
 | Tool | What it does |
 |---|---|
+| `assess_fit` | Called first, after reading the issue and the code: the agent answers a short checklist (is the cause in the code, would a unit test show it, does it cross components, does it depend on how the system runs, would a local run reproduce it) and names the user-facing flow. A bug a unit test pins down is fixed the normal way; the rest go through the loop. Signals then decide the mode (production or local), not whether. Unsure answers lean to the loop. Every decision is kept in `.prodproxy/mcp/gate.jsonl` so the gate can be scored |
 | `discover_project` | Reads the repository (compose files, Dockerfiles, languages, OpenTelemetry, the observability stack, proto and OpenAPI files) and drafts `.prodproxy/answers.yaml`, with the questions only you can answer. Never reads the network or copies secrets |
 | `start_task` | Records the task (what users see, the objective), the answers file and `go_ahead`, the developer's choice of prodproxy over a normal fix; the task goes at the top of CONTEXT.md. With no answers file and no signals in the repository, drafts a local-evidence setup (`mode: local`) from otel-attach's detection |
 | `collect_production_signals` | Reads production's traffic shape and per-dependency latency (Jaeger), application logs (OpenSearch), metrics and DB shape; personal values come back as synthetic stand-ins, and with `privacy.review` on the developer approves each source first. Read-only; every read is recorded. Logs come back as templates: errors first, and the lines that spiked around each recorded incident |
@@ -112,6 +114,7 @@ wording, and how the same idea picks the bugs prodproxy is tested on: [PLAIN_FIR
 | `replay_load` | Production-shaped load against the replica for a while, under a label such as `before` or `after`. In local evidence, runs `.prodproxy/scenario.yaml` instead: the requests and commands that reproduce the issue, each judged against what the scenario expects |
 | `replica_traces` | The slowest traces, spans laid out in time, waits before the first downstream call, background spans that overlapped, and the log lines each trace wrote |
 | `replica_logs` | The replica's own log lines (full text: it is your replica): by trace, text, level, or replay label |
+| `run_project_tests` | Runs the project's own tests (unit, and integration or end-to-end where they exist), with label `before` and `after`. A test that passed before and fails after is a regression: compare and record_fix then say the fix isn't proven |
 | `compare_with_production` | Production vs every labelled replay, side by side, including each replay's log lines by level and top templates. In local evidence, "production" says none, and each replay shows its failed requests and commands |
 | `read_context` | CONTEXT.md: task, production shape, replica traces, replays, harness log, approvals |
 | `recall` | Past fixes on this project that match a symptom, a log line or the files in play ([project memory](KNOWLEDGE.md)) |

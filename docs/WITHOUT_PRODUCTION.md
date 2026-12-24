@@ -31,16 +31,25 @@ give it. With production it can also discover the facts.
 
 ## Local evidence
 
-**By default, prodproxy now advises skipping itself here.** When a repository has no production or staging signals,
-the MCP server tells the agent at startup, before any tool call, to fix the bug the normal way. `start_task` says the
-same, with its reasons (`fit`). The developer can still ask for prodproxy, and then everything below applies.
+**First, a gate decides whether the bug is worth the loop at all.** The agent reads the issue and the code, then calls
+`assess_fit` with a short checklist:
+- Is the cause in the code?
+- Would a unit test show it?
+- Does it cross components?
+- Does it depend on how the system runs?
+- Would a local run reproduce it?
 
-**Why:** on 24 SWE-rebench tasks, prodproxy working from local evidence fixed no more bugs than a plain agent. Of
-those, 12 were chosen because their flow crosses several components. It cost 1.1 to 3.5 times as much on every
-task. The two tasks it won and the two it lost had nothing in their wording that told them apart, so the rule rests on
-what the repository has, not on keywords. `PRODPROXY_SKIP_ADVICE=off` turns the advice off (the experiments use it).
+A bug a unit test pins down is fixed the normal way, with or without signals. The rest go through the loop. Signals
+only decide how: production signals where they exist, local evidence where they don't. If a skipped bug's normal fix
+fails its tests, or the developer says it's still broken, the agent escalates to prodproxy.
 
-What happens, step by step, when the developer does ask:
+**Why:** the presence of signals doesn't say a bug needs them. On 24 SWE-rebench tasks, prodproxy working from local
+evidence fixed no more bugs than a plain agent and cost more every time. It won 2 tasks and lost 3. Keywords in the
+issue didn't tell those apart, so the gate asks the agent to judge the bug after reading the code, and keeps every
+answer so the judgement can be scored. Experiments to tune it are in [SWEREBENCH.md](../suite/SWEREBENCH.md).
+`PRODPROXY_GATE=off` turns it off.
+
+What happens, step by step, when the loop runs:
 
 1. **`start_task` drafts the setup.** With no answers file and no observability in the repository (no Jaeger,
    OpenSearch, Elasticsearch, Loki, Prometheus or Collector configured), it runs `otel-attach detect` and writes
@@ -104,8 +113,8 @@ are left out of the score.
 - On 12 tasks chosen for flows across components: 8 each.
 - prodproxy cost more on all of them.
 
-Hence the default above. A further arm, `available`, installs prodproxy with no instruction to use it. It checks that
-the agent skips prodproxy on its own and costs about what plain does.
+Hence the gate above. A further arm, `available`, installs prodproxy with the gate on and no instruction to use it.
+It checks whether the agent's judgement sends the right bugs through the loop.
 
 **Stated facts:**
 

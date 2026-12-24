@@ -61,6 +61,8 @@ PLAYBOOK = """You are fixing a production problem with prodproxy, a production-l
    on a lock, pool or queue), background spans that overlap the slow requests, and calls inside loops. Each trace comes
    with the log lines it wrote; replica_logs searches the replica's logs (full lines: it is your replica, not production).
 6. Find the root cause in the code and fix it with your own edit tools. Explain the cause in one or two sentences.
+   Before the fix, run_project_tests(label="before"); after it, run_project_tests(label="after"). Any test that passed
+   before and fails after means the fix isn't proven.
 7. start_replica again (it rebuilds from the edited code), then replay_load with label "after" under the same conditions.
 8. compare_with_production: show before vs after, latency and log lines. The fix is proven only when the symptom is gone
    under the same load, in the numbers and in the logs. If the "after" replay still shows the symptom anywhere, including
@@ -131,30 +133,36 @@ if PLAIN_FIRST != "off":
                 "\" If they choose prodproxy, call start_task with go_ahead=true. If they want a normal fix first, make it "
                 "without prodproxy's tools.\n\n" + PLAYBOOK)
 
-SKIP_NOTE = ("This repository has no production or staging signals. Without them, prodproxy's loop costs more time and "
-             "tokens than a normal fix and, in our tests, fixed no more bugs. So fix this the normal way, without "
-             "prodproxy's tools, and tell the developer prodproxy was skipped. Use prodproxy only if the developer asks "
-             "for it; then call start_task.\n\n")
+GATE_NOTE = ("First decide whether this bug is worth prodproxy's loop, which costs more time and tokens than a normal "
+             "fix. Read the issue and the relevant code, then call assess_fit with your answers to its checklist and the "
+             "user-facing flow the bug sits in (who uses it, what value they get, how you'd know it works). If it says "
+             "skip, fix it the normal way and run the project's tests; if that fix fails its tests, or the developer says "
+             "it's still broken, call start_task to escalate. If it says use, follow what comes below, and make the "
+             "scenario cover that flow end to end as well as the bug.\n\n")
 
 
-def _no_signals_here() -> bool:
-    """Decided at startup, before any tool call, so skipping prodproxy costs nothing."""
-    if os.environ.get("PRODPROXY_SKIP_ADVICE", "on").strip().lower() == "off":
-        return False
+def _gate_on() -> bool:
+    off = ("0", "off", "false", "no")
+    return (os.environ.get("PRODPROXY_GATE", "on").strip().lower() not in off
+            and os.environ.get("PRODPROXY_SKIP_ADVICE", "on").strip().lower() not in off)
+
+
+def _has_signals() -> bool:
+    """Production or staging signals for this project: an answers file that isn't local-only, or observability in the repo."""
     try:
-        d = os.getenv("PRODPROXY_PROJECT_DIR", "").strip() or "."
-        answers = Path(d) / PROJECT_ANSWERS
+        d = Path(os.getenv("PRODPROXY_PROJECT_DIR", "").strip() or ".")
+        answers = d / PROJECT_ANSWERS
         if answers.is_file():
             import yaml
-            return (yaml.safe_load(answers.read_text()) or {}).get("mode") == "local"
+            return (yaml.safe_load(answers.read_text()) or {}).get("mode") != "local"
         from . import local
-        return not local.signals_in(Path(d))
+        return bool(local.signals_in(d))
     except Exception:
         return False
 
 
-if _no_signals_here():
-    PLAYBOOK = SKIP_NOTE + PLAYBOOK
+if _gate_on():
+    PLAYBOOK = GATE_NOTE + PLAYBOOK
 
 mcp = MCPServer("prodproxy", instructions=PLAYBOOK)
 
@@ -289,9 +297,11 @@ async def start_task(task: str, go_ahead: bool = False, answers_path: str = "", 
         plain = ({"status": "off (PRODPROXY_PLAIN_FIRST=off)"} if PLAIN_FIRST == "off" else
                  {"status": "developer chose prodproxy"} if s.go_ahead else
                  {"status": "ask the developer", "blocking": PLAIN_FIRST == "ask", "message": PLAIN_FIRST_MESSAGE})
-        from . import fit, local
-        f = fit.assess(task, a, local.is_local(a))
-        s.store.finding("task", "fit", f["verdict"])
+        from . import local
+        f = _gate_record() or {"verdict": "not assessed", "note": "assess_fit wasn't called; prodproxy runs (accuracy first)"}
+        s.store.finding("gate", "decision", f)
+        if f.get("verdict") == "skip":
+            s.store.finding("gate", "escalated", "yes")
         if local.is_local(a):
             s.store.finding("task", "evidence", local.EVIDENCE)
             _write(s)
@@ -304,14 +314,15 @@ async def start_task(task: str, go_ahead: bool = False, answers_path: str = "", 
                 "replica": {k: a.get("replica", {}).get(k) for k in ("cwd", "kind", "build", "start", "port")},
                 "scenario_file": str(Path(a.get("load", {}).get("scenario") or local.SCENARIO)),
                 "past_fixes": past or ("none recorded for this project yet" if knowledge.enabled() else "memory off"),
-                "next": ("tell the developer this doesn't look like a bug prodproxy helps with (fit.advice), and fix it the "
-                         "normal way unless they still want prodproxy" if f["verdict"] == "poor" else
-                         "ask the developer the plain_first question first" if locked else
+                "flow": f.get("flow") or "name the user-facing flow (who, what value, how you'd know it works) and cover it in the scenario",
+                "project_tests": a.get("tests") or "run_project_tests detects them",
+                "next": ("ask the developer the plain_first question first" if locked else
                          "write the scenario that reproduces the issue, then start_replica and replay_load(label='before')"),
             })
         return _j({
             "service": a.get("service", {}).get("name"), "repo": a.get("service", {}).get("repo"),
             "fit": f,
+            "flow": f.get("flow") or "name the user-facing flow (who, what value, how you'd know it works) and cover it in the replay",
             "plain_first": plain,
             "production_signals": [k for k in ("logs", "app_logs", "dependency_events", "production_traces", "metrics", "db") if a.get(k)],
             "replica": {k: a.get("replica", {}).get(k) for k in ("cwd", "build", "port", "health")},
@@ -728,6 +739,78 @@ async def replica_traces(limit: int = 5, min_duration_ms: float = 0, name: str =
     return await anyio.to_thread.run_sync(run)
 
 
+GATE_FILE = Path(DEFAULT_OUT) / "gate.jsonl"
+
+
+def _gate_record() -> dict | None:
+    try:
+        lines = GATE_FILE.read_text().splitlines()
+        return json.loads(lines[-1]) if lines else None
+    except (OSError, ValueError):
+        return None
+
+
+@mcp.tool()
+async def assess_fit(cause_visible_in_code: bool | None = None, unit_test_shows_it: bool | None = None,
+                     crosses_components: bool | None = None, depends_on_runtime: bool | None = None,
+                     local_run_reproduces: bool | None = None, flow: str = "", why: str = "") -> str:
+    """Decide whether this bug is worth prodproxy's loop. Call it after reading the issue and the relevant code, before
+    any other prodproxy tool. Answer each question true, false, or leave it out if unsure.
+
+    cause_visible_in_code: can you point to the cause in the code?
+    unit_test_shows_it: would a unit test (no running services) show the bug before the fix and pass after?
+    crosses_components: does the behaviour cross several components or services (client and server, queue and
+        worker, a request through layers, a scheduler and its agents)?
+    depends_on_runtime: does it depend on how the system runs: timing, concurrency, load, retries, a dependency
+        failing or slow, configuration, real data?
+    local_run_reproduces: could a local run of the service, with tracing, reproduce it faithfully?
+    flow: the user-facing flow the bug sits in, in a sentence or two: who uses it, what value they get, how you'd know
+        it works (its acceptance criteria).
+    why: one or two sentences on your answers.
+    Returns use or skip, the mode (production signals or local evidence) and what to do next. Unsure answers lean to
+    use: accuracy comes first."""
+    def run():
+        from . import gate
+        d = gate.decide({"cause_visible_in_code": cause_visible_in_code, "unit_test_shows_it": unit_test_shows_it,
+                         "crosses_components": crosses_components, "depends_on_runtime": depends_on_runtime,
+                         "local_run_reproduces": local_run_reproduces}, _has_signals())
+        d.update({"flow": flow, "why": why, "ts": time.time()})
+        GATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with GATE_FILE.open("a") as fh:
+            fh.write(json.dumps(d) + "\n")
+        return _j(d)
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def run_project_tests(label: str = "before", only: str = "", timeout_s: int = 1800, answers_path: str = "",
+                            out_dir: str = "") -> str:
+    """Run the project's own tests (unit, and integration or end-to-end where the project has them) and record which
+    fail. Run with label "before" before your fix and "after" once it's in: a test that passed before and fails after is
+    a regression, and the fix isn't proven. Cheap in tokens; it takes as long as the suite takes.
+    only: "unit", "integration" or "e2e" to run one kind. The commands come from answers.yaml `tests:` (list of
+    {run, kind}) or are detected from the repository."""
+    def run():
+        from . import projtests
+        s = _session(answers_path, out_dir)
+        repo = _repo(s)
+        cmds = s.answers.get("tests") or projtests.detect(repo)
+        if only:
+            cmds = [c for c in cmds if c.get("kind") == only]
+        if not cmds:
+            return _j({"label": label, "note": "no test commands found; add `tests:` to the answers file ({run, kind} entries)"})
+        res = projtests.run(repo, cmds, timeout_s)
+        s.store.finding("projtests", label, res)
+        out = {"label": label, "runs": [{k: r[k] for k in ("run", "kind", "ok", "exit", "seconds", "failing")} for r in res]}
+        before = s.store.latest("projtests").get("before")
+        if label != "before" and before:
+            out["compared_with_before"] = projtests.regressions(before, res)
+            s.store.finding("projtests", "regressions", out["compared_with_before"])
+        _write(s)
+        return _j(out)
+    return await anyio.to_thread.run_sync(run)
+
+
 @mcp.tool()
 async def compare_with_production(answers_path: str = "", out_dir: str = "") -> str:
     """Production vs every labelled replay of the replica (e.g. "before" and "after" the fix):
@@ -756,6 +839,15 @@ async def compare_with_production(answers_path: str = "", out_dir: str = "") -> 
             out["note"] = ("; ".join(f"replay '{k}' still has {n} failed requests" for k, n in left)
                            + ". The fix is proven only when the symptom is gone: if these are the ticket's symptom, the fix is "
                              "not confirmed, even if the rest is outside this code.")
+        reg = s.store.latest("projtests").get("regressions")
+        if reg is not None:
+            out["project_tests"] = reg
+            if reg.get("regressed"):
+                out["note"] = (out.get("note", "") + " The project's own tests regressed after the fix: "
+                               + ", ".join((reg.get("new_failures") or reg.get("suites_now_failing"))[:5])
+                               + ". The fix isn't proven until they pass.").strip()
+        elif s.store.latest("projtests").get("before"):
+            out["project_tests"] = "run before but not after: call run_project_tests(label='after')"
         return _j(out)
     return await anyio.to_thread.run_sync(run)
 
@@ -817,6 +909,11 @@ async def record_fix(title: str, root_cause: str, fix: str, reproduce: str = "",
         k = _knowledge(s)
         ev, templates = evidence_from_store(s.store)
         pr = proof(ev, k.fingerprint())
+        reg = s.store.latest("projtests").get("regressions")
+        if reg and reg.get("regressed"):
+            pr = {**pr, "result": "not_fixed" if pr.get("result") == "fixed" else pr.get("result"),
+                  "checks": [*(pr.get("checks") or []), "project tests regressed: " +
+                             ", ".join((reg.get("new_failures") or reg.get("suites_now_failing"))[:5])]}
         rec = k.record(title=title, task=s.store.latest("task").get("text", ""), symptoms=symptoms, kind=kind,
                        root_cause=root_cause, fix=fix, files=files, symbols=symbols, reproduce=reproduce,
                        failed_attempts=failed_attempts, lessons=lessons, outcome=outcome, evidence=ev, templates=templates,
