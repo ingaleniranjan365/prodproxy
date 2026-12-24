@@ -11,6 +11,7 @@ agent and the developer can overrule it.
 """
 from __future__ import annotations
 
+import os
 import re
 
 # Words that point at behaviour under real running conditions.
@@ -57,25 +58,23 @@ def assess(task: str, answers: dict, local_mode: bool) -> dict:
     if st:
         reasons.append("the task reads like a bug the code and a test show: " + ", ".join(st[:6]))
 
-    score = 2 * has_signals + len(rt) - len(st) + (1 if serves else -2)
-    if has_signals and rt:
+    # The decision rests on evidence, not on keywords. With production or staging signals, the loop is what prodproxy is
+    # for. Without them, on 24 SWE-rebench tasks (including 12 chosen for flows across several components), prodproxy
+    # fixed no more bugs than a normal fix and cost 1.1 to 3.5 times as much; the keywords above didn't predict its two
+    # wins or its losses. So without signals the default is to skip, and the developer can still ask for it.
+    if has_signals:
         verdict = "good"
-    elif score >= 2 and rt:
-        verdict = "good"
-    elif not rt and (st or not serves) and not has_signals:
-        verdict = "poor"
-    elif score <= -2:
-        verdict = "poor"
-    else:
+    elif os.environ.get("PRODPROXY_SKIP_ADVICE", "on").strip().lower() == "off":
         verdict = "unclear"
+    else:
+        verdict = "poor"
     advice = {
         "good": "This looks like what prodproxy is for: reproduce it under production-shaped conditions and prove the fix.",
         "unclear": ("It's not clear the bug depends on how the service runs. Read the code first; use prodproxy's loop if "
                     "the bug only shows under load, timing, a failing dependency or production data."),
-        "poor": ("This looks like an ordinary bug that the code and a unit test show (the kind in SWE-bench). prodproxy's "
-                 "loop would cost more time and tokens without adding evidence: fix it the normal way and run the tests. "
-                 "Tell the developer so. Use prodproxy only if they still want it, or if the bug turns out to depend on "
-                 "load, timing, a dependency or production data."),
+        "poor": ("This repository has no production or staging signals, so prodproxy's loop would cost more time and "
+                 "tokens without adding evidence it can check. Fix it the normal way and run the tests, and tell the "
+                 "developer prodproxy was skipped. Use prodproxy only if they ask for it."),
     }[verdict]
-    return {"verdict": verdict, "reasons": reasons, "advice": advice, "how": "keyword heuristic over the task, plus what "
-            "the repository has; overrule it when you know better"}
+    return {"verdict": verdict, "reasons": reasons, "advice": advice, "how": "production or staging signals decide; the task's "
+            "words are listed as context only"}

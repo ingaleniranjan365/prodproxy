@@ -4,6 +4,7 @@
 # Harbor runs each arm in the task's container under Podman; its verifier applies the task's tests and writes a reward.
 #
 #   SCENARIO=t01 RUN=<run folder> [ARMS="plain prodproxy"] bash suite/swerebench.sh --foreground
+#   ARMS may also include "available": prodproxy installed at AVAILABLE_REF with no instruction to use it
 #
 # SCENARIO tNN picks the NN-th task of the split in a fixed shuffled order, so every machine picks the same tasks.
 # Writes what the suite runner reads: judge/judge.json, <arm>/{session.jsonl,report.md,seconds}, verdict.json, RESULTS.md.
@@ -87,6 +88,10 @@ cat > "$RUN/mcp.json" <<EOF
 {"mcpServers": {"prodproxy": {"type": "stdio", "command": "sh", "args": ["-c",
   "export PATH=/tmp/uvpkg/bin:\$PATH; command -v uvx >/dev/null 2>&1 || python3 -m pip install -q --target /tmp/uvpkg uv >/dev/null 2>&1 || (curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/tmp/uvpkg/bin UV_NO_MODIFY_PATH=1 sh >/dev/null 2>&1); export PRODPROXY_PROJECT_DIR=\$PWD PRODPROXY_PLAIN_FIRST=off UV_NO_CONFIG=1; unset UV_OFFLINE UV_NO_INDEX UV_PYTHON_DOWNLOADS PIP_NO_INDEX; cd /tmp; exec uvx -q --from https://github.com/ingaleniranjan365/prodproxy/archive/$PRODPROXY_REF.zip prodproxy-mcp 2>>/tmp/prodproxy-mcp.log"]}}}
 EOF
+# the "available" arm: prodproxy installed as a user would have it, at AVAILABLE_REF (with the up-front fit check), and
+# no instruction to use it, so the agent decides; the "prodproxy" arm above is told to use it
+AVAILABLE_REF="${AVAILABLE_REF:-$PRODPROXY_REF}"
+sed "s#archive/$PRODPROXY_REF.zip#archive/$AVAILABLE_REF.zip#" "$RUN/mcp.json" > "$RUN/mcp-available.json"
 before=$(podman images -q | sort -u)
 # preflight: what the agent install inside the task's container will meet (package manager, network, user)
 img=$(awk 'toupper($1)=="FROM" {print $2; exit}' "$TASK/environment/Dockerfile" 2>/dev/null || true)
@@ -118,6 +123,10 @@ for arm in $ARMS; do
     ARM_TASK="$OUT/task/$(basename "$TASK")"
     [ -f "$ARM_TASK/instruction.md" ] || fail "$TASK has no instruction.md to brief the agent in"
     printf '\n\nUse prodproxy (MCP tools) to reproduce the issue and prove your fix. It is set up for this project; its tools can take a minute to appear.\n' >> "$ARM_TASK/instruction.md"
+  elif [ "$arm" = available ]; then
+    cp "$RUN/mcp-available.json" "$OUT/mcp.json"
+    extra=(--mcp-config "$OUT/mcp.json")
+    ARM_TASK="$TASK"
   else
     ARM_TASK="$TASK"
   fi

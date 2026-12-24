@@ -131,6 +131,31 @@ if PLAIN_FIRST != "off":
                 "\" If they choose prodproxy, call start_task with go_ahead=true. If they want a normal fix first, make it "
                 "without prodproxy's tools.\n\n" + PLAYBOOK)
 
+SKIP_NOTE = ("This repository has no production or staging signals. Without them, prodproxy's loop costs more time and "
+             "tokens than a normal fix and, in our tests, fixed no more bugs. So fix this the normal way, without "
+             "prodproxy's tools, and tell the developer prodproxy was skipped. Use prodproxy only if the developer asks "
+             "for it; then call start_task.\n\n")
+
+
+def _no_signals_here() -> bool:
+    """Decided at startup, before any tool call, so skipping prodproxy costs nothing."""
+    if os.environ.get("PRODPROXY_SKIP_ADVICE", "on").strip().lower() == "off":
+        return False
+    try:
+        d = os.getenv("PRODPROXY_PROJECT_DIR", "").strip() or "."
+        answers = Path(d) / PROJECT_ANSWERS
+        if answers.is_file():
+            import yaml
+            return (yaml.safe_load(answers.read_text()) or {}).get("mode") == "local"
+        from . import local
+        return not local.signals_in(Path(d))
+    except Exception:
+        return False
+
+
+if _no_signals_here():
+    PLAYBOOK = SKIP_NOTE + PLAYBOOK
+
 mcp = MCPServer("prodproxy", instructions=PLAYBOOK)
 
 
