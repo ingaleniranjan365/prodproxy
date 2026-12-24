@@ -90,7 +90,7 @@ cat > "$RUN/mcp.json" <<EOF
 EOF
 # the "available" arm: prodproxy installed as a user would have it, at AVAILABLE_REF (with the up-front fit check), and
 # no instruction to use it, so the agent decides; the "prodproxy" arm above is told to use it
-AVAILABLE_REF="${AVAILABLE_REF:-$PRODPROXY_REF}"
+AVAILABLE_REF="${AVAILABLE_REF:-093785f3341a395bd94dfe65279a0289f3c8e6bb}"
 sed "s#archive/$PRODPROXY_REF.zip#archive/$AVAILABLE_REF.zip#" "$RUN/mcp.json" > "$RUN/mcp-available.json"
 before=$(podman images -q | sort -u)
 # preflight: what the agent install inside the task's container will meet (package manager, network, user)
