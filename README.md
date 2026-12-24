@@ -165,7 +165,7 @@ claude mcp add prodproxy -- uvx prodproxy mcp                                   
 code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["prodproxy","mcp"]}'   # VS Code
 ```
 
-VS Code in one click: [Install in VS Code](https://insiders.vscode.dev/redirect/mcp/install?name=prodproxy&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22prodproxy%22%2C%22mcp%22%5D%7D). A VS Code extension ([`vscode/`](vscode/)) registers the server for every folder you open, with no
+VS Code: the [prodproxy extension on the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=ingaleniranjan365.prodproxy) (search "prodproxy" in Extensions), or in one click: [Install in VS Code](https://insiders.vscode.dev/redirect/mcp/install?name=prodproxy&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22prodproxy%22%2C%22mcp%22%5D%7D). A VS Code extension ([`vscode/`](vscode/)) registers the server for every folder you open, with no
 setup, and adds *prodproxy: Set Up for Claude Code*; it isn't on the Visual Studio Marketplace yet.
 
 JetBrains AI Assistant: Settings > Tools > AI Assistant > Model Context Protocol > Add, then paste

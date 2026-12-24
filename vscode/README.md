@@ -1,5 +1,7 @@
 # prodproxy for VS Code
 
+On the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=ingaleniranjan365.prodproxy).
+
 **Observability is all your AI agent needs.** prodproxy gives coding agents production's observability (traces,
 logs, metrics, a provider's incident log) and the data behind it (staging databases and pipelines), read-only and
 with personal values replaced. It runs a copy of your service on your machine, so the agent can reproduce a
