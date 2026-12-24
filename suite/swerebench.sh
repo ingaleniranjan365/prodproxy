@@ -91,7 +91,7 @@ cat > "$RUN/mcp.json" <<EOF
 EOF
 # the "available" arm: prodproxy installed as a user would have it, at AVAILABLE_REF (with the up-front fit check), and
 # no instruction to use it, so the agent decides; the "prodproxy" arm above is told to use it
-AVAILABLE_REF="${AVAILABLE_REF:-093785f3341a395bd94dfe65279a0289f3c8e6bb}"
+AVAILABLE_REF="${AVAILABLE_REF:-888de5e7c61446f30206f3acac354f5518914af7}"
 sed "s#archive/$PRODPROXY_REF.zip#archive/$AVAILABLE_REF.zip#" "$RUN/mcp.json" > "$RUN/mcp-available.json"
 # the "forced" arm: the same new version, told to use prodproxy, with the gate off (the old "prodproxy" arm, updated)
 sed "s#archive/$PRODPROXY_REF.zip#archive/$AVAILABLE_REF.zip#; s#PRODPROXY_PLAIN_FIRST=off#PRODPROXY_PLAIN_FIRST=off PRODPROXY_GATE=off#" "$RUN/mcp.json" > "$RUN/mcp-forced.json"
