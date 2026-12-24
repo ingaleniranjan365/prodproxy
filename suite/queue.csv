@@ -144,6 +144,7 @@ s100,0,swereb-07-2026,swereb,t48,plain3 forced available,live,off,"Rerun (won be
 s101,0,swereb-07-2026,swereb,t40,plain3 forced available,live,off,"Rerun (won before) with the gate, project tests and flow check: plain with up to 3 attempts vs prodproxy forced vs prodproxy available"
 s102,0,swereb-07-2026,swereb,t83,plain3 forced available,live,off,"Rerun (lost before) with the gate, project tests and flow check: plain with up to 3 attempts vs prodproxy forced vs prodproxy available"
 s103,0,swereb-07-2026,swereb,t98,plain3 forced available,live,off,"Rerun (lost before) with the gate, project tests and flow check: plain with up to 3 attempts vs prodproxy forced vs prodproxy available"
+s104,0,swereb-07-2026,swereb,t48,available forced,live,off,"Rerun of t48 for the fixed available arm (gate note) and a truly forced arm (no assess_fit offered)"
 s63,0,swereb-07-2026,swereb,t14,plain available,live,off,"SWE-rebench held-out check of the fit gate: prodproxy installed, not required; does the agent skip it and cost about what plain does?"
 s64,0,swereb-07-2026,swereb,t15,plain available,live,off,"SWE-rebench held-out check of the fit gate: prodproxy installed, not required; does the agent skip it and cost about what plain does?"
 s65,0,swereb-07-2026,swereb,t17,plain available,live,off,"SWE-rebench held-out check of the fit gate: prodproxy installed, not required; does the agent skip it and cost about what plain does?"
