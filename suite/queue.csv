@@ -153,3 +153,5 @@ s66,0,swereb-07-2026,swereb,t18,plain available,live,off,"SWE-rebench held-out c
 s67,0,swereb-07-2026,swereb,t19,plain available,live,off,"SWE-rebench held-out check of the fit gate: prodproxy installed, not required; does the agent skip it and cost about what plain does?"
 s68,0,swereb-07-2026,swereb,t20,plain available,live,off,"SWE-rebench held-out check of the fit gate: prodproxy installed, not required; does the agent skip it and cost about what plain does?"
 s70,0,swereb-07-2026,swereb,t03,plain available,live,off,"SWE-rebench held-out check of the fit gate: prodproxy installed, not required; does the agent skip it and cost about what plain does?"
+s105,0,swereb-07-2026,swereb,t83,forced available,live,off,"Rerun of s102's prodproxy arms: the MCP server timed out connecting in the Pulsar image (forced) and the agent download failed (available); now with a longer MCP connect timeout"
+s106,0,swereb-07-2026,swereb,t40,available,live,off,"Rerun of s101's available arm: prodproxy's tools never arrived, so it made 0 calls; now with a longer MCP connect timeout"

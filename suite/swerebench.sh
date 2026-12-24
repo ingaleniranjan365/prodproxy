@@ -111,13 +111,19 @@ if [ -n "$img" ]; then
   fi
 fi
 
+# Claude Code waits a short time for MCP servers to connect; installing prodproxy inside a big image (Pulsar, say)
+# can take longer, and then the agent starts without prodproxy's tools. Give the MCP arms longer, where harbor allows it.
+MCP_ENV=()
+if harbor run --help 2>/dev/null | grep -q -- '--ae'; then MCP_ENV=(--ae "MCP_TIMEOUT=${SWEREB_MCP_TIMEOUT_MS:-300000}")
+else log "harbor run has no --ae option here; prodproxy's tools may arrive late in big images"; fi
+
 for arm in $ARMS; do
   OUT="$RUN/$arm"
   mkdir -p "$OUT"
   extra=()
   if [ "$arm" = prodproxy ] || [ "$arm" = forced ]; then
     if [ "$arm" = forced ]; then cp "$RUN/mcp-forced.json" "$OUT/mcp.json"; else cp "$RUN/mcp.json" "$OUT/mcp.json"; fi
-    extra=(--mcp-config "$OUT/mcp.json")
+    extra=(--mcp-config "$OUT/mcp.json" ${MCP_ENV[@]+"${MCP_ENV[@]}"})
     # brief the agent to use prodproxy (with no production signals here, prodproxy works from local evidence), on a copy
     # of the task so the plain arm's instruction stays untouched
     mkdir -p "$OUT/task"
@@ -135,7 +141,7 @@ for arm in $ARMS; do
   elif [ "$arm" = available ]; then
     # as a plugin's hook would: say prodproxy is there and that its gate comes first, not that it must be used
     cp "$RUN/mcp-available.json" "$OUT/mcp.json"
-    extra=(--mcp-config "$OUT/mcp.json")
+    extra=(--mcp-config "$OUT/mcp.json" ${MCP_ENV[@]+"${MCP_ENV[@]}"})
     mkdir -p "$OUT/task"
     rm -rf "$OUT/task/$(basename "$TASK")"
     cp -R "$TASK" "$OUT/task/"
