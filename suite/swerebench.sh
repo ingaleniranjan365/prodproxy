@@ -125,8 +125,20 @@ for arm in $ARMS; do
     log "$arm: running${try:+ (try $try)}"
     rm -rf "$OUT/harbor"
     t0=$(date +%s)
+    # watchdog: a big build inside the container (a Rust compiler, say) can fill the host's disk; stop the
+    # containers if free space drops below SWEREB_STOP_GB, so the Mac never runs out
+    ( while sleep 30; do
+        f=$(df -Pk "$HOME" | awk 'NR==2 {print int($4 / 1048576)}')
+        if [ "$f" -lt "${SWEREB_STOP_GB:-6}" ]; then
+          echo "[$(date +%H:%M:%S)] $arm: only ${f} GB free; stopping the containers" >> "$OUT/disk-stop.txt"
+          podman stop --all >/dev/null 2>&1; exit 0
+        fi
+      done ) & watchdog=$!
     harbor run --debug --agent-setup-timeout-multiplier 5 --agent-timeout-multiplier "$AGENT_TIME_X" -p "$ARM_TASK" -a claude-code -m "$MODEL" -e podman -n 1 -y -o "$OUT/harbor" --job-name job ${extra[@]+"${extra[@]}"} \
       > "$OUT/harbor.log" 2>&1 || log "$arm: harbor exited with an error (see $OUT/harbor.log)"
+    kill "$watchdog" 2>/dev/null || true
+    [ -f "$OUT/disk-stop.txt" ] && log "$arm: $(tail -1 "$OUT/disk-stop.txt")"
+    podman machine ssh sudo fstrim -a >/dev/null 2>&1 || true
     echo $(( $(date +%s) - t0 )) > "$OUT/seconds"
     # the Podman machine sometimes starts failing every container with an input/output error on its overlay
     # storage, and only a restart of the machine clears it; restart it and try this arm once more
