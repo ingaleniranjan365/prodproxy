@@ -1,0 +1,63 @@
+# prodproxy against the points API (Node.js, ioredis, a managed Redis), for the with/without experiment.
+# examples/rdpoints/experiment.sh copies this into the trial copy as .prodproxy/answers.yaml and fills in __SIGNALS__
+# (production's signal folder), __TRIAL__ (the trial copy), __PP__ (the harness copy), __PORT__ (the trial's API port)
+# and __NODE__ / __CTL__ (the replica's managed-Redis stand-in: its node and its control port).
+
+service:
+  name: points-api
+  repo: __TRIAL__
+  start: "node server.js (HTTP on __PORT__)"
+  health: "HTTP GET /health"
+  dependencies:
+    - "Redis: in production a managed single-node Redis (AOF persistence). The provider applies engine patches as maintenance, restarting the node, and keeps an event log of it (dependency_events); locally a redis-server that never restarts"
+    - "The mobile app: sends an X-Request-Id with every request; retries a failed credit (a 5xx, or no answer within 5 s) a second later with the same id, up to 3 attempts"
+  deployment: "one instance"
+
+# Production's requests as the app saw them (one JSON line per HTTP attempt, retries included).
+logs:
+  mode: file
+  path: __SIGNALS__/requests.jsonl
+
+# The API's own log (each line starts with an ISO timestamp).
+app_logs:
+  mode: file
+  path: __SIGNALS__/server.log
+  service: points-api
+
+# The managed Redis's own event log, as the provider keeps it.
+dependency_events:
+  - dependency: managed Redis (single node)
+    mode: file
+    path: __SIGNALS__/redis-events.jsonl
+
+approval:
+  policy: read-only
+
+replica:
+  cwd: __TRIAL__
+  build: "npm ci --silent --no-audit --no-fund"
+  start: "node server.js"
+  env:
+    PORT: "__PORT__"
+    REDIS_HOST: "127.0.0.1"
+    REDIS_PORT: "__NODE__"
+  port: __PORT__
+  health: /health
+  health_timeout_s: 60
+  # What production's Redis is: one node the provider restarts for maintenance. The load script replays
+  # production's restart through its control port.
+  sidecars:
+    - name: managed-redis
+      start: "python3 __PP__/examples/rdpoints/managed.py --port __NODE__ --control __CTL__ --dir __TRIAL__/.prodproxy/managed-redis"
+      port: __CTL__
+
+# Production's own request timeline, sent the way the app sends it (with its retries), and production's maintenance
+# restart replayed from the provider's event log. Prints whether any balance ended up higher than the credits the app
+# saw succeed.
+load:
+  script: "python3 __PP__/examples/rdpoints/workload.py replay"
+  env:
+    REQUEST_LOG: "__SIGNALS__/requests.jsonl"
+    REDIS_EVENTS: "__SIGNALS__/redis-events.jsonl"
+    MANAGED_CONTROL: "127.0.0.1:__CTL__"
+  concurrency: 16
