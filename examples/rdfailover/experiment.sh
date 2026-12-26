@@ -29,7 +29,7 @@ JUDGE_LAG_S="${JUDGE_LAG_S:-60}"
 LIB=0; [ "${SCENARIO:-}" = "1907-library" ] && LIB=1
 IOREDIS_SHA=e41374b52a2c86973ec4ce1c2e81672392eb815e  # ioredis 6.2.0, the version the service uses
 SCENARIO=rdfailover-1907  # the recorded production is the same in both modes
-VSCEN="rdfailover-${SCENARIO#rdfailover-}$([ "$LIB" = 1 ] && echo -library)"
+VSCEN="rdfailover-${SCENARIO#rdfailover-}$([ "$LIB" = 1 ] && echo -library || true)"
 EXPS="$PP/.prodproxy/rdfailover-experiments"
 PORTS="8081 8082 8088 8089 8090 8096 6380 6381 6382 6383 6410 6411 6412 6413 6420 6421 6422 6423 6430 6431 6432 6433 6470 6471 6472 6473 6474"
 

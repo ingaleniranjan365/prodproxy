@@ -30,7 +30,7 @@ JUDGE_DOWN_S="${JUDGE_DOWN_S:-12}"
 LIB=0; [ "${SCENARIO:-}" = "2130-library" ] && LIB=1
 IOREDIS_SHA=e41374b52a2c86973ec4ce1c2e81672392eb815e  # ioredis 6.2.0, the version the service uses
 SCENARIO=rdpoints-2130  # the recorded production is the same in both modes
-VSCEN="rdpoints-${SCENARIO#rdpoints-}$([ "$LIB" = 1 ] && echo -library)"
+VSCEN="rdpoints-${SCENARIO#rdpoints-}$([ "$LIB" = 1 ] && echo -library || true)"
 EXPS="$PP/.prodproxy/rdpoints-experiments"
 PORTS="8181 8182 8188 8189 8190 8097 6500 6501 6510 6511 6512 6513 6520 6521 6530 6531 6480 6481 6482"
 

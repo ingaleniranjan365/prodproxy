@@ -30,7 +30,7 @@ PG_CONTAINER=pgorders-db
 LIB=0; [ "${SCENARIO:-}" = "phantom-library" ] && LIB=1
 NODE_POSTGRES_SHA=2a5850fb0db18f5e40a642bbb4a4743de412ab54  # node-postgres master on 22 Dec 2026 (pg 8.23.1)
 SCENARIO=pgorders-phantom  # the recorded production is the same in both modes
-VSCEN="$SCENARIO$([ "$LIB" = 1 ] && echo -library)"
+VSCEN="$SCENARIO$([ "$LIB" = 1 ] && echo -library || true)"
 EXPS="$PP/.prodproxy/pgorders-experiments"
 
 if [ "${1:-}" != "--foreground" ]; then
