@@ -1,4 +1,6 @@
 queue_id,stage,case_id,runner,scenario,arms,signals_from,memory,purpose
+r12,0,research-modeltrace,research,modeltrace.export_backward_ioi,none,live,off,"modeltrace: one backward pass through GPT-2 small on the IOI sentence (head, neuron and residual slope sizes), for the training blog cover"
+r13,0,research-modeltrace,research,modeltrace.attribution_patching,none,live,off,"modeltrace: attribution patching (one backward pass scores every head) against activation patching on IOI, both corruptions"
 r11,0,research-modeltrace,research,modeltrace.export_walkthrough_ioi,none,live,off,"modeltrace: export every step of GPT-2 small on the IOI prompt, for the blog hero image"
 r10,0,research-modeltrace,research,modeltrace.export_walkthrough,none,live,off,"modeltrace: export every intermediate step of GPT-2 small on the Kremlin prompt, for the 3D walkthrough page"
 r09,0,research-modeltrace,research,modeltrace.heads_write,none,live,off,"modeltrace: heads 9.8 and 8.11 by mean-ablation (gentler than zeroing), and which tokens they write"
