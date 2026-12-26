@@ -1,4 +1,5 @@
 queue_id,stage,case_id,runner,scenario,arms,signals_from,memory,purpose
+r14,0,research-modeltrace,research,modeltrace.attribution_fine,none,live,off,"modeltrace: attribution patching at fine grain (every head at every position, every MLP neuron), top 15 of each checked by activation patching"
 r12,0,research-modeltrace,research,modeltrace.export_backward_ioi,none,live,off,"modeltrace: one backward pass through GPT-2 small on the IOI sentence (head, neuron and residual slope sizes), for the training blog cover"
 r13,0,research-modeltrace,research,modeltrace.attribution_patching,none,live,off,"modeltrace: attribution patching (one backward pass scores every head) against activation patching on IOI, both corruptions"
 r11,0,research-modeltrace,research,modeltrace.export_walkthrough_ioi,none,live,off,"modeltrace: export every step of GPT-2 small on the IOI prompt, for the blog hero image"
