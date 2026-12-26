@@ -172,5 +172,5 @@ g07,0,oss-bullmq-5220,bqworker,5220,plain prodproxy,reuse,,"Gated version (prodp
 g08,0,oss-node-postgres-2112,pgidle,2112,plain prodproxy,reuse,,"Gated version (prodproxy decides with assess_fit first; the only arm that counts toward new scores), memory off, same recorded production: run 1 of 1 (both arms passed before: should the gate skip?)"
 g09,0,oss-node-postgres-2327,pgpooler,2327,plain prodproxy,reuse,,"Gated version (prodproxy decides with assess_fit first; the only arm that counts toward new scores), memory off, same recorded production: run 1 of 1 (both arms passed before: should the gate skip?)"
 g10,0,oss-clickhouse-go-1464,chscale,1464,plain prodproxy,reuse,,"Gated version (prodproxy decides with assess_fit first; the only arm that counts toward new scores), memory off, same recorded production: run 1 of 1"
-n01,0,oss-ioredis-2130,rdpoints,2130,plain prodproxy,live,,"New case (ioredis #2130, late write after a timeout): first run, records production; plain vs gated prodproxy, memory off"
-n02,0,oss-ioredis-2130,rdpoints,2130,plain prodproxy,reuse,,"New case (ioredis #2130): second run on n01's recorded production; plain vs gated prodproxy, memory off"
+r01,0,oss-ioredis-2130,rdpoints,2130,plain prodproxy,live,,"New case (ioredis #2130, late write after a timeout): first run, records production; plain vs gated prodproxy, memory off"
+r02,0,oss-ioredis-2130,rdpoints,2130,plain prodproxy,reuse,,"New case (ioredis #2130): second run on r01's recorded production; plain vs gated prodproxy, memory off"
