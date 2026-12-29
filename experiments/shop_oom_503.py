@@ -162,7 +162,7 @@ static_resources:
         "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
         explicit_http_config: {{http2_protocol_options: {{}}}}
 """)
-v = sh(f"podman run --rm -v {envoy_cfg}:/etc/envoy/envoy.yaml:ro {ENVOY_IMG} envoy --mode validate -c /etc/envoy/envoy.yaml", timeout=180)
+v = sh(f"podman run --rm --entrypoint /usr/local/bin/envoy -v {envoy_cfg}:/etc/envoy/envoy.yaml:ro {ENVOY_IMG} --mode validate -c /etc/envoy/envoy.yaml", timeout=180)
 if "OK" not in v:
     finish(f"the Envoy config did not validate: {v[-1500:]}")
     sys.exit(0)
@@ -273,7 +273,7 @@ def run_arm(name: str, keep: int) -> dict:
            f"-e AUDIT_RECORD_KB={a.record_kb} -e AUDIT_KEEP={keep}")
     sh(f"podman run -d --name {SVC} --network {NET} --memory {a.mem} --memory-swap {a.mem} --restart=always {env} {IMG}", check=True)
     sh(f"podman run -d --name {PROXY} --network {NET} -p {ENVOY_PORT}:10000 -p {ADMIN_PORT}:9901 "
-       f"-v {envoy_cfg}:/etc/envoy/envoy.yaml:ro {ENVOY_IMG} envoy -c /etc/envoy/envoy.yaml", check=True)
+       f"--entrypoint /usr/local/bin/envoy -v {envoy_cfg}:/etc/envoy/envoy.yaml:ro {ENVOY_IMG} -c /etc/envoy/envoy.yaml", check=True)
     ok = False
     for _ in range(60):
         if '"state":"LIVE"' in sh(f"curl -s localhost:{ADMIN_PORT}/server_info").replace(" ", "") and \
