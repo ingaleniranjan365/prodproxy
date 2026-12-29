@@ -67,7 +67,7 @@ def teardown() -> None:
 if not shutil.which("podman"):
     finish("podman is not installed")
     sys.exit(0)
-if "MemTotal" not in sh("podman info --format '{{json .Host}}'", timeout=60):
+if not sh("podman info --format '{{.Host.MemTotal}}'", timeout=60).strip().isdigit():
     finish("podman is installed but no machine answers (podman machine start)")
     sys.exit(0)
 if not (DEMO / "src" / "payment" / "charge.js").exists():
