@@ -4,7 +4,8 @@
 
 ### ~~Attention~~ Observability is all your AI agent needs.
 
-**Website: [ingaleniranjan365.github.io/prodproxy](https://ingaleniranjan365.github.io/prodproxy/)**
+**[Website and results](https://ingaleniranjan365.github.io/prodproxy/)** · [PyPI](https://pypi.org/project/prodproxy/) · [VS Code](https://marketplace.visualstudio.com/items?itemName=ingaleniranjan365.prodproxy) ·
+[JetBrains](https://plugins.jetbrains.com/plugin/37600-prodproxy) · [The post behind it: bugs that only exist in production](https://niranjan-ingale.web.app/writing/production-bugs/)
 
 <a href="https://glama.ai/mcp/servers/ingaleniranjan365/prodproxy"><img width="380" height="200" src="https://glama.ai/mcp/servers/ingaleniranjan365/prodproxy/badge" alt="prodproxy MCP server on Glama" /></a>
 
@@ -165,8 +166,9 @@ claude mcp add prodproxy -- uvx prodproxy mcp                                   
 code --add-mcp '{"name":"prodproxy","type":"stdio","command":"uvx","args":["prodproxy","mcp"]}'   # VS Code
 ```
 
-VS Code: the [prodproxy extension on the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=ingaleniranjan365.prodproxy) (search "prodproxy" in Extensions), or in one click: [Install in VS Code](https://insiders.vscode.dev/redirect/mcp/install?name=prodproxy&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22prodproxy%22%2C%22mcp%22%5D%7D). A VS Code extension ([`vscode/`](vscode/)) registers the server for every folder you open, with no
-setup, and adds *prodproxy: Set Up for Claude Code*; it isn't on the Visual Studio Marketplace yet.
+VS Code: the [prodproxy extension on the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=ingaleniranjan365.prodproxy) (search "prodproxy" in Extensions)
+registers the server for every folder you open, with no setup, and adds *prodproxy: Set Up for Claude Code*. To add only the
+server, in one click: [Install in VS Code](https://insiders.vscode.dev/redirect/mcp/install?name=prodproxy&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22prodproxy%22%2C%22mcp%22%5D%7D). The extension's source is in [`vscode/`](vscode/).
 
 JetBrains AI Assistant: Settings > Tools > AI Assistant > Model Context Protocol > Add, then paste
 `{"mcpServers": {"prodproxy": {"command": "uvx", "args": ["prodproxy", "mcp"]}}}`. GitHub Copilot in VS Code and
@@ -188,6 +190,7 @@ asks you only what it couldn't find.
 | **Website** | [ingaleniranjan365.github.io/prodproxy](https://ingaleniranjan365.github.io/prodproxy/) ([source](site/README.md)) |
 | **See the demo** | [The agent run on the Astronomy Shop](docs/OTEL_DEMO_CHECKOUT.md) · [Run the demo yourself](docs/DEMO.md) · [The planted bug](examples/otel-demo/bugs/README.md) |
 | **Goal and cases** | [The goal and the checklist](docs/GOAL.md) · [Harness backlog](docs/HARNESS_BACKLOG.md) · [Cases and results](docs/EXPERIMENTS.md) · [How runs are done](docs/STUDY_PLAN.md) · [Which bugs prodproxy is for, and the plan](docs/WHERE_IT_FITS.md) · [The 100-case suite](docs/SUITE_PLAN.md): [status](suite/STATUS.md), [backlog](suite/BACKLOG.md), [tracker](suite/README.md) · [Plain first](docs/PLAIN_FIRST.md) · [LSM-DB competition](examples/lsmdb/README.md) · [Bugs from real outages](docs/OUTAGES.md) |
+| **Read more** | [Bugs that only exist in production](https://niranjan-ingale.web.app/writing/production-bugs/): where they hide, and how to bring production to your laptop · [model-terrarium](https://github.com/ingaleniranjan365/model-terrarium): the same idea for what happens inside a language model |
 | **History** | [Match me](docs/matchme/README.md), the first test bed, with its local and GKE stacks |
 
 ## Status
@@ -206,3 +209,4 @@ them.
 ## License
 
 [Apache 2.0](LICENSE): free to use, change and redistribute, commercially too, with an explicit patent grant.
+Made by [Niranjan Ingale](https://niranjan-ingale.web.app/).
