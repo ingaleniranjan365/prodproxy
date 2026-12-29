@@ -8,7 +8,7 @@
 <meta property="og:title" content="prodproxy: observability is all your AI agent needs">
 <meta property="og:description" content="Traces, logs, metrics, incidents and staging data for your coding agent, read-only, with personal data replaced.">
 <meta property="og:image" content="media/poster.jpg">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#0f1b2d">
 <link rel="preload" href="fonts/archivo-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Cpath d='M7 22h4V10H7zM14 22h4v-7h-4zM21 22h4v-4h-4z' fill='%23fff'/%3E%3C/svg%3E">
@@ -66,6 +66,12 @@
       <p>Each case gives two copies of Claude Code the same bug report, one with prodproxy. A judge neither agent sees
         then tests both fixes under production-like traffic.</p>
     </header>
+    <figure class="measure" aria-label="Wrong and right fixes, every run so far">
+      <div class="mrow head"><span></span><span>wrong fixes · right fixes</span><span style="text-align:right">score</span></div>
+      <div class="mrow"><span class="who">Claude Code alone</span><span class="track"><span class="axis"></span><span class="neg" style="width:33.3%">18</span><span class="pos" style="width:29.6%">16</span></span><span class="sc">−0.05</span></div>
+      <div class="mrow"><span class="who">Claude Code with prodproxy</span><span class="track"><span class="axis"></span><span class="neg" style="width:9.3%">5</span><span class="pos" style="width:66.7%">36</span></span><span class="sc tw">0.69</span></div>
+      <div class="legend"><span><i style="background:var(--fault)"></i>wrong fix</span><span><i style="background:var(--proven)"></i>right fix</span></div>
+    </figure>
     <div class="scroll">
     <table class="table score">
       <caption class="note" style="caption-side:bottom;text-align:left">Scored like the
@@ -251,6 +257,8 @@
   <div class="wrap">
     <p>prodproxy is open source under Apache 2.0. Built by <a href="https://niranjan-ingale.web.app">Niranjan Ingale</a>.
       <a href="https://github.com/ingaleniranjan365/prodproxy">GitHub</a>.</p>
+    <p class="siblings">Also by Niranjan: <a href="https://ingaleniranjan365.github.io/model-terrarium/">model-terrarium</a>
+      <a href="https://github.com/ingaleniranjan365/otel-attach">otel-attach</a></p>
     <p>The video and pictures were made for this project. Type: Archivo, Source Serif 4 and IBM Plex Mono, under the
       <a href="fonts/OFL-archivo.txt">SIL Open Font License</a>.</p>
   </div>
