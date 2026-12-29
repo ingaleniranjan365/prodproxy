@@ -31,7 +31,8 @@ firebase deploy --only hosting --project prodproxy-site
   (`python3 video/hero_video.py /tmp/hv`, then join the scenes with `ffmpeg -f concat -i /tmp/hv/list.txt -c copy` and add
   `/tmp/hv/music.wav`, the reel's synthesized beat fitted to these scenes).
   Its numbers come from [ioredis #1907, runs n10 and n11](../examples/rdfailover/results/20261221-n10-1907-memory/README.md).
-- `public/media/overview.svg`: the same picture as `docs/img/overview.svg`.
+- `public/media/overview.svg`: the same picture as `docs/img/overview.svg`. `overview-phone.svg` is the same in one
+  column, shown on narrow screens.
 - `public/fonts/`: Archivo, Source Serif 4 and IBM Plex Mono, self-hosted, under the SIL Open Font License (licences
   alongside).
 
@@ -39,6 +40,6 @@ No stock photos or third-party images are used, so there is nothing to attribute
 
 ## Keeping the numbers current
 
-The results tables repeat the README's: scores from `python3 suite/verdict.py --score suite/runs.csv` (plain with
+The results chart and tables repeat the README's: scores from `python3 suite/verdict.py --score suite/runs.csv` (plain with
 plainmem, prodproxy with pmem), and the per-bug rows from [EXPERIMENTS.md](../docs/EXPERIMENTS.md). Update both
 together.

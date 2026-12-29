@@ -7,8 +7,12 @@
 <meta name="description" content="prodproxy is an open-source MCP harness that gives coding agents observability and data, read-only: traces, logs, metrics, incidents and staging data, plus a laptop replica to reproduce production bugs and prove the fix.">
 <meta property="og:title" content="prodproxy: observability is all your AI agent needs">
 <meta property="og:description" content="Traces, logs, metrics, incidents and staging data for your coding agent, read-only, with personal data replaced.">
-<meta property="og:image" content="media/poster.jpg">
-<meta name="theme-color" content="#000000">
+<meta property="og:image" content="https://ingaleniranjan365.github.io/prodproxy/media/poster.jpg">
+<meta property="og:url" content="https://ingaleniranjan365.github.io/prodproxy/">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://ingaleniranjan365.github.io/prodproxy/">
+<meta name="theme-color" content="#0f1b2d">
 <link rel="preload" href="fonts/archivo-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Cpath d='M7 22h4V10H7zM14 22h4v-7h-4zM21 22h4v-4h-4z' fill='%23fff'/%3E%3C/svg%3E">
@@ -62,23 +66,19 @@
 <section id="results">
   <div class="wrap">
     <header>
-      <h2>Results, both arms blind</h2>
+      <h2>The same bugs, with and without prodproxy</h2>
       <p>Each case gives two copies of Claude Code the same bug report, one with prodproxy. A judge neither agent sees
         then tests both fixes under production-like traffic.</p>
     </header>
-    <div class="scroll">
-    <table class="table score">
-      <caption class="note" style="caption-side:bottom;text-align:left">Scored like the
+    <figure class="measure">
+      <div class="mrow head" aria-hidden="true"><span></span><span>wrong fixes | right fixes</span><span>score</span></div>
+      <div class="mrow"><span class="who">Claude Code alone<small>43 attempts, 9 unconfirmed</small></span><span class="track"><span class="axis"></span><span class="neg" style="width:33.3%"><span class="sr">wrong: </span>18</span><span class="pos" style="width:29.6%"><span class="sr">right: </span>16</span></span><span class="sc">−0.05</span></div>
+      <div class="mrow"><span class="who">Claude Code with prodproxy<small>45 attempts, 4 unconfirmed</small></span><span class="track"><span class="axis"></span><span class="neg" style="width:9.3%"><span class="sr">wrong: </span>5</span><span class="pos" style="width:66.7%"><span class="sr">right: </span>36</span></span><span class="sc tw">0.69</span></div>
+      <figcaption class="note">The score is (right − wrong) ÷ attempts, like the
         <a href="https://www.kaggle.com/competitions/konwinski-prize">K Prize</a>, Andy Konwinski's $1M competition on
-        Kaggle for AI that fixes real GitHub issues: (fixed − wrong) ÷ attempts, so a confident wrong fix costs as much
-        as a right one earns. Every run so far, Claude Code's memory on and off.</caption>
-      <thead><tr><th scope="col"></th><th scope="col" class="num">Fixed</th><th scope="col" class="num">Wrong</th><th scope="col" class="num">Unconfirmed</th><th scope="col" class="num">Score</th></tr></thead>
-      <tbody>
-        <tr><th scope="row">Claude Code alone</th><td class="num">16</td><td class="num fault">18</td><td class="num">9</td><td class="num big">−0.05</td></tr>
-        <tr><th scope="row">Claude Code with prodproxy</th><td class="num proven">36</td><td class="num">5</td><td class="num">4</td><td class="num big proven">0.69</td></tr>
-      </tbody>
-    </table>
-    </div>
+        Kaggle for AI that fixes real GitHub issues. A confident wrong fix costs as much as a right one earns. These are
+        all the runs so far, with Claude Code's memory on and off.</figcaption>
+    </figure>
 
     <figure class="film case">
       <video src="media/hero.mp4" poster="media/poster.jpg" controls playsinline preload="none"></video>
@@ -94,11 +94,11 @@
     <table class="table bugs">
       <thead><tr><th scope="col">Bug</th><th scope="col">Alone</th><th scope="col">With prodproxy</th></tr></thead>
       <tbody>
-        <tr><td>Cause visible in the code: lost writes on restart, stale reads after a merge, <a href="https://github.com/brianc/node-postgres/issues/3884">node-postgres #3884</a></td><td>Fixed every time; once 39% slower while its report said faster</td><td class="proven">Fixed every time, never slower</td></tr>
-        <tr><td>How big production's writes get decides the fix (a Java key-value store)</td><td class="fault">Guessed the size; fixed 1 of 3</td><td class="proven">Read the sizes from production; fixed 3 of 3</td></tr>
-        <tr><td>Managed Redis upgrade leaves writes failing READONLY for minutes, <a href="https://github.com/redis/ioredis/issues/1907">ioredis #1907</a></td><td class="fault">Used the documented fix; not fixed, 4 of 4</td><td class="proven">Read the provider's event log; fixed 4 of 4</td></tr>
-        <tr><td>Managed ClickHouse scaling leaves pooled connections dead, <a href="https://github.com/ClickHouse/clickhouse-go/issues/1464">clickhouse-go #1464</a></td><td class="fault">Took it for an idle timeout; not fixed, 4 of 4</td><td class="proven">Replayed the scaling events; fixed 3 of 4, the fourth honestly unconfirmed</td></tr>
-        <tr><td>Managed PostgreSQL failover, the endpoint follows 45 s later</td><td class="fault">Not fixed, 6 of 6, plus 1 unconfirmed</td><td>First 4 runs: found the 45 s, called it out of scope. <span class="proven">After the harness changes: fixed 2 of 2</span></td></tr>
+        <tr><td>Cause visible in the code: lost writes on restart, stale reads after a merge, <a href="https://github.com/brianc/node-postgres/issues/3884">node-postgres #3884</a></td><td data-l="Alone">Fixed every time; once 39% slower while its report said faster</td><td data-l="With prodproxy" class="proven">Fixed every time, never slower</td></tr>
+        <tr><td>How big production's writes get decides the fix (a Java key-value store)</td><td data-l="Alone" class="fault">Guessed the size; fixed 1 of 3</td><td data-l="With prodproxy" class="proven">Read the sizes from production; fixed 3 of 3</td></tr>
+        <tr><td>Managed Redis upgrade leaves writes failing READONLY for minutes, <a href="https://github.com/redis/ioredis/issues/1907">ioredis #1907</a></td><td data-l="Alone" class="fault">Used the documented fix; not fixed, 4 of 4</td><td data-l="With prodproxy" class="proven">Read the provider's event log; fixed 4 of 4</td></tr>
+        <tr><td>Managed ClickHouse scaling leaves pooled connections dead, <a href="https://github.com/ClickHouse/clickhouse-go/issues/1464">clickhouse-go #1464</a></td><td data-l="Alone" class="fault">Took it for an idle timeout; not fixed, 4 of 4</td><td data-l="With prodproxy" class="proven">Replayed the scaling events; fixed 3 of 4, the fourth honestly unconfirmed</td></tr>
+        <tr><td>Managed PostgreSQL failover, the endpoint follows 45 s later</td><td data-l="Alone" class="fault">Not fixed, 6 of 6, plus 1 unconfirmed</td><td data-l="With prodproxy">First 4 runs: found the 45 s, called it out of scope. <span class="proven">After the harness changes: fixed 2 of 2</span></td></tr>
       </tbody>
     </table>
     </div>
@@ -110,11 +110,11 @@
     <table class="table bugs">
       <thead><tr><th scope="col">Issue</th><th scope="col">prodproxy's fix</th><th scope="col">Upstream</th></tr></thead>
       <tbody>
-        <tr><td><a href="https://github.com/brianc/node-postgres/issues/2112">node-postgres #2112</a>: "Connection terminated unexpectedly" after idle, behind a load balancer, open since 2020</td><td class="proven">An opt-in pool check of long-idle clients; failed requests from 2.3% to 0</td><td>Draft: <a href="https://github.com/brianc/node-postgres/pull/3899">node-postgres #3899</a></td></tr>
-        <tr><td><a href="https://github.com/brianc/node-postgres/issues/3884">node-postgres #3884</a>: orders committed after the API said they failed</td><td class="proven">In the application: a server-side statement timeout; connections return to the pool only after a successful ROLLBACK. Then in node-postgres itself: an opt-in option that cancels a timed-out query and closes its connection, so the transaction rolls back (<a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/examples/pgorders/results/20261222-u03-3884-library/README.md">run u04</a>)</td><td>Draft: <a href="https://github.com/brianc/node-postgres/pull/3900">node-postgres #3900</a></td></tr>
-        <tr><td><a href="https://github.com/redis/ioredis/issues/1907">ioredis #1907</a>: READONLY errors for minutes during a managed Redis upgrade</td><td class="proven">In the application: on READONLY, ask the node for its primary and write there. Then in ioredis itself, opt-in: on reaching a replica, connect to the primary it reports (<a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/examples/rdfailover/results/20261222-u05-1907-library/README.md">runs u05, u06</a>, fixed 2 of 2)</td><td>Draft: <a href="https://github.com/redis/ioredis/pull/2374">ioredis #2374</a></td></tr>
-        <tr><td><a href="https://github.com/ClickHouse/clickhouse-go/issues/1464">clickhouse-go #1464</a>: EOF and 10 s hangs while managed ClickHouse scales</td><td class="proven">In the application: replace the pool on a connection error, retry with a deadline</td><td>Application code; no library change drafted yet</td></tr>
-        <tr><td><a href="https://github.com/mysqljs/mysql/issues/2556">mysqljs #2556</a>: read-only errors after a managed PostgreSQL failover</td><td class="proven">After the harness changes, in the application: find the writer the reader replicates from and write there until the endpoint follows (fixed 2 of 2; suits streaming replication, not Aurora's shared storage)</td><td>Application code</td></tr>
+        <tr><td><a href="https://github.com/brianc/node-postgres/issues/2112">node-postgres #2112</a>: "Connection terminated unexpectedly" after idle, behind a load balancer, open since 2020</td><td data-l="prodproxy's fix" class="proven">An opt-in pool check of long-idle clients; failed requests from 2.3% to 0</td><td data-l="Upstream">Draft: <a href="https://github.com/brianc/node-postgres/pull/3899">node-postgres #3899</a></td></tr>
+        <tr><td><a href="https://github.com/brianc/node-postgres/issues/3884">node-postgres #3884</a>: orders committed after the API said they failed</td><td data-l="prodproxy's fix" class="proven">In the application: a server-side statement timeout; connections return to the pool only after a successful ROLLBACK. Then in node-postgres itself: an opt-in option that cancels a timed-out query and closes its connection, so the transaction rolls back (<a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/examples/pgorders/results/20261222-u03-3884-library/README.md">run u04</a>)</td><td data-l="Upstream">Draft: <a href="https://github.com/brianc/node-postgres/pull/3900">node-postgres #3900</a></td></tr>
+        <tr><td><a href="https://github.com/redis/ioredis/issues/1907">ioredis #1907</a>: READONLY errors for minutes during a managed Redis upgrade</td><td data-l="prodproxy's fix" class="proven">In the application: on READONLY, ask the node for its primary and write there. Then in ioredis itself, opt-in: on reaching a replica, connect to the primary it reports (<a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/examples/rdfailover/results/20261222-u05-1907-library/README.md">runs u05, u06</a>, fixed 2 of 2)</td><td data-l="Upstream">Draft: <a href="https://github.com/redis/ioredis/pull/2374">ioredis #2374</a></td></tr>
+        <tr><td><a href="https://github.com/ClickHouse/clickhouse-go/issues/1464">clickhouse-go #1464</a>: EOF and 10 s hangs while managed ClickHouse scales</td><td data-l="prodproxy's fix" class="proven">In the application: replace the pool on a connection error, retry with a deadline</td><td data-l="Upstream">Application code; no library change drafted yet</td></tr>
+        <tr><td><a href="https://github.com/mysqljs/mysql/issues/2556">mysqljs #2556</a>: read-only errors after a managed PostgreSQL failover</td><td data-l="prodproxy's fix" class="proven">After the harness changes, in the application: find the writer the reader replicates from and write there until the endpoint follows (fixed 2 of 2; suits streaming replication, not Aurora's shared storage)</td><td data-l="Upstream">Application code</td></tr>
       </tbody>
     </table>
     </div>
@@ -127,11 +127,11 @@
   <div class="wrap">
     <header>
       <h2>How it works</h2>
-      <p>prodproxy is not another agent. It is a harness around the one you use, over MCP: your agent does the
-        thinking and the editing; prodproxy gives it observability, data, and a place to test against both.</p>
+      <p>prodproxy is a harness around the agent you already use, over MCP. Your agent does the thinking and the
+        editing. prodproxy gives it observability, data, and a place to test against both.</p>
     </header>
-    <figure class="picture"><img src="media/overview.svg" width="960" height="380"
-      alt="Observability (traces, logs, metrics, a provider's incident log) and data (staging databases and pipelines) go read-only into prodproxy, an MCP server on your machine. Its privacy layer replaces personal values with stand-ins; it runs a replica, replays traffic and keeps a memory of past fixes. It sends evidence to your coding agent, which makes tool calls back."></figure>
+    <figure class="picture"><picture><source media="(max-width:700px)" srcset="media/overview-phone.svg" width="380" height="823"><img src="media/overview.svg" width="960" height="380"
+      alt="Observability (traces, logs, metrics, a provider's incident log) and data (staging databases and pipelines) go read-only into prodproxy, an MCP server on your machine. Its privacy layer replaces personal values with stand-ins; it runs a replica, replays traffic and keeps a memory of past fixes. It sends evidence to your coding agent, which makes tool calls back."></picture></figure>
     <ol class="steps">
       <li><strong>Read observability.</strong> Traffic shape, latency per dependency, log templates and the provider's incidents, read-only and with your approval.</li>
       <li><strong>Read the data.</strong> Where the bug turns on what records look like, a few rows from staging databases and pipelines, read-only.</li>
@@ -153,7 +153,7 @@
     </header>
     <div class="limits">
       <div><h3>Production observability</h3><p>Jaeger traces, logs (OpenSearch, OpenObserve, log files), Prometheus metrics, a provider's incident log, and staging data. Measured traffic, sizes, latency and incidents are replayed against the replica.</p></div>
-      <div><h3>Facts you know</h3><p>Nothing connected: you state the rate, sizes, latency and what failed. Results are marked as stated, not measured.</p></div>
+      <div><h3>Facts you know</h3><p>Nothing connected: you state the rate, sizes, latency and what failed. Results are marked as resting on stated facts.</p></div>
       <div><h3>Nothing at all</h3><p>No setup questions. <a href="https://github.com/ingaleniranjan365/otel-attach">otel-attach</a> works out how to run the service, OpenTelemetry is attached to a local run, and the agent proves the fix on a scenario written from the issue. Marked as local evidence.</p></div>
       <div><h3>Languages and services</h3><p>Tracing with no code changes for Java, Kotlin, Python and Node; Go, .NET and Rust through their own SDK. HTTP services, gRPC and queues through a load script, and libraries and CLIs through their tests.</p></div>
     </div>
@@ -179,9 +179,9 @@
       </div>
       <ul class="plain">
         <li>Every production read is read-only, approved, and recorded. Logins are proven read-only before use.</li>
-        <li>Secrets and keys are dropped, never stored.</li>
+        <li>Secrets and keys are dropped before anything is stored.</li>
         <li>Optional review: before the agent uses anything, you see which sources it will get and can turn any of them off.</li>
-        <li>Staging data is asked for, not assumed: observability with staging rows often explains what neither does alone.</li>
+        <li>It asks before it reads staging data. Observability together with staging rows often explains what neither does alone.</li>
         <li>Sandbox settings keep the agent away from the raw files and the privacy key.</li>
       </ul>
     </div>
@@ -196,8 +196,8 @@
       <p>These results are early.</p>
     </header>
     <div class="limits">
-      <div><h3>A small sample</h3><p>About 35 runs per side, on one laptop. Enough to see a pattern on one kind of bug, not to settle it.</p></div>
-      <div><h3>Production is simulated</h3><p>Each case's production is recorded on the same machine from a real bug's description, not taken from a company's systems.</p></div>
+      <div><h3>A small sample</h3><p>About 45 runs per side, on one laptop. Enough to see a pattern on one kind of bug, and too few to settle it.</p></div>
+      <div><h3>Production is simulated</h3><p>Each case's production is recorded on the same machine, from a real bug's description. No company's systems are involved.</p></div>
       <div><h3>A loss that changed the harness</h3><p>On a managed PostgreSQL failover, neither side fixed it in the first eight runs: prodproxy found the deciding fact and stopped short. After the harness changed, prodproxy fixed it in both runs since; plain didn't.</p></div>
       <div><h3>Not reviewed upstream</h3><p>None of the fixes has been reviewed by the projects whose bugs they address.</p></div>
     </div>
@@ -249,9 +249,9 @@
 
 <footer>
   <div class="wrap">
-    <p>prodproxy is open source under Apache 2.0. Built by <a href="https://niranjan-ingale.web.app">Niranjan Ingale</a>.
-      <a href="https://github.com/ingaleniranjan365/prodproxy">GitHub</a>. Also by him:
-      <a href="https://ingaleniranjan365.github.io/model-terrarium/">model-terrarium</a>, which shows what happens inside a language model.</p>
+    <p>prodproxy is open source under Apache 2.0. Built by <a href="https://niranjan-ingale.web.app">Niranjan Ingale</a>,
+      who also builds <a href="https://ingaleniranjan365.github.io/model-terrarium/">model-terrarium</a>.
+      <a href="https://github.com/ingaleniranjan365/prodproxy">GitHub</a>.</p>
     <p>The video and pictures were made for this project. Type: Archivo, Source Serif 4 and IBM Plex Mono, under the
       <a href="fonts/OFL-archivo.txt">SIL Open Font License</a>.</p>
   </div>
