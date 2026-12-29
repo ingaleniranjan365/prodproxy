@@ -8,7 +8,7 @@
 
 :root{
   --paper:#ffffff; --ink:#0f1b2d; --graphite:#56606b; --rule:#dce1e6; --wash:#f2f5f7;
-  --fault:#c2185b; --proven:#0b8f8c; --signal:#f0a03c;
+  --fault:#c2185b; --proven:#097c7a; --signal:#f0a03c;
   --sans:"Archivo",system-ui,sans-serif; --serif:"Source Serif 4",Georgia,serif; --mono:"IBM Plex Mono",ui-monospace,monospace;
   --max:1240px; --gut:clamp(20px,4vw,48px);
 }
