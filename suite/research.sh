@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs one research experiment from another repository on this machine: SCENARIO is "<repo>.<experiment>", for example
 # "modeltrace.first_traces", which runs experiments/first_traces.py in github.com/ingaleniranjan365/modeltrace with
-# --out "$RUN". The repository is cloned once into ~/portfolio/<repo> and pulled before each run.
+# --out "$RUN". The repository is cloned once into ~/portfolio/<repo> and pulled before each run. modeltrace is now
+# model-terrarium; GitHub redirects the old name, so "modeltrace.<experiment>" keeps using the existing checkout.
 set -euo pipefail
 [ "${1:-}" = "--foreground" ] || { echo "usage: SCENARIO=repo.experiment RUN=dir bash suite/research.sh --foreground"; exit 2; }
 : "${SCENARIO:?}" "${RUN:?}"

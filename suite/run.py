@@ -80,7 +80,7 @@ RUNNERS = {
     "swereb": (os.environ.get("SUITE_EXPERIMENT") or str(PP / "suite/swerebench.sh"),
                Path(os.environ.get("SUITE_EXPERIMENTS_DIR") or PP / ".prodproxy" / "swereb-experiments"),
                lambda sc: f"swereb-{sc}"),
-    # research experiments from other repositories (modeltrace...): no agents, no judge; done when RESULTS.md exists
+    # research experiments from other repositories (model-terrarium, queued as modeltrace.<experiment>...): no agents, no judge; done when RESULTS.md exists
     "research": (os.environ.get("SUITE_EXPERIMENT") or str(PP / "suite/research.sh"),
                  Path(os.environ.get("SUITE_EXPERIMENTS_DIR") or PP / ".prodproxy" / "research-runs"),
                  lambda sc: f"research-{sc}"),
@@ -471,7 +471,7 @@ def work(n: int) -> None:
                 st.pop(it["queue_id"])
                 save(st)
         # read the queue again every time, so items added while the runner works are picked up
-        # research (modeltrace) comes first: Niranjan's priority; everything else runs when no research is waiting
+        # research (model-terrarium) comes first: Niranjan's priority; everything else runs when no research is waiting
         item = next((it for it in sorted(queue(), key=lambda it: it["runner"] != "research") if it["queue_id"] not in tried and it["queue_id"] not in waiting
                      and it.get("stage") != "hold" and st.get(it["queue_id"], {}).get("status") not in FINISHED), None)
         if item is None:
