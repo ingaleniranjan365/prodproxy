@@ -1,6 +1,6 @@
 [project]
 name = "prodproxy"
-version = "0.3.0"
+version = "0.3.1"
 description = "Observability is all your AI agent needs: an MCP server that gives coding agents production's observability and data, read-only, and proves each fix by replaying the outage on a local replica."
 dynamic = ["readme"]
 license = "Apache-2.0"
@@ -27,8 +27,13 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://ingaleniranjan365.github.io/prodproxy/"
+"The post behind it" = "https://niranjan-ingale.web.app/writing/production-bugs/"
+Experiments = "https://github.com/ingaleniranjan365/prodproxy/blob/main/docs/EXPERIMENTS.md"
+"VS Code extension" = "https://marketplace.visualstudio.com/items?itemName=ingaleniranjan365.prodproxy"
+"JetBrains plugin" = "https://plugins.jetbrains.com/plugin/37600-prodproxy"
 Source = "https://github.com/ingaleniranjan365/prodproxy"
 Documentation = "https://github.com/ingaleniranjan365/prodproxy#readme"
+Issues = "https://github.com/ingaleniranjan365/prodproxy/issues"
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.1"]
