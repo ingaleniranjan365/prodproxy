@@ -189,6 +189,23 @@
   </div>
 </section>
 
+<section id="preflight">
+  <div class="wrap">
+    <header>
+      <h2>Preflight: before a job runs on a rented machine</h2>
+      <p>A training run usually fails first on its setup, and on the real machine only the first failure shows.
+        <code>prodproxy preflight</code> runs the job's setup on a cheap copy of its target (same image, no GPU), keeps
+        going after each failure, and checks compilers, CUDA's host compiler, the build's own downloads, flags and
+        imports. One run, every setup failure, with the lines that explain it.</p>
+    </header>
+    <p>On a real GPU job, one two-minute run on a copy of its machine showed all three setup failures that had taken
+      four GPU tries.</p>
+    <p class="note">Details: <a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/docs/PREFLIGHT.md">how
+      preflight works</a> and <a href="https://github.com/ingaleniranjan365/prodproxy/blob/main/examples/gpujob/README.md">the
+      GPU job case</a>.</p>
+  </div>
+</section>
+
 <section id="limits">
   <div class="wrap">
     <header>

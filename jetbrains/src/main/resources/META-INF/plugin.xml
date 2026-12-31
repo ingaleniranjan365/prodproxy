@@ -9,6 +9,7 @@ read-only and with personal values replaced. It runs a copy of your service on y
 reproduce a production bug, fix it, and prove the fix by replaying the same traffic and the same outage.</p>
 <p>No observability yet? prodproxy works anyway: it attaches OpenTelemetry to a local run of your service, with no
 code changes, and proves the fix on a scenario written from the issue, labelled as local evidence.</p>
+<p><b>Preflight:</b> agents check a job's setup on a cheap copy of its cloud target before deploying.</p>
 <p>This plugin sets prodproxy's MCP server up in your project for <b>Claude Code</b> (<code>.mcp.json</code>),
 <b>Junie</b> (<code>.junie/mcp/mcp.json</code>) and <b>AI Assistant</b> (the server's JSON is copied for its
 Model Context Protocol settings). Use <i>Tools | Set Up prodproxy</i>; it never changes anything without you asking.</p>

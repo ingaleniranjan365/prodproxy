@@ -10,6 +10,8 @@ production bug, fix it, and prove the fix by replaying the same traffic and the 
 No observability yet? prodproxy works anyway: it attaches OpenTelemetry to a local run of your service, with no code
 changes, and proves the fix on a scenario written from the issue, labelled as local evidence.
 
+**Preflight:** agents check a job's setup on a cheap copy of its cloud target before deploying.
+
 ## What this extension does
 
 - **Registers prodproxy's MCP server with VS Code.** Copilot's agent mode lists it under MCP servers for every

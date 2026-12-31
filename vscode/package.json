@@ -2,7 +2,7 @@
   "name": "prodproxy",
   "displayName": "prodproxy",
   "description": "Observability is all your AI agent needs: gives coding agents production's observability and data, read-only, and proves each fix by replaying the outage on a local replica.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "ingaleniranjan365",
   "license": "Apache-2.0",
   "icon": "media/icon.png",
