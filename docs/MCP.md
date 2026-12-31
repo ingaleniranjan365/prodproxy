@@ -122,6 +122,9 @@ wording, and how the same idea picks the bugs prodproxy is tested on: [PLAIN_FIR
 | `recall` | Past fixes on this project that match a symptom, a log line or the files in play ([project memory](KNOWLEDGE.md)) |
 | `knowledge_map` | prodproxy's memory of the project as a graph: the index, or one node (a fix, lesson, file, log line, kind of bug) and its links |
 | `record_fix` | Stores what happened in this task: cause, fix, how it was reproduced, what didn't work, lessons. Kept on this machine, outside the repo |
+| `preflight_plan` | (On the `target-preflight` branch.) Drafts a preflight plan from a job script that runs on a cloud machine or in a container: its setup steps in order, and what is left out and why (GPU waits, uploads, the job's real work, conditional blocks). With `scan`, the binaries it calls with their flags, and its Python scripts ([preflight](PREFLIGHT.md)) |
+| `preflight_run` | Runs plans on replicas of their targets: a spot machine from the job's image (`gce`), a container (`docker`) or this machine (`local`). Without `go_ahead` it starts nothing and returns the worst-case cost for the developer; it refuses above the plans' `max_usd`. Returns a run id at once |
+| `preflight_report` | The reports of a preflight run: every failure with the lines that explain it, warnings, what passed, and what was left out |
 
 Prompt: `prodproxy_playbook` (the loop: task and past fixes, collect, replica, replay, traces, fix, rebuild, replay, compare, record).
 

@@ -61,6 +61,17 @@ The same loop runs from the command line and writes CONTEXT.md:
 uv run prodproxy run --answers examples/otel-demo/checkout.answers.yaml --out .prodproxy/checkout
 ```
 
+## Preflight
+
+A job's setup on a copy of its target before the real run ([PREFLIGHT.md](PREFLIGHT.md)):
+
+```bash
+uv run prodproxy preflight init job.sh --scan small.sh --image-family F --image-project P   # drafts job.preflight.yaml
+uv run prodproxy preflight run job.preflight.yaml --bucket B        # worst case first, then the report (gce)
+uv run prodproxy preflight run job.preflight.yaml --dry-run --bucket B                      # what would start
+uv run prodproxy preflight report RUN_ID
+```
+
 ## Project memory
 
 ```bash

@@ -1,0 +1,108 @@
+# prodproxy preflight: run this job's setup on a cheap copy of the machine it's meant for (same image, no GPU)
+# and check what the rest of the job needs, before the real run. Every step runs even if one before it failed.
+# Drafted from job-after.sh by `prodproxy preflight init`: read the steps and not_run before you run it.
+name: "job-after"
+job: "job-after.sh"
+job_sha256: 0a94fa0b0a086d8e6e3212c5ea25a6a59ef7c2678e25c3e4a513b43d15301ef4   # the job this plan was drafted from; run warns if it has changed since
+target:
+  gce:   # the replica: a spot machine from the job's image, deleted by Google at max_minutes
+    project: ""   # empty: gcloud's current project
+    zones: ["us-central1-a", "us-central1-b", "us-central1-c", "us-east1-b", "us-west1-b"]
+    image_family: "pytorch-2-9-cu129-ubuntu-2204-nvidia-580"
+    image_project: "deeplearning-platform-release"
+    machine: "e2-standard-8"   # no GPU: setup doesn't need one
+    metadata: {"bucket": "${PF_JOB_BUCKET}", "version": "v2"}   # what the job reads from the metadata server; PF_JOB_BUCKET: the bucket with the job's code
+workdir: "/"
+steps:   # the job's setup, in order. A step's variables, functions and folder carry over to the next
+- run: |-
+    meta() { curl -sf -H Metadata-Flavor:Google "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }
+- run: |-
+    OUT=gs://$(meta attributes/bucket)/live/$(meta attributes/version)
+- run: |-
+    END=$(meta attributes/end)
+- run: |-
+    BASE=$(meta attributes/base || true)
+- run: |-
+    BASE=${BASE:-Qwen/Qwen2.5-1.5B-Instruct}
+- run: |-
+    RESERVE=$(meta attributes/reserve || true)
+- run: |-
+    RESERVE=${RESERVE:-1500}
+- run: |-
+    ROOM=$(meta attributes/room || true)
+- run: |-
+    ROOM=${ROOM:-4000}
+- run: |-
+    export HOME=/root HF_HOME=/opt/hf PATH=/root/.local/bin:$PATH
+- run: |-
+    mkdir -p /opt/job/live/run && cd /opt/job
+- run: |-
+    say() { echo "$(date +%T) $*" | tee -a said.txt; gcloud storage cp -q said.txt "$OUT/said.txt"; }
+- run: |-
+    left() { echo $(( END - $(date +%s) )); }
+- run: |-
+    SAVE=/opt/job/live/run/ckpt.pt
+- run: |-
+    leave() {
+      gcloud storage cp /var/log/job.log "$OUT/job.log"
+      gcloud compute instances delete "$(meta name)" --zone "$(basename "$(meta zone)")" --quiet || shutdown -h now
+    }
+- run: |-
+    gcloud storage cp "$OUT/code.tgz" . && tar xzf code.tgz
+- run: |-
+    curl -LsSf https://astral.sh/uv/install.sh | sh
+- run: |-
+    uv venv -q --python 3.12 /opt/train && uv pip install -q --python /opt/train/bin/python torch transformers peft accelerate bitsandbytes httpx pyyaml gguf sentencepiece cmake ninja
+- run: |-
+    git clone -q --depth 1 --branch b12389 https://github.com/ggml-org/llama.cpp /opt/llama.cpp
+- run: |-
+    J=2
+- run: |-
+    gcloud storage ls "$OUT/model.gguf" > /dev/null 2>&1 && J=$(nproc)
+- run: |-
+    export PATH=/usr/local/cuda/bin:/opt/train/bin:$PATH DEBIAN_FRONTEND=noninteractive
+- run: |-
+    for _ in 1 2 3 4; do apt-get -o DPkg::Lock::Timeout=600 -q update && break; sleep 15; done
+- run: |-
+    apt-get -o DPkg::Lock::Timeout=600 -yq install g++-12 || apt-get -o DPkg::Lock::Timeout=600 -yq install g++
+- run: |-
+    CXX=$(command -v g++-12 || command -v g++)
+- run: |-
+    export CXX CUDAHOSTCXX=$CXX
+- run: |-
+    nice cmake -S /opt/llama.cpp -B /opt/llama.cpp/build -G Ninja -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=89 -DCMAKE_CUDA_HOST_COMPILER="$CXX"     -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_USE_PREBUILT_UI=OFF
+  kind: cmake-configure   # nvcc and the build's own download and generate steps are checked after it
+- run: |-
+    nice cmake --build /opt/llama.cpp/build --target llama-server -j "$J"
+  kind: cmake-build   # build: steps-only runs the build's download and generate steps alone instead
+- run: |-
+    cd live
+- run: |-
+    export LLAMA=/opt/llama.cpp/build/bin GPU_LAYERS=99 MODEL=run/model.gguf PYTHON=/opt/train/bin/python SMALL_WAIT=600 SMALL_VERSION=$(meta attributes/version)
+- run: |-
+    gcloud storage cp "$(dirname "$OUT")/live.json" run/old.json
+not_run:   # in the job, left out of the replica, and why
+- "exec > /var/log/job.log 2>&1"   # shell control: the preflight keeps going after failures and handles exits itself
+- "set -uxo pipefail"   # shell control: the preflight keeps going after failures and handles exits itself
+- "( while sleep 30; do ... (4 lines)"   # runs only on a condition, or loops: uncomment its setup lines in steps to check them
+- "trap leave EXIT"   # shell control: the preflight keeps going after failures and handles exits itself
+- "say \"starting with $BASE, $(( $(left) / 60 )) minutes left\""   # the job's real work (or needs the target's GPU): add it to steps if it's setup
+- "until nvidia-smi; do sleep 5; done"   # waits for the GPU
+- "BUILD=$!"   # refers to a background job
+- "if ! gcloud storage cp \"$OUT/train.jsonl\" \"$OUT/picks.jsonl\" run/; then ... (11 lines)"   # runs only on a condition, or loops: uncomment its setup lines in steps to check them
+- "say \"$(wc -l < run/train.jsonl) examples, $(wc -l < run/picks.jsonl) picks, $(( $(left) / 60 )) minutes left\""   # the job's real work (or needs the target's GPU): add it to steps if it's setup
+- "if ! gcloud storage cp \"$OUT/model.gguf\" run/; then ... (12 lines)"   # runs only on a condition, or loops: uncomment its setup lines in steps to check them
+- "if ! wait $BUILD || [ ! -x /opt/llama.cpp/build/bin/llama-server ]; then ... (5 lines)"   # runs only on a condition, or loops: uncomment its setup lines in steps to check them
+- "{ ./small.sh prepare && ./small.sh && $PYTHON evals/run.py small; } 2>&1 | tee run/test.log"   # the job's real work (or needs the target's GPU): add it to steps if it's setup
+- "gcloud storage cp data/eval-small.json \"$OUT/\""   # uploads to the job's bucket or deletes the machine: never from the replica
+- "say \"test: $($PYTHON evals/gate.py data/eval-small.json run/old.json 2>&1 | tr '\\n' ' ')\""   # the job's real work (or needs the target's GPU): add it to steps if it's setup
+- "$PYTHON canned.py small 2>&1 | tee run/canned.log && gcloud storage cp data/canned-small.json \"$OUT/\""   # the job's real work (or needs the target's GPU): add it to steps if it's setup
+- "say \"stored answers: $($PYTHON canned.py --count data/canned-small.json)\""   # the job's real work (or needs the target's GPU): add it to steps if it's setup
+- "say \"done\""   # the job's real work (or needs the target's GPU): add it to steps if it's setup
+build: steps-only   # steps-only: configure, then the build's download and generate steps; full: compile everything too (slower)
+binaries:   # binaries the job runs, and the flags it passes them (checked when they're built here)
+  "/opt/llama.cpp/build/bin/llama-server": ["--cache-ram", "--ctx-size", "--host", "--n-gpu-layers", "--no-webui", "--parallel", "--port", "--slot-save-path", "--threads"]
+python:   # scripts the job runs: they must compile and their imports must be installed
+  interpreter: "/opt/train/bin/python"
+  scripts: ["/opt/job/live/canned.py", "/opt/job/live/evals/gate.py", "/opt/job/live/evals/run.py", "/opt/job/live/models.py", "/opt/job/live/train/data.py", "/opt/job/live/train/train.py", "/opt/llama.cpp/convert_hf_to_gguf.py"]
+limits: {"max_minutes": 45, "max_usd": 0.5}

@@ -154,6 +154,17 @@ prodproxy's loop takes longer and uses more tokens than a normal fix. So at the 
 whether to go ahead with prodproxy or try a normal fix first, and the choice is yours. It pays off when the fix has to
 hold under real traffic, restarts or outages. Why: [PLAIN_FIRST.md](docs/PLAIN_FIRST.md).
 
+## Before a job runs on a rented machine: preflight
+
+The same idea, a replica before the real thing, applied to a deployment. A training run on a GPU machine or a container
+on Cloud Run usually fails first on its setup, and on the real machine only the first failure shows. `prodproxy
+preflight` runs the job's setup on a cheap copy of its target: the same image, no GPU, a few cents. It keeps going
+after each failure and checks compilers, CUDA's host compiler, the build's own downloads, binaries' flags and Python
+imports, so one run lists every setup failure with the lines that explain it. It came from a GPU job whose build failed
+on three setup problems, one per try, over most of a day ([the case](examples/gpujob/README.md)). On the
+`target-preflight` branch; tested on a simulated target and on llama.cpp's real build; the first real-replica run is
+pending ([how it works](docs/PREFLIGHT.md)).
+
 ## Other agents: VS Code, Cursor, any MCP client
 
 Same prerequisites. prodproxy is on [PyPI](https://pypi.org/project/prodproxy/) and in the
@@ -186,7 +197,7 @@ asks you only what it couldn't find.
 | | |
 |---|---|
 | **Understand it** | [Architecture](docs/ARCHITECTURE.md): five layers, from one picture down to the files · [Interactive map](https://ingaleniranjan365.github.io/prodproxy/map/) |
-| **Use it** | [On your own project in VS Code](docs/VSCODE.md) · [MCP setup and tools](docs/MCP.md) · [Project memory](docs/KNOWLEDGE.md) · [Without production's observability](docs/WITHOUT_PRODUCTION.md) · [Security and privacy](docs/SECURITY.md) · [Reference](docs/REFERENCE.md): signals, answers files, replicas, CLI, tests |
+| **Use it** | [On your own project in VS Code](docs/VSCODE.md) · [MCP setup and tools](docs/MCP.md) · [Project memory](docs/KNOWLEDGE.md) · [Preflight a job on a copy of its target](docs/PREFLIGHT.md) · [Without production's observability](docs/WITHOUT_PRODUCTION.md) · [Security and privacy](docs/SECURITY.md) · [Reference](docs/REFERENCE.md): signals, answers files, replicas, CLI, tests |
 | **Website** | [ingaleniranjan365.github.io/prodproxy](https://ingaleniranjan365.github.io/prodproxy/) ([source](site/README.md)) |
 | **See the demo** | [The agent run on the Astronomy Shop](docs/OTEL_DEMO_CHECKOUT.md) · [Run the demo yourself](docs/DEMO.md) · [The planted bug](examples/otel-demo/bugs/README.md) |
 | **Goal and cases** | [The goal and the checklist](docs/GOAL.md) · [Harness backlog](docs/HARNESS_BACKLOG.md) · [Cases and results](docs/EXPERIMENTS.md) · [How runs are done](docs/STUDY_PLAN.md) · [Which bugs prodproxy is for, and the plan](docs/WHERE_IT_FITS.md) · [The 100-case suite](docs/SUITE_PLAN.md): [status](suite/STATUS.md), [backlog](suite/BACKLOG.md), [tracker](suite/README.md) · [Plain first](docs/PLAIN_FIRST.md) · [LSM-DB competition](examples/lsmdb/README.md) · [Bugs from real outages](docs/OUTAGES.md) |

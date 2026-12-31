@@ -307,6 +307,9 @@ def replay(rep: Replica, answers: dict, store: Store, out: Path, duration_s: int
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["preflight"]:  # `prodproxy preflight`: a job's setup on a cheap copy of its target, before the real run
+        from .preflight import main as preflight_main
+        sys.exit(preflight_main(sys.argv[2:]))
     if sys.argv[1:2] == ["mcp"]:  # `prodproxy mcp`: the MCP server, as MCP clients launch it from the registry (uvx prodproxy mcp)
         from .mcp_server import main as mcp_main
         sys.argv = [sys.argv[0], *sys.argv[2:]]

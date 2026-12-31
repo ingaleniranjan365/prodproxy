@@ -85,7 +85,12 @@ No production or staging signals (start_task says mode "local")? Same loop, on l
   reproduce the issue: change it until "before" shows the problem.
 - start_replica (OpenTelemetry is attached without code changes), replay_load "before", replica_traces and replica_logs
   to see why, fix, start_replica again, replay_load "after", compare_with_production. Say in your answer that the proof
-  is local evidence, not production data."""
+  is local evidence, not production data.
+
+Before a job runs on a cloud machine or in a container (a training run on a GPU VM, a deploy), check its setup first:
+preflight_plan drafts the job's setup steps from its script, and preflight_run runs them on a cheap copy of the target
+(same image, no GPU), keeping going after each failure, so every setup failure shows in one run with the lines that
+explain it. Show the developer the plan's steps and the cost preflight_run quotes, and wait for their yes."""
 
 # The laddered playbook (PRODPROXY_LADDER=1): climb only as far as the problem needs, so a bug the code and the
 # production evidence already explain costs seconds, not a replica build and replays.
@@ -942,6 +947,80 @@ async def read_context(answers_path: str = "", out_dir: str = "") -> str:
     def run():
         s = _session(answers_path, out_dir)
         return _write(s).read_text()
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def preflight_plan(job_script: str, scan: list[str] | None = None, image_family: str = "", image_project: str = "",
+                         machine: str = "e2-standard-8", docker_image: str = "", out: str = "") -> str:
+    """Draft a preflight plan for a job that runs on a cloud machine or in a container: its setup steps in order, and
+    what is left out and why (GPU waits, uploads, the job's real work, steps that run only on a condition).
+    job_script: the script the target runs (a startup script, an entrypoint). scan: scripts it runs, for the binaries
+    it calls with their flags and the Python scripts it runs. image_family and image_project: the GCE image of the
+    target; docker_image: a container target's image. Writes the plan next to the job (or to out) and returns it.
+    Read the steps with the developer before preflight_run: they are what the replica runs."""
+    def run():
+        from . import preflight as pf
+        job = Path(job_script)
+        target = {}
+        if image_family:
+            target["gce"] = {"image_family": image_family, "image_project": image_project, "machine": machine,
+                             "zones": pf.DEFAULT_ZONES, "metadata": {}}
+        if docker_image:
+            target["docker"] = {"image": docker_image}
+        plan = pf.draft(job.read_text(), job.name, {f: Path(f).read_text() for f in (scan or [])}, target)
+        path = Path(out or job.with_suffix(".preflight.yaml"))
+        path.write_text(pf.to_yaml(plan))
+        usd, why_ = pf.worst_case(plan)
+        return _j({"plan": str(path), "steps": len(plan["steps"]), "left_out": len(plan["not_run"]),
+                   "binaries": plan["binaries"], "python": plan["python"],
+                   "cost_per_run": f"worst case ${usd:.2f}: {why_}" if target.get("gce") else "no cloud cost",
+                   "next": "show the developer the steps and not_run in the plan; fill target.gce.metadata with what "
+                           "the job reads from the metadata server (use ${VAR} for bucket names); then preflight_run"})
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def preflight_run(plans: list[str], backend: str = "gce", bucket: str = "", go_ahead: bool = False,
+                        max_usd: float = 0.0) -> str:
+    """Run preflight plans on replicas of their targets: a spot machine from the job's image (gce), a container
+    (docker), or this machine (local, for a target that is this machine). Without go_ahead it starts nothing and
+    returns the worst-case cost to show the developer; call again with go_ahead=true after their yes.
+    bucket (gce): a bucket of the project for the reports. Returns at once with a run_id; preflight_report gives the
+    reports when the replicas finish (usually 10 to 20 minutes; each replica deletes itself at the plan's max_minutes)."""
+    def run():
+        from . import preflight as pf
+        ps = [pf.load_plan(Path(p)) for p in plans]
+        total = sum(pf.worst_case(p)[0] for p in ps) if backend == "gce" else 0.0
+        cap = max_usd or sum(float((p.get("limits") or {}).get("max_usd", 0.5)) for p in ps)
+        changed = [p["job"] for p in ps if p["_job_changed"]]
+        if backend == "gce" and not bucket:
+            return _j({"error": "gce needs bucket: a bucket in the project for the reports"})
+        if total > cap:
+            return _j({"refused": f"worst case ${total:.2f} is over ${cap:.2f}: lower max_minutes or the machine size"})
+        if not go_ahead:
+            return _j({"started": False, "worst_case_usd": round(total, 2),
+                       "each": {p["name"]: pf.worst_case(p)[1] for p in ps} if backend == "gce" else {},
+                       "jobs_changed_since_drafted": changed,
+                       "next": "tell the developer what runs where and the worst case; with their yes, call again "
+                               "with go_ahead=true"})
+        rec = pf.start(ps, backend, bucket)
+        return _j({"started": True, "run_id": rec["run_id"], "replicas": rec["entries"],
+                   "next": "preflight_report(run_id) in a few minutes"})
+    return await anyio.to_thread.run_sync(run)
+
+
+@mcp.tool()
+async def preflight_report(run_id: str) -> str:
+    """The reports of a preflight run: every failure with the log lines that explain it, warnings, what passed, and
+    what was left out. A plan still running says so. Fix every failure in the job before the real run."""
+    def run():
+        from . import preflight as pf
+        rec = pf.load_run(run_id)
+        out = {}
+        for name, rep in pf.collect(rec).items():
+            out[name] = pf.summary(name, rep) if rep else "still running"
+        return _j(out)
     return await anyio.to_thread.run_sync(run)
 
 
