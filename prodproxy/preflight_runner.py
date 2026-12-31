@@ -10,9 +10,10 @@ OUT_DIR/report.txt; step logs go to OUT_DIR/logs.
 Checks, in order:
   image       what the image has before any step: C, C++ and CUDA compilers, cmake, ninja, python3
   step N      the job's setup steps, each in a fresh bash that carries over the previous steps' variables and folder
-  nvcc        for each CUDA configure: nvcc compiles a small .cu with the host compiler that build would use
-  lookahead   a configure that failed on a missing compiler runs again in a scratch folder with one installed, on the
-              replica only, to see what the job would hit next
+  nvcc        for each CUDA configure: nvcc builds a small .cu with the host compiler that build would use
+  lookahead   a configure that failed on a missing compiler runs again in a scratch folder with one installed (the
+              one matching the image's gcc), on the replica only, to see what the job would hit next; for a CUDA
+              build nvcc is tried first with that compiler installed but not named
   build-steps the build's own download and generate steps (Ninja custom commands), each run alone, keep going
   full-build  everything compiled, keep going (only with build: full)
   binary      binaries the job calls accept the flags it passes (when they were built here)
@@ -141,6 +142,7 @@ def sh(cmd, env=None, cwd=None, timeout=600, shell=False) -> tuple:
 
 class Runner:
     def __init__(self, plan: dict, out: Path):
+        out = Path(out).resolve()  # absolute: steps change folders, and the step runner finds its files from anywhere
         self.plan, self.out = plan, out
         self.findings = []
         self.started = time.time()
@@ -287,14 +289,16 @@ class Runner:
         return any(k.startswith("CMAKE_CUDA") for k in d) or "The CUDA compiler identification" in log
 
     # ---- 3. nvcc with the host compiler the build would use ----
-    def nvcc(self, call: dict):
-        d, env = self.defs(call), call["env"]
+    def nvcc(self, call: dict, env: dict = None, label: str = ""):
+        """nvcc builds a small program (compile and link, as CMake's compiler check does) with the host compiler the
+        build would use: CMAKE_CUDA_HOST_COMPILER or CUDAHOSTCXX when named, otherwise nvcc's default (g++)."""
+        d, env = self.defs(call), env or call["env"]
         nv = d.get("CMAKE_CUDA_COMPILER") or env.get("CUDACXX") or shutil.which("nvcc", path=env.get("PATH", "")) \
             or ("/usr/local/cuda/bin/nvcc" if Path("/usr/local/cuda/bin/nvcc").exists() else "")
-        host = d.get("CMAKE_CUDA_HOST_COMPILER") or env.get("CUDAHOSTCXX") or ""
+        host = "" if label else (d.get("CMAKE_CUDA_HOST_COMPILER") or env.get("CUDAHOSTCXX") or "")
         named = (f"{host} (named by the build)" if host else
                  "nvcc's default, g++ on PATH (the build names none: no CMAKE_CUDA_HOST_COMPILER or CUDAHOSTCXX)")
-        name = f"nvcc for step {call['step']}'s CUDA build, host compiler: {named}"
+        name = label or f"nvcc for step {call['step']}'s CUDA build, host compiler: {named}"
         if not nv:
             self.add("nvcc", name, "fail", ["no nvcc: not on the build's PATH, not in /usr/local/cuda/bin, and not "
                                             "named by CMAKE_CUDA_COMPILER or CUDACXX"])
@@ -302,24 +306,29 @@ class Runner:
         tmp = Path(tempfile.mkdtemp(dir=self.out / "scratch"))
         (tmp / "pf.cu").write_text("__global__ void pf_k(int *x) { x[0] = 1; }\nint main() { return 0; }\n")
         arch = d.get("CMAKE_CUDA_ARCHITECTURES", "").split(";")[0].split("-")[0]
-        cmd = [nv, "-c", "pf.cu", "-o", "pf.o"] + ([f"-arch=sm_{arch}"] if arch.isdigit() else [])
+        cmd = [nv, "pf.cu", "-o", "pf"] + ([f"-arch=sm_{arch}"] if arch.isdigit() else [])
         if host:
             cmd += ["-ccbin", host]
         rc, o = sh(cmd, env=env, cwd=str(tmp), timeout=300)
-        log = self.log(f"nvcc-step-{call['step']}.log", " ".join(cmd) + "\n" + o)
+        log = self.log(f"nvcc-step-{call['step']}{'-lookahead' if label else ''}.log", " ".join(cmd) + "\n" + o)
         if rc == 0:
             self.add("nvcc", name, "pass", [], log=log, command=" ".join(cmd))
         else:
             self.add("nvcc", name, "fail", [f"exit {rc}"] + why(o), log=log, command=" ".join(cmd))
+        return rc == 0
 
     # ---- 4. look ahead past a missing compiler ----
     def install_cxx(self) -> str:
         """Installs a C++ compiler on the replica only, and returns its path. Never on the developer's machine."""
         cmd = (self.plan.get("lookahead") or {}).get("install_cxx")
         if not cmd:
-            if shutil.which("apt-get"):
+            if shutil.which("apt-get"):  # the C++ compiler that matches the image's gcc (g++-12 for gcc 12)
+                ver = sh(["gcc", "-dumpversion"], env=dict(self.base_env), timeout=20)[1].strip().split(".")[0]
+                pkg = f"g++-{ver}" if ver.isdigit() else "g++"
                 cmd = ("export DEBIAN_FRONTEND=noninteractive; for _ in 1 2 3 4; do apt-get -o DPkg::Lock::Timeout=600 "
-                       "-q update && break; sleep 15; done; apt-get -o DPkg::Lock::Timeout=600 -yq install g++")
+                       f"-q update && break; sleep 15; done; apt-get -o DPkg::Lock::Timeout=600 -yq install {pkg} "
+                       "|| apt-get -o DPkg::Lock::Timeout=600 -yq install g++; "
+                       f"command -v {pkg} || command -v g++")
             elif shutil.which("dnf"):
                 cmd = "dnf install -y gcc-c++"
             elif shutil.which("apk"):
@@ -357,6 +366,11 @@ class Runner:
         if "-B" not in args and not any(x.startswith("-B") for x in args):
             args += ["-B", scratch]
         cuda = self.is_cuda(call, log_text)
+        d = self.defs(call)
+        if cuda and not (d.get("CMAKE_CUDA_HOST_COMPILER") or call["env"].get("CUDAHOSTCXX")):
+            self.nvcc(call, env=dict(call["env"], CXX=cxx), label=(
+                f"nvcc for step {call['step']}'s CUDA build, with {cxx} installed (the fix for the missing compiler) "
+                "but not named for nvcc"))  # what the job hits next if it only installs a compiler
         if cuda:
             args = [x for x in args if not x.startswith("-DCMAKE_CUDA_HOST_COMPILER")] + [f"-DCMAKE_CUDA_HOST_COMPILER={cxx}"]
         env = dict(call["env"], CXX=cxx, **({"CUDAHOSTCXX": cxx} if cuda else {}))

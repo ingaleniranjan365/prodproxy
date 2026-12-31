@@ -596,7 +596,7 @@ def runs_dir(project: Path) -> Path:
 
 def start(plans: list, backend: str, bucket: str = "", project_dir: Path = Path(".")) -> dict:
     run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
-    workdir = runs_dir(project_dir) / run_id
+    workdir = (runs_dir(project_dir) / run_id).resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     entries = []
     for p in plans:

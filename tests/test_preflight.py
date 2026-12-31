@@ -1,8 +1,8 @@
 """preflight: a job's setup on a copy of its target shows every setup failure in one run.
 
-A simulated target with gcc but no C++ compiler, an nvcc stand-in that, like the real one, compiles the host side with
--ccbin's compiler or g++ from PATH, and a small CMake project whose download step fails the way llama.cpp's web UI
-download did. The plan before the fixes must show all three failures the GPU job hit on four real tries; the plan
+A simulated target with gcc but no C++ compiler, an nvcc stand-in that, like the real one, builds with -ccbin's compiler
+or by default with gcc for the host side and g++ to link, and a small CMake project whose download step fails the way
+llama.cpp's web UI download did. The plan before the fixes must show all three failures the GPU job hit on four real tries; the plan
 after them, none. Needs cmake, ninja and a C/C++ compiler on this machine (the C++ one is hidden from the target).
 Also: plans drafted from the real job scripts, the stand-ins for uploads, failure lines, the cost guard."""
 import contextlib
@@ -110,7 +110,28 @@ assert "refused" in buf.getvalue() and "$0.42" in buf.getvalue(), buf.getvalue()
 with contextlib.redirect_stdout(io.StringIO()):
     assert pf.main(["run", str(CASE / "before.yaml"), "--bucket", "b", "--dry-run"]) == 0
 
-# ---- 5. the simulated target: every setup failure in one run, before the fixes; none after
+# ---- 5. through the command line, from a relative folder: folders carry over, a failure doesn't stop the run,
+# and an upload to a bucket is skipped
+d = Path(tempfile.mkdtemp(prefix="pf-cli-"))
+(d / "job.sh").write_text("echo x\n")
+(d / "p.yaml").write_text(
+    f"name: demo\njob: job.sh\nsteps:\n- run: mkdir -p {d}/w && cd {d}/w\n- run: echo hi > hi.txt\n"
+    "- run: gcloud storage cp hi.txt gs://not-a-bucket/hi.txt\n- run: 'false'\n- run: pwd > where.txt\n"
+    "not_run: []\nlimits: {max_minutes: 5, max_usd: 0.1}\n")
+here = os.getcwd()
+os.chdir(d)
+try:
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        assert pf.main(["run", "p.yaml", "--backend", "local", "--yes"]) == 3  # one failure
+finally:
+    os.chdir(here)
+assert (d / "w" / "hi.txt").exists() and (d / "w" / "where.txt").read_text().strip() == str(d / "w"), out.getvalue()
+rep = json.loads(next(d.glob(".prodproxy/preflight/*/demo/out/report.json")).read_text())
+assert [f["status"] for f in rep["findings"] if f["check"] == "step"] == ["pass", "pass", "pass", "fail", "pass"], rep
+log3 = next(d.glob(".prodproxy/preflight/*/demo/out/logs/step-3.log")).read_text()
+assert "upload not run on the replica" in log3, log3
+
+# ---- 6. the simulated target: every setup failure in one run, before the fixes; none after
 need = [t for t in ("cmake", "ninja", "gcc", "g++") if not shutil.which(t)]
 if need:
     print(f"test_preflight: ok (simulated target skipped: needs {', '.join(need)})")
@@ -119,9 +140,11 @@ T = Path(tempfile.mkdtemp(prefix="pf-sim-"))
 TOOLS = ("gcc cc cmake ninja sh bash env uname sed grep cat rm mkdir cp mv ls ln dirname basename tr cut head tail sort "
          "uniq wc find xargs readlink realpath true false test expr date sleep touch chmod id ar ld as nm objcopy "
          "objdump ranlib strip").split()
-NVCC = ("#!/bin/sh\n# stands in for nvcc: like the real one, it compiles the host side with -ccbin's compiler, or g++ on PATH\n"
-        "host=g++\nwhile [ $# -gt 0 ]; do case \"$1\" in -ccbin|--compiler-bindir) host=\"$2\"; shift;; esac; shift; done\n"
-        "sh -c \"$host --version\" > /dev/null || { echo \"# --error 0x7f --\"; exit 1; }\n")
+NVCC = ("#!/bin/sh\n# stands in for nvcc: like the real one, it builds with -ccbin's compiler, or with its default: gcc for the\n"
+        "# host side and g++ to link\nhost=\"\"\n"
+        "while [ $# -gt 0 ]; do case \"$1\" in -ccbin|--compiler-bindir) host=\"$2\"; shift;; esac; shift; done\n"
+        "if [ -n \"$host\" ]; then sh -c \"$host --version\" > /dev/null || { echo \"# --error 0x7f --\"; exit 1; }\n"
+        "else sh -c \"gcc --version\" > /dev/null && sh -c \"g++ --version\" > /dev/null || { echo \"# --error 0x7f --\"; exit 1; }; fi\n")
 
 
 def target(name: str) -> Path:
@@ -157,7 +180,7 @@ b1, b2 = target("before"), target("after")
 before = {"name": "before", "steps": [
     {"run": f"cmake -S {proj} -B {T}/w1/build -G Ninja -DGGML_CUDA=ON {HIDE}", "kind": "cmake-configure"},
     {"run": f"cmake --build {T}/w1/build", "kind": "cmake-build"}],
-    "lookahead": {"install_cxx": f"ln -sf {shutil.which('g++')} {b1}/g++ && echo {b1}/g++"},  # apt-get install g++
+    "lookahead": {"install_cxx": f"ln -sf {shutil.which('g++')} {b1}/g++-12 && echo {b1}/g++-12"},  # apt-get install g++-12
     "binaries": {f"{T}/w1/build/bin/fake-server": ["--no-webui"]}}
 after = {"name": "after", "build": "full", "steps": [
     {"run": f"ln -sf {shutil.which('g++')} {b2}/g++-12"},  # apt-get install g++-12
@@ -175,7 +198,10 @@ for name, plan, box in (("before", before, b1), ("after", after, b2)):
                    timeout=600)
     reports[name] = json.loads((T / f"out-{name}" / "report.json").read_text())
 rb, ra = reports["before"], reports["after"]
-assert rb["failures"] == 3, runner.text_report(rb)
+assert rb["failures"] == 4, runner.text_report(rb)  # the configure, nvcc as it is, nvcc past it, the download step
+nv = [f for f in rb["findings"] if f["check"] == "nvcc"]
+assert len(nv) == 2 and all(f["status"] == "fail" and "g++: not found" in " ".join(f["why"]) for f in nv), nv
+assert "installed (the fix for the missing compiler) but not named for nvcc" in nv[1]["name"], nv[1]
 assert any(f["check"] == "image" and f["status"] == "warn" for f in rb["findings"]), "no C++ compiler as delivered"
 la = next(f for f in rb["findings"] if f["check"] == "lookahead")
 assert la["status"] == "info" and "on the replica only" in la["why"][0], la

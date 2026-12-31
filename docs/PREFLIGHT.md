@@ -72,8 +72,8 @@ Every check runs even when an earlier one failed.
 |---|---|
 | image | What the image has before any step: C, C++ and CUDA compilers, cmake, ninja, python3. It warns when there is a C compiler but no C++ one |
 | step N | Each setup step, with its exit code and the lines of its log that explain a failure |
-| nvcc | For each CUDA configure, nvcc compiles a small `.cu` file with the host compiler that build would use. That is `CMAKE_CUDA_HOST_COMPILER` or `CUDAHOSTCXX` if the build names one, and otherwise nvcc's default, `g++` on PATH |
-| lookahead | When a configure fails on a missing compiler, the replica installs one for itself and configures again in a scratch folder, to see what the job would hit next. This happens on the replica only |
+| nvcc | For each CUDA configure, nvcc builds a small program (compile and link, as CMake's compiler check does) with the host compiler that build would use. That is `CMAKE_CUDA_HOST_COMPILER` or `CUDAHOSTCXX` if the build names one, and otherwise nvcc's default: gcc for the host side and `g++` to link |
+| lookahead | When a configure fails on a missing compiler, the replica installs the C++ compiler that matches the image's gcc (g++-12 for gcc 12). This is the obvious fix, and it happens on the replica only. For a CUDA build that names no host compiler, nvcc is tried once more with that compiler installed but not named. That is the next failure a job meets if it only installs a compiler. Then the configure runs again in a scratch folder with the compiler named, to see what comes after |
 | build-steps | The build's own download and generate steps (Ninja's custom commands), each run alone. A step that only warns, such as a download that failed and was skipped, is reported as a warning |
 | full-build | Everything compiled, keep going (only with `build: full`) |
 | binary | Binaries built here accept the flags the job passes (from `--help`) |

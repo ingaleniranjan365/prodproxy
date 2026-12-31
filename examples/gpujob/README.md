@@ -33,7 +33,8 @@ its maximum effort doing the work. None of the three problems needs a GPU to sho
 ## Results
 
 **Simulated target, 31 Dec 2026** (`tests/test_preflight.py`, part of the test suite). The target has gcc but no C++
-compiler. An nvcc stand-in, like the real nvcc, compiles the host side with `-ccbin`'s compiler or `g++` from PATH. A
+compiler. An nvcc stand-in, like the real nvcc, builds with `-ccbin`'s compiler, or by default with gcc for the host
+side and `g++` to link. A
 small CMake project has a download step that fails the way llama.cpp's did. The job before the fixes shows all three
 failures in one run, in seconds:
 
@@ -41,7 +42,13 @@ failures in one run, in seconds:
 |---|---|
 | `step 1` (the configure) failed | `No CMAKE_CXX_COMPILER could be found.` |
 | `nvcc`, host compiler "nvcc's default, g++ on PATH (the build names none)" | `sh: 1: g++: not found` |
+| `nvcc` again, "with g++-12 installed (the fix for the missing compiler) but not named for nvcc": try 2's situation | `sh: 1: g++: not found` |
 | `build-steps`, past the missing compiler: the build step `fake-ui-assets` | `UI: missing required asset(s):` |
+
+That makes four failures, and the second one shows twice: as the job stands, and after the obvious fix for the first
+failure, which is what try 2 did. On the real image, the first nvcc line will likely differ. Real nvcc preprocesses with
+`gcc -x c++`, and with no C++ compiler at all that stops at `cannot execute 'cc1plus'`. The look-ahead line is what try
+2 saw.
 
 The job after the fixes shows none of them, with `build: full`. Everything compiles, and the built binary accepts the
 job's flags.
