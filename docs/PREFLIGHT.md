@@ -104,7 +104,7 @@ and build-steps checks need.
   round. llama.cpp's UI download is an example: it depends on what Hugging Face serves.
 - `init` reads common shell. Heredocs, `case` blocks and generated scripts need a person to check the plan.
 - Build steps are only checked for Ninja builds.
-- The docker backend is written but hasn't been run yet. The gce backend's first real run is the case below.
+- The docker backend is written but hasn't been run yet. The gce backend has run for real: the case below.
 
 ## The case
 

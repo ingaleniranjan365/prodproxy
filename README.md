@@ -162,8 +162,8 @@ preflight` runs the job's setup on a cheap copy of its target: the same image, n
 after each failure and checks compilers, CUDA's host compiler, the build's own downloads, binaries' flags and Python
 imports, so one run lists every setup failure with the lines that explain it. It came from a GPU job whose build failed
 on three setup problems, one per try, over most of a day ([the case](examples/gpujob/README.md)). On the
-`target-preflight` branch; tested on a simulated target and on llama.cpp's real build; the first real-replica run is
-pending ([how it works](docs/PREFLIGHT.md)).
+`target-preflight` branch. On real spot copies of that machine, one run of under two minutes showed all three on the
+job before its fixes and none on the job after them ([how it works](docs/PREFLIGHT.md)).
 
 ## Other agents: VS Code, Cursor, any MCP client
 

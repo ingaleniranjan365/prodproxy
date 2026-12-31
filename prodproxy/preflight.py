@@ -293,6 +293,17 @@ def _python_refs(cmd: str, pyvars: dict) -> list:
     return out
 
 
+def needed_metadata(job_text: str) -> list:
+    """The metadata attributes a job reads with no fallback (no `||` after the read): a replica must be given them,
+    or the job fails there for a reason the real machine doesn't have."""
+    out = []
+    for line in job_text.splitlines():
+        for m in re.finditer(r"attributes/([A-Za-z0-9_-]+)", line):
+            if "||" not in line[m.end():] and m[1] not in out:
+                out.append(m[1])
+    return out
+
+
 def draft(job_text: str, job_name: str, scans: dict | None = None, target: dict | None = None,
           name: str = "") -> dict:
     """A preflight plan for a job script: its setup steps, what is left out and why, binaries, Python scripts."""
@@ -529,6 +540,8 @@ def start_gce(plan: dict, run_id: str, bucket: str, workdir: Path) -> dict:
         val = os.path.expandvars(str(v))             # ${VAR}: from the environment, so plans hold no bucket names
         if "${" in val or re.search(r"\$[A-Za-z_]", val):
             return {"plan": plan["name"], "backend": "gce", "error": f"metadata {k}: set {val} in the environment"}
+        if not val:
+            return {"plan": plan["name"], "backend": "gce", "error": f"metadata {k}: the job reads it, give it a value"}
         p.write_text(val)
         files[k] = p
     vm = f"pf-{plan['name'][:30].lower()}-{run_id[-6:]}".replace("_", "-")
@@ -666,6 +679,9 @@ def main(argv: list) -> int:
         if a.docker_image:
             target["docker"] = {"image": a.docker_image}
         plan = draft(job.read_text(), job.name, {s: Path(s).read_text() for s in a.scan}, target)
+        if "gce" in target:
+            for name in needed_metadata(job.read_text()):
+                target["gce"]["metadata"].setdefault(name, "")
         out = Path(a.out or job.with_suffix(".preflight.yaml"))
         out.write_text(to_yaml(plan))
         print(f"wrote {out}: {len(plan['steps'])} steps, {len(plan['not_run'])} left out. Read it, then: "

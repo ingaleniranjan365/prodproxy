@@ -210,4 +210,19 @@ assert any(f["check"] == "binary" and f["status"] == "pass" for f in ra["finding
 v = judge.judge(rb, ra)
 assert v["verdict"] == "pass" and not v["before_missing"] and not v["after_still_has"], v
 assert judge.judge(ra, ra)["verdict"] == "fail"  # a fixed job can't stand in for the broken one
+# ---- what the first run on the real image taught (31 Dec)
+# the job reads its deadline, bucket and version with no fallback: a plan must give the replica all three
+assert pf.needed_metadata((CASE / "job-before.sh").read_text()) == ["bucket", "version", "end"]
+for name in ("before", "after"):
+    assert '"end": "4102444800"' in (CASE / f"{name}.yaml").read_text()
+# llama.cpp lists every asset file before it says which ones are missing: the cause must still reach the report
+block = ("CMake Error at /opt/llama.cpp/scripts/ui-assets.cmake:137 (message):\n  UI: current asset files:\n"
+         + "".join(f"  _app/immutable/assets/f{i}.js\n" for i in range(40))
+         + "  UI: missing required asset(s):\n\n    bundle[hash].js\n    workbox[hash].js\n\nCall Stack (most recent call first):\n")
+w = runner.why(block)
+assert "UI: missing required asset(s):" in w and "bundle[hash].js" in w and len(w) <= 10, w
+# and the judge knows that error by where it's raised, if a report keeps only the listing
+cut = {"findings": [{"check": "build-steps", "name": "ui", "status": "fail",
+                     "why": ["CMake Error at /opt/llama.cpp/scripts/ui-assets.cmake:137 (message):", "UI: current asset files:"]}]}
+assert "web UI download incomplete" in judge.found(cut)
 print("test_preflight: ok")

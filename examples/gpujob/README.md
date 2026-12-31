@@ -61,10 +61,27 @@ the build's own steps passed. Each run took about five seconds. Hugging Face isn
 checks ran on, so the incomplete UI was placed in that folder rather than downloaded. The real job got it from the
 download.
 
-**Real replicas: pending.** `experiment.sh` runs both plans on spot e2-standard-8 copies of the job's machine. They take
-about 10 to 20 minutes, cost a few cents, and $0.42 at most. Until that run, whether the replica reproduces each failure
-exactly as the GPU machine did is untested. The third failure depends on what llama.cpp's Hugging Face bucket serves on
-the day.
+**Real replicas, 31 Dec 2026.** `experiment.sh` ran both plans on spot e2-standard-8 copies of the job's machine (the
+same Deep Learning VM image, no GPU), at the same time. Each took under two minutes on the replica; the run cost a few
+cents (at most $0.42). On the job before its fixes, the report showed all three failures that had taken four GPU tries:
+- `No CMAKE_CXX_COMPILER could be found`: the image has gcc 12.3 but no C++ compiler.
+- nvcc with its default host compiler: `gcc: fatal error: cannot execute 'cc1plus'`, and after the obvious fix (g++-12
+  installed, not named for nvcc) `sh: 1: g++: not found`, which is what try 2 hit.
+- llama.cpp's UI step: `ui-assets.cmake:137`, `UI: missing required asset(s): bundle[hash].js, bundle[hash].css,
+  workbox[hash].js`, after one of its downloads failed.
+
+On the job after its fixes, none of the three: nvcc passed with g++-12 named, and all of the build's own steps passed
+with the UI download off.
+
+The first real run also found two things about the preflight itself. The judge didn't recognise the third
+failure, because llama.cpp lists every asset file before it names the missing ones, and the report kept only the
+listing. The report now keeps the lines that name the cause, and the judge also knows the error by where it's raised.
+The plans didn't give the replica the job's deadline, which the job reads with no fallback, so one step failed there
+for a reason the real machine doesn't have. `init` now puts every metadata value a job reads with no fallback into the
+plan, and `run` refuses an empty one. Re-judged, that run's saved reports pass; the deadline fix is covered by the
+tests and gets its first real run next time. And both reports showed one true finding about the job: the step that
+fetches the live version's results, for the test to compare against, finds none, because no version has gone live yet.
+The job carries on without it.
 
 ## Run it
 

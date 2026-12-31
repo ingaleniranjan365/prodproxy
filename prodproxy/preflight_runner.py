@@ -106,15 +106,24 @@ def why(text: str, limit: int = 10) -> list:
             continue
         if "CMake Error" in l:
             out.append(l.strip())
-            j, kept = i + 1, 0
-            while j < len(lines) and kept < 8 and len(out) < limit:  # the indented message under it
+            block, j = [], i + 1
+            while j < len(lines):  # the indented message under it
                 s = lines[j]
                 if s.strip() and (not s[:1].isspace() or s.strip().startswith("Call Stack")):
                     break
                 if s.strip():
-                    out.append(s.strip())
-                    kept += 1
+                    block.append(s.strip())
                 j += 1
+            # its first lines, then the lines further down that name the cause: a long listing can sit in between
+            pick, follow = block[:3], 0
+            for s in block[3:]:
+                if follow:
+                    pick.append(s)
+                    follow -= 1
+                elif any(re.search(p, s) for p in WHY):
+                    pick.append(s)
+                    follow = 4 if "missing required" in s else 0  # and the names it lists
+            out += [s for s in pick if s not in out][: max(0, limit - len(out))]
             i = j
             continue
         if any(re.search(p, l) for p in WHY) and l.strip() and l.strip() not in out:

@@ -19,7 +19,7 @@ SIGNS = {
     "no C++ compiler": (("step", "lookahead"), ("No CMAKE_CXX_COMPILER could be found",
                                                 "CXX compiler identification is unknown")),
     "no host compiler for nvcc": (("nvcc", "step", "lookahead"), ("g++: not found",)),
-    "web UI download incomplete": (("build-steps", "full-build", "step"), ("missing required asset",)),
+    "web UI download incomplete": (("build-steps", "full-build", "step"), ("missing required asset", "ui-assets.cmake:137")),
 }
 
 

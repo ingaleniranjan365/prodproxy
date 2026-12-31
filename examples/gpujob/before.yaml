@@ -11,7 +11,7 @@ target:
     image_family: "pytorch-2-9-cu129-ubuntu-2204-nvidia-580"
     image_project: "deeplearning-platform-release"
     machine: "e2-standard-8"   # no GPU: setup doesn't need one
-    metadata: {"bucket": "${PF_JOB_BUCKET}", "version": "v2"}   # what the job reads from the metadata server; PF_JOB_BUCKET: the bucket with the job's code
+    metadata: {"bucket": "${PF_JOB_BUCKET}", "version": "v2", "end": "4102444800"}   # what the job reads from the metadata server; end: its deadline, any future time; PF_JOB_BUCKET: the bucket with the job's code
 workdir: "/"
 steps:   # the job's setup, in order. A step's variables, functions and folder carry over to the next
 - run: |-
