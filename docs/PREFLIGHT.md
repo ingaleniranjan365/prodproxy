@@ -8,9 +8,8 @@ there. The preflight runs the same setup on a replica, which is the same image w
 going after each failure and checks the rest of the setup independently, so one run lists every setup failure with
 the log lines that explain it.
 
-**Status (31 Dec 2026):** on the `target-preflight` branch, not released. Tested here on a simulated target and on
-llama.cpp's real build tree. The first run on a real Google Cloud replica is still to come
-([the case](../examples/gpujob/README.md)).
+**Status:** released in 0.4.0. Tested on a simulated target, on llama.cpp's real build tree, and on real copies of the
+job's Google Cloud machine ([the case](../examples/gpujob/README.md)).
 
 ## Why it exists
 

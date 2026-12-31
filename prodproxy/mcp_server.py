@@ -13,6 +13,7 @@ import os
 import sqlite3
 import time
 from dataclasses import dataclass, field
+from importlib.metadata import version
 from pathlib import Path
 
 import anyio
@@ -169,7 +170,7 @@ def _has_signals() -> bool:
 if _gate_on():
     PLAYBOOK = GATE_NOTE + PLAYBOOK
 
-mcp = MCPServer("prodproxy", instructions=PLAYBOOK)
+mcp = MCPServer("prodproxy", version=version("prodproxy"), instructions=PLAYBOOK)
 
 
 @dataclass
